@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
+import { processMail } from "@/lib/mail/send";
 import { pollInbox, runAgents, serviceClient } from "@/lib/agents/run";
 import { trackedPass } from "@/lib/agents/status";
 
@@ -22,13 +23,15 @@ async function handle(request: NextRequest) {
     const inbox = await pollInbox(db, step).catch((err) => ({ error: String(err), processed: 0, seen: 0, left: 0 }));
     await step("Running the scheduled agents (ETA follow-ups, price sheets, statements)");
     const run = await runAgents(db).catch((err) => ({ error: String(err) }));
-    return { processed: inbox.processed, seen: inbox.seen, left: inbox.left, inbox, run };
+    await step("Sending any email campaigns that are due");
+    const mail = await processMail(db).catch((err) => ({ error: String(err) }));
+    return { processed: inbox.processed, seen: inbox.seen, left: inbox.left, inbox, run, mail };
   });
 
   revalidatePath("/submanagement/agents");
   revalidatePath("/logistics/board");
   revalidatePath("/logistics");
-  return NextResponse.json({ inbox: result.inbox, run: result.run });
+  return NextResponse.json({ inbox: result.inbox, run: result.run, mail: result.mail });
 }
 
 export const GET = handle;
