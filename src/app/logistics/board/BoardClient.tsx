@@ -44,6 +44,7 @@ export default function BoardClient({
   );
   const [newStatus, setNewStatus] = useState<LoadStatus>("pending_to_load");
   const [customerFilter, setCustomerFilter] = useState("");
+  const [orderSearch, setOrderSearch] = useState("");
 
   const modalOpen = editingLoad !== undefined;
 
@@ -74,11 +75,14 @@ export default function BoardClient({
   );
 
   const filteredLoads = useMemo(() => {
-    if (!customerFilter) return loads;
-    return loads.filter((l) =>
-      l.load_stops.some((s) => s.client_name?.trim() === customerFilter),
+    const q = orderSearch.trim().toLowerCase().replace(/^#/, "");
+    return loads.filter(
+      (l) =>
+        (!customerFilter || l.load_stops.some((s) => s.client_name?.trim() === customerFilter)) &&
+        (!q ||
+          l.load_stops.some((s) => (s.order_number ?? "").toLowerCase().includes(q) || (s.po_number ?? "").toLowerCase().includes(q))),
     );
-  }, [loads, customerFilter]);
+  }, [loads, customerFilter, orderSearch]);
 
   return (
     <div className="space-y-8">
@@ -92,6 +96,20 @@ export default function BoardClient({
           cityOptions={cityOptions}
           autoOpen={initialOverdueLoads !== null}
         />
+        <label className="flex items-center gap-2 text-sm">
+          <span className="font-medium">Search order #</span>
+          <input
+            value={orderSearch}
+            onChange={(e) => setOrderSearch(e.target.value)}
+            placeholder="Order or PO number"
+            className="w-44 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black"
+          />
+        </label>
+        {orderSearch && (
+          <button onClick={() => setOrderSearch("")} className="text-xs font-medium text-black/50 hover:underline dark:text-white/50">
+            Clear
+          </button>
+        )}
         <label className="flex items-center gap-2 text-sm">
           <span className="font-medium">Filter by customer</span>
           <select
