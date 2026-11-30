@@ -61,6 +61,8 @@ export const BROKER_PENDING_PATH = "/logistics/broker-pending";
 // The only pages (and anything beneath them) a Broker/Carrier login may open.
 export const BROKER_CARRIER_PATHS = [BROKER_PENDING_PATH, BROKER_CARRIER_PATH];
 export function brokerCarrierPathAllowed(pathname: string): boolean {
+  // /api/version is the once-a-minute "is there a new version of HOPS" check every open tab makes (it only returns the build id).
+  if (pathname === "/api/version") return true;
   return BROKER_CARRIER_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
