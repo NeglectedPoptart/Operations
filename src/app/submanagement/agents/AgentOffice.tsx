@@ -304,7 +304,7 @@ function whenText(iso: string | null): string {
   return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-const OFFICE_CSS = `
+export const OFFICE_CSS = `
 .ao-scene { container-type: inline-size; }
 .ao-person { display:block; }
 .ao-leg, .ao-arm { transform-box: fill-box; transform-origin: 50% 5%; }
@@ -671,7 +671,7 @@ interface Bubble {
   content: ReactNode;
 }
 
-function AgentChat({ agent, events, waiting, renderSettings, onClose }: { agent: Agent; events: AgentEvent[]; waiting: number; renderSettings: (agent: Agent) => ReactNode; onClose: () => void }) {
+export function AgentChat({ agent, events, waiting, renderSettings, onClose }: { agent: Agent; events: AgentEvent[]; waiting: number; renderSettings: (agent: Agent) => ReactNode; onClose: () => void }) {
   const look = lookFor(agent.key);
   const [log, setLog] = useState<Bubble[]>([]);
   const [typing, setTyping] = useState(true);

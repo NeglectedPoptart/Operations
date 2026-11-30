@@ -11,7 +11,7 @@ import type {
   ProposedOrderUpdate,
   ReplyAttachment,
 } from "@/lib/agents/types";
-import AgentOffice from "./AgentOffice";
+import AgentOrbit from "./AgentOrbit";
 import LiveStatus from "./LiveStatus";
 import {
   applyBuyerReplyUpdates,
@@ -1179,11 +1179,11 @@ export default function AgentsClient({
         )}
       </Section>
 
-      <Section title="The office">
+      <Section title="Your agents">
         <p className="text-xs text-black/50 dark:text-white/50">
-          Your agents at work. Click one to talk to them - ask how they are, what they have been doing, run them, switch them on or off, or open their settings.
+          Every agent orbits HOPS. One that just did something glows and pulses; a switched-off one is dim. Click an agent to talk to them - ask how they are, what they have been doing, run them, switch them on or off, or open their settings.
         </p>
-        <AgentOffice
+        <AgentOrbit
           agents={agents}
           events={events}
           waiting={waiting}
