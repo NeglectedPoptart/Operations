@@ -353,7 +353,8 @@ export default function ArClient({
   const previewSummary = useMemo(() => {
     if (!previewInvoices) return null;
     const parsedNos = new Set(previewInvoices.map((r) => r.invoiceNo));
-    const added = previewInvoices.filter((r) => !existingInvoiceNos.has(r.invoiceNo)).length;
+    const addedRows = previewInvoices.filter((r) => !existingInvoiceNos.has(r.invoiceNo));
+    const added = addedRows.length;
     const updated = previewInvoices.length - added;
     const gone = invoices.filter((i) => !parsedNos.has(i.invoice_no));
     const nameOf = new Map(customers.map((c) => [c.id, c.customer_name || c.customer_code]));
@@ -367,7 +368,17 @@ export default function ArClient({
         hasNotes: Boolean((i.notes ?? "").trim() || i.last_contact || (i.highlight && i.highlight !== "none")),
       }))
       .sort((a, b) => a.customer.localeCompare(b.customer) || a.invoiceNo.localeCompare(b.invoiceNo));
-    return { added, updated, removed: gone.length, removedInvoices };
+    const addedInvoices = addedRows
+      .map((r) => ({
+        invoiceNo: r.invoiceNo,
+        customer: r.customerName || r.customerCode,
+        po: r.po,
+        invoiceDate: r.invoiceDate,
+        dueDate: r.dueDate,
+        balance: r.balance,
+      }))
+      .sort((a, b) => a.customer.localeCompare(b.customer) || a.invoiceNo.localeCompare(b.invoiceNo));
+    return { added, updated, removed: gone.length, removedInvoices, addedInvoices };
   }, [previewInvoices, existingInvoiceNos, invoices, customers]);
 
   async function handleConfirmImport() {

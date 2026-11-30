@@ -16,11 +16,22 @@ export interface RemovedInvoice {
   hasNotes: boolean;
 }
 
+// An invoice in the new file that is not on the page yet, so it would be added.
+export interface AddedInvoice {
+  invoiceNo: string;
+  customer: string;
+  po: string | null;
+  invoiceDate: string | null;
+  dueDate: string | null;
+  balance: number;
+}
+
 export interface PreviewSummary {
   added: number;
   updated: number;
   removed: number;
   removedInvoices: RemovedInvoice[];
+  addedInvoices: AddedInvoice[];
 }
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -61,6 +72,8 @@ export default function ArUploadPreview({
   // Taking away a big share of what's on the page is the sign of a partial/wrong report.
   const bigRemoval = summary.removed > 0 && (summary.removed >= 10 || summary.removed >= existingCount * 0.25);
   const [showRemoved, setShowRemoved] = useState(false);
+  const [showAdded, setShowAdded] = useState(false);
+  const addedTotal = summary.addedInvoices.reduce((s, i) => s + i.balance, 0);
   const removedTotal = summary.removedInvoices.reduce((s, i) => s + i.balance, 0);
   const withNotes = summary.removedInvoices.filter((i) => i.hasNotes).length;
 
@@ -93,6 +106,57 @@ export default function ArUploadPreview({
         {summary.added} new · {summary.updated} updated ·{" "}
         <span className={summary.removed > 0 ? "font-bold text-red-600" : ""}>{summary.removed} will be removed</span> (no longer on the report)
       </p>
+      {summary.added > 0 && (
+        <div className="rounded border border-green-300">
+          <button
+            type="button"
+            onClick={() => setShowAdded((v) => !v)}
+            aria-expanded={showAdded}
+            className="flex w-full items-center justify-between gap-2 bg-green-50 px-3 py-2 text-left text-sm font-bold text-green-800 hover:bg-green-100"
+          >
+            <span>
+              {showAdded ? "▾" : "▸"} {summary.added} new invoice{summary.added === 1 ? "" : "s"} set to be added - see the list
+            </span>
+            <span className="text-xs font-semibold">{money(addedTotal)}</span>
+          </button>
+          {showAdded && (
+            <div className="max-h-64 overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead className="sticky top-0 bg-gray-100 text-left text-black">
+                  <tr>
+                    <th className="px-2 py-1">Customer</th>
+                    <th className="px-2 py-1">Invoice</th>
+                    <th className="px-2 py-1">PO</th>
+                    <th className="px-2 py-1">Invoice date</th>
+                    <th className="px-2 py-1">Due</th>
+                    <th className="px-2 py-1 text-right">Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.addedInvoices.map((i) => (
+                    <tr key={`${i.customer}-${i.invoiceNo}`} className="border-t border-black/10">
+                      <td className="px-2 py-1">{i.customer}</td>
+                      <td className="px-2 py-1 font-medium">{i.invoiceNo}</td>
+                      <td className="px-2 py-1">{i.po ?? ""}</td>
+                      <td className="px-2 py-1">{i.invoiceDate ?? ""}</td>
+                      <td className="px-2 py-1">{i.dueDate ?? ""}</td>
+                      <td className="px-2 py-1 text-right">{money(i.balance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="border-t-2 border-black/20 bg-gray-50 font-bold">
+                  <tr>
+                    <td className="px-2 py-1" colSpan={5}>
+                      Total being added
+                    </td>
+                    <td className="px-2 py-1 text-right">{money(addedTotal)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
       {summary.removed > 0 && (
         <div className="rounded border border-red-300">
           <button
