@@ -19,8 +19,10 @@ import {
   type Role,
 } from "@/lib/roles";
 import { loadRoleAccess } from "@/lib/roleAccess";
+import { getSecurityState, isBlockedNow } from "@/lib/security/lockdown";
+import { logSecurityEvent, requestInfo } from "@/lib/security/events";
 
-export async function updateSession(request: NextRequest) {
+export async function updateSession(request: NextRequest, background: (work: Promise<unknown>) => void = () => {}) {
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(
@@ -69,6 +71,26 @@ export async function updateSession(request: NextRequest) {
   const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
   const role = (profile?.role ?? null) as Role | null;
   const homePath = role === "broker_carrier" ? BROKER_PENDING_PATH : "/";
+
+  // Emergency switches (Supreme Tab > Security): a frozen outside login, a disabled login, or a full lockdown turns
+  // the person away to a "temporarily offline" page. The owner account is never blocked.
+  const security = await getSecurityState();
+  const blocked = isBlockedNow(security, { id: user.id, isOwner: isSupremeUser(user.email ?? null), role });
+  if (blocked && pathname !== "/locked") {
+    const url = request.nextUrl.clone();
+    url.pathname = "/locked";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+  if (!blocked && pathname === "/locked") {
+    const url = request.nextUrl.clone();
+    url.pathname = homePath;
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+  // Every refusal below is written to the security log (a carrier digging around for pages is what it is for).
+  const refuse = (kind: "blocked_path" | "denied_path") =>
+    background(logSecurityEvent({ kind, severity: "warn", userId: user.id, email: user.email ?? null, role, path: pathname, ...requestInfo(request.headers) }));
   // What this role may open (editable on User Roles). The Supreme account is
   // never limited by it.
   const access = isSupremeUser(user.email ?? null) ? FULL_ACCESS : await loadRoleAccess(supabase, role);
@@ -85,6 +107,7 @@ export async function updateSession(request: NextRequest) {
   // it can never fall through to it.
   if (role === "broker_carrier") {
     if (!brokerCarrierPathAllowed(pathname)) {
+      refuse("blocked_path");
       const url = request.nextUrl.clone();
       url.pathname = BROKER_PENDING_PATH;
       return NextResponse.redirect(url);
@@ -96,6 +119,7 @@ export async function updateSession(request: NextRequest) {
   // generic tab logic since tabForPath deliberately doesn't map this prefix
   // to any Tab (there's nothing for canAccessTab to approve or deny here).
   if (SUPREME_PATH_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) && !isSupremeUser(user.email ?? null)) {
+    refuse("denied_path");
     const url = request.nextUrl.clone();
     url.pathname = "/";
     return NextResponse.redirect(url);
@@ -110,6 +134,7 @@ export async function updateSession(request: NextRequest) {
     // roles.ts.
     const oversightOk = tab === "logistics" && hasLogisticsOversight(role) && logisticsOversightPathAllowed(pathname);
     if (!oversightOk) {
+      refuse("denied_path");
       const url = request.nextUrl.clone();
       url.pathname = "/";
       return NextResponse.redirect(url);
@@ -118,6 +143,7 @@ export async function updateSession(request: NextRequest) {
 
   // A single page the role's settings hide inside an otherwise-open section.
   if (!pageGranted && isPageHidden(access, pathname)) {
+    refuse("denied_path");
     const url = request.nextUrl.clone();
     url.pathname = "/";
     return NextResponse.redirect(url);

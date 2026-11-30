@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { adminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { getSecurityState, isBlockedNow } from "@/lib/security/lockdown";
 
 // Who is using the Broker Pending List. The portal reads and writes through the service-role client
 // (carrier logins have no direct database access to loads), so every call must start here: it names
@@ -21,6 +22,8 @@ export async function requireBroker(): Promise<{ broker: PortalBroker } | { erro
   if (!user) return { error: "You're not signed in." };
   const { data: profile } = await supabase.from("profiles").select("role, broker_id").eq("id", user.id).maybeSingle();
   if (profile?.role !== "broker_carrier") return { error: "Only a carrier login can do this." };
+  // Frozen / disabled from Supreme Tab > Security: the portal stops working at once, even for an open session.
+  if (isBlockedNow(await getSecurityState(), { id: user.id, isOwner: false, role: "broker_carrier" })) return { error: "Carrier access is temporarily switched off. Please contact Harvest Best." };
   const brokerId = profile.broker_id as string | null;
   if (!brokerId) return { error: "Your login isn't linked to a carrier company yet - ask Harvest Best to finish setting it up." };
   const { data: broker } = await adminClient().from("brokers").select("name").eq("id", brokerId).maybeSingle();

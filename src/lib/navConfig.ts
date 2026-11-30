@@ -213,6 +213,7 @@ export const NAV: NavCategory[] = [
       { href: "/supreme/workflow", label: "Workflow" },
       { href: "/supreme/meal-plans", label: "Meal Plans" },
       { href: "/supreme/users", label: "User Roles" },
+      { href: "/supreme/security", label: "Security" },
       { href: "/supreme/notifications", label: "Notifications" },
       { href: "/supreme/devices", label: "Devices" },
       { href: "/supreme/produce", label: "Produce" },

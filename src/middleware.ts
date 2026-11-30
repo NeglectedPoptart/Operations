@@ -1,8 +1,9 @@
-import { type NextRequest } from "next/server";
+import { type NextFetchEvent, type NextRequest } from "next/server";
 import { updateSession } from "@/lib/supabase/middleware";
 
-export async function middleware(request: NextRequest) {
-  return updateSession(request);
+export async function middleware(request: NextRequest, event: NextFetchEvent) {
+  // Security logging runs after the response is on its way (it must not slow a page down).
+  return updateSession(request, (work) => event.waitUntil(work));
 }
 
 // api/agents/tick is called by the scheduler with no session (it checks
