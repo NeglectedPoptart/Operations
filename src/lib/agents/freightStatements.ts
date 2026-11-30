@@ -32,6 +32,9 @@ export interface StatementDeps {
 const STATEMENT_WORDS = /statement|aging|\bsoa\b|open invoices?|outstanding|a\/r\b/i;
 // A forwarded freight INVOICE (rather than a statement) - one carrier's own invoice PDF per file.
 const INVOICE_WORDS = /invoice/i;
+// Subjects of mail that is part of normal work, not a statement: a reply carrying the HOPS tag, or a reply to one of
+// the notices HOPS sends a carrier (new load booked, order added, charge or credit added).
+const OWN_MAIL = /\[HOPS-[0-9A-F]{6}\]|^\s*(re|fw|fwd)\s*:\s*(new load booked|order added|charge added|credit added)/i;
 // Carriers whose PDF is a single invoice, not a statement of many. It adds a line, and doesn't count as a statement check.
 const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "RWB"]);
 // A scanned proof-of-delivery file sent along with an invoice ("POD_Invoice_AF271B.pdf"): no text to read, not a statement.
@@ -227,9 +230,16 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
   const remember = (value: string) => db.from("agent_state").upsert({ key: stateKey, value, updated_at: new Date().toISOString() });
 
   const body = msg.fullText || msg.text;
+  // Replies to our own emails (carrier load notices, the HOPS reply tag) are ordinary mail, never a statement.
+  if (OWN_MAIL.test(msg.subject)) {
+    await remember("not_statement");
+    return false;
+  }
   const named = hintsIn(`${msg.subject} ${msg.fromEmail}`);
-  const looksLike = named.length > 0 || STATEMENT_WORDS.test(msg.subject) || /\bJEAR PO\b/i.test(body);
   const files = msg.hasAttachments ? await listStatementAttachments(msg.id).catch(() => []) : [];
+  // A carrier's name alone (in the subject, say "...Jerue#20371724") doesn't make it a statement: it also needs a
+  // statement file with it, statement words in the subject, or Jear's table pasted in the body.
+  const looksLike = STATEMENT_WORDS.test(msg.subject) || /\bJEAR PO\b/i.test(body) || (named.length > 0 && files.length > 0);
   const fileHints = files.some((f) => hintsIn(f.fileName).length > 0 || STATEMENT_WORDS.test(f.fileName));
   // Not obviously a statement, but it says "invoice" and has a file: it might be a carrier's invoice. That is only
   // acted on if a file turns out to be one a parser reads - anything else is left for the other readers, silently.
