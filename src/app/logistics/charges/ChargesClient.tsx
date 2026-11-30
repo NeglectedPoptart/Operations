@@ -12,6 +12,7 @@ import {
   payerSummary,
   payerTone,
   recoveryLabel,
+  type ChargeCause,
   type ChargePayer,
   type RecoveryStatus,
 } from "@/lib/loadCharges";
@@ -29,7 +30,7 @@ export interface ChargeRow {
   createdAt: string;
   payer: ChargePayer | null;
   payerName: string | null;
-  cause: "expected" | "our_error" | null;
+  cause: ChargeCause | null;
   recoveryStatus: RecoveryStatus;
   recoveredAmount: number | null;
   recoveredAt: string | null;

@@ -1,19 +1,19 @@
 "use client";
 
-import { CHARGE_CAUSES, CHARGE_PAYERS, type ChargePayer } from "@/lib/loadCharges";
+import { CHARGE_CAUSES, CHARGE_PAYERS, type ChargeCause, type ChargePayer } from "@/lib/loadCharges";
 
 const inputClass = "rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black placeholder:text-black/40";
 
 export interface PayerValue {
   payer: ChargePayer | "";
   payerName: string;
-  cause: "" | "expected" | "our_error";
+  cause: "" | ChargeCause;
 }
 
 export const emptyPayer = (warehouse = ""): PayerValue => ({ payer: "", payerName: warehouse, cause: "" });
 
 // "Who should pay this?" - one tap on Harvest Best / Warehouse / Carrier / Customer / Other, then the
-// one follow-up that choice needs (expected vs our error, which warehouse, or the carrier being charged).
+// one follow-up that choice needs (which of our teams, which warehouse, or the carrier being charged).
 export default function ChargePayerPicker({
   value,
   onChange,
@@ -47,7 +47,7 @@ export default function ChargePayerPicker({
       {chosen && <p className="text-xs text-black/60 dark:text-white/60">{chosen.value === "carrier" && carrierName ? `Deduct it from ${carrierName} - their error.` : `${chosen.hint}.`}</p>}
       {value.payer === "harvest_best" && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="font-medium">Why?</span>
+          <span className="font-medium">Which team?</span>
           {CHARGE_CAUSES.map((c) => (
             <button
               key={c.value}

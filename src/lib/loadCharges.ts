@@ -17,7 +17,7 @@ export const CHARGE_KINDS = [
 export type ChargePayer = "harvest_best" | "warehouse" | "carrier" | "customer" | "other";
 
 export const CHARGE_PAYERS: { value: ChargePayer; label: string; short: string; hint: string; tone: string }[] = [
-  { value: "harvest_best", label: "Harvest Best", short: "Us", hint: "We absorb it - expected, or our own mistake", tone: "border-blue-500 bg-blue-50 text-blue-900 dark:bg-blue-900/30 dark:text-blue-100" },
+  { value: "harvest_best", label: "Harvest Best", short: "Us", hint: "We absorb it - pick which team it belongs to", tone: "border-blue-500 bg-blue-50 text-blue-900 dark:bg-blue-900/30 dark:text-blue-100" },
   { value: "warehouse", label: "Warehouse", short: "Warehouse", hint: "The warehouse made the error", tone: "border-amber-500 bg-amber-50 text-amber-900 dark:bg-amber-900/30 dark:text-amber-100" },
   { value: "carrier", label: "Carrier", short: "Carrier", hint: "Deduct it from the carrier - their error", tone: "border-red-500 bg-red-50 text-red-900 dark:bg-red-900/30 dark:text-red-100" },
   { value: "customer", label: "Customer", short: "Customer", hint: "The customer / receiver should pay", tone: "border-purple-500 bg-purple-50 text-purple-900 dark:bg-purple-900/30 dark:text-purple-100" },
@@ -27,11 +27,28 @@ export const CHARGE_PAYERS: { value: ChargePayer; label: string; short: string; 
 export const payerLabel = (p: string | null | undefined) => CHARGE_PAYERS.find((x) => x.value === p)?.label ?? "Not assigned";
 export const payerTone = (p: string | null | undefined) => CHARGE_PAYERS.find((x) => x.value === p)?.tone ?? "border-black/30 bg-black/5 text-black/70 dark:bg-white/10 dark:text-white/70";
 
-// Why Harvest Best is bearing it.
-export const CHARGE_CAUSES: { value: "expected" | "our_error"; label: string }[] = [
-  { value: "expected", label: "Expected cost" },
-  { value: "our_error", label: "Our error" },
+// When Harvest Best bears a charge: which team it belongs to. (Extra charges are never "expected", so that old choice
+// is no longer offered - "expected" / "our_error" only remain on charges saved before migration 182.)
+export type ChargeCause = "expected" | "our_error" | "sales" | "qc" | "operations" | "warehouse" | "mexico" | "unknown";
+
+export const CHARGE_CAUSES: { value: ChargeCause; label: string }[] = [
+  { value: "sales", label: "Sales" },
+  { value: "qc", label: "QC" },
+  { value: "operations", label: "Operations" },
+  { value: "warehouse", label: "Warehouse" },
+  { value: "mexico", label: "Mexico" },
+  { value: "unknown", label: "Not sure yet" },
 ];
+
+const CAUSE_LABELS: Record<string, string> = {
+  ...Object.fromEntries(CHARGE_CAUSES.map((c) => [c.value, c.label])),
+  expected: "expected cost",
+  our_error: "our error",
+};
+
+export const causeLabel = (cause: string | null | undefined): string => (cause ? (CAUSE_LABELS[cause] ?? cause) : "");
+
+export const isChargeCause = (v: unknown): v is ChargeCause => typeof v === "string" && v in CAUSE_LABELS;
 
 // Getting the money back from whoever should pay (not used when Harvest Best absorbs it).
 export type RecoveryStatus = "open" | "billed" | "recovered" | "written_off";
@@ -59,7 +76,7 @@ export interface LoadCharge {
   // Migration 164 - absent / null on charges added before it.
   payer?: ChargePayer | null;
   payer_name?: string | null;
-  cause?: "expected" | "our_error" | null;
+  cause?: ChargeCause | null;
   recovery_status?: RecoveryStatus;
   recovered_amount?: number | null;
   recovered_at?: string | null;
@@ -73,7 +90,7 @@ export interface LoadCharge {
 export function payerSummary(c: Pick<LoadCharge, "payer" | "payer_name" | "cause">, carrierName?: string | null): string {
   if (!c.payer) return "Not assigned";
   const base = payerLabel(c.payer);
-  if (c.payer === "harvest_best") return c.cause ? `${base} - ${c.cause === "our_error" ? "our error" : "expected"}` : base;
+  if (c.payer === "harvest_best") return c.cause ? `${base} - ${causeLabel(c.cause)}` : base;
   if (c.payer === "carrier") return `${base}${carrierName ? ` - ${carrierName}` : ""}`;
   return c.payer_name ? `${base} - ${c.payer_name}` : base;
 }

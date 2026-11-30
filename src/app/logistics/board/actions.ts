@@ -11,6 +11,7 @@ import zipcodes from "zipcodes";
 import { createClient } from "@/lib/supabase/server";
 import { requestLoadUpdate, sendDeliveredNotice, serviceClient, triggerCustomerDelivered } from "@/lib/agents/run";
 import { personName } from "@/lib/displayName";
+import { isChargeCause } from "@/lib/loadCharges";
 import { todayISO } from "@/lib/dates";
 import { destinationLabel, normalizeForMatch } from "@/lib/laneLabel";
 import { splitDestinationLabel } from "@/lib/destination";
@@ -732,12 +733,13 @@ export async function addLoadCharge(input: {
     note: chargeNote,
     payer: input.payer,
     payer_name: input.payer === "warehouse" || input.payer === "customer" ? input.payerName?.trim() || null : null,
-    cause: input.payer === "harvest_best" && (input.cause === "expected" || input.cause === "our_error") ? input.cause : null,
+    cause: input.payer === "harvest_best" && isChargeCause(input.cause) ? input.cause : null,
     // Nothing to get back when we absorb it.
     recovery_status: "open",
     created_by: user ? await personName(supabase, user) : null,
   });
   if (error) {
+    if (/load_charges_cause_check/.test(error.message)) return { error: "Responsible teams aren't set up yet - run migration 182." };
     if (/payer|cause|recovery_status/.test(error.message)) return { error: PAYER_MIGRATION_MESSAGE };
     return { error: /load_charges/.test(error.message) ? "Charges aren't set up yet - ask the admin to run migration 155." : error.message };
   }
@@ -781,7 +783,7 @@ export async function updateLoadCharge(
       note: patch.note.trim() || null,
       payer: patch.payer,
       payer_name: patch.payer === "warehouse" || patch.payer === "customer" || patch.payer === "other" ? patch.payerName.trim() || null : null,
-      cause: absorbed && (patch.cause === "expected" || patch.cause === "our_error") ? patch.cause : null,
+      cause: absorbed && isChargeCause(patch.cause) ? patch.cause : null,
       recovery_status: absorbed ? "open" : patch.recoveryStatus,
       recovered_amount: absorbed ? null : recovered,
       recovered_at: absorbed ? null : patch.recoveredAt || null,
@@ -954,7 +956,7 @@ export async function reviewChargeRequest(input: {
       ...base,
       payer,
       payer_name: payer === "warehouse" || payer === "customer" ? input.payerName?.trim() || null : null,
-      cause: payer === "harvest_best" && (input.cause === "expected" || input.cause === "our_error") ? input.cause : null,
+      cause: payer === "harvest_best" && isChargeCause(input.cause) ? input.cause : null,
     };
     let { data: charge, error: chargeError } = await supabase.from("load_charges").insert(withPayer).select("id").single();
     // Migration 164 not run yet: still add the charge, just without who pays it.
