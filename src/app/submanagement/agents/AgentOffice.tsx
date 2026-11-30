@@ -710,7 +710,7 @@ export function AgentChat({ agent, events, waiting, renderSettings, onClose }: {
     (async () => {
       await say(
         <>
-          Hi! I&apos;m <b>{look.name}</b>, the {look.role.toLowerCase()}. {statusLine(agent)}
+          <b>{agent.name}</b>. {statusLine(agent)}
           {waiting > 0 && (
             <>
               {" "}
@@ -851,9 +851,9 @@ export function AgentChat({ agent, events, waiting, renderSettings, onClose }: {
             </div>
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-lg font-bold leading-tight">{look.name}</p>
+            <p className="text-lg font-bold leading-tight">{agent.name}</p>
             <p className="text-xs opacity-90">
-              {look.role} · {agent.name} · <span className="font-semibold">{agent.enabled ? "ON" : "OFF"}</span>
+              <span className="font-semibold">{agent.enabled ? "ON" : "OFF"}</span>
             </p>
           </div>
           <button onClick={onClose} className="rounded-full px-3 py-1 text-xl leading-none hover:bg-white/20" aria-label="Close">
@@ -880,7 +880,7 @@ export function AgentChat({ agent, events, waiting, renderSettings, onClose }: {
         </div>
 
         <footer className="border-t border-black/10 bg-white px-3 py-3">
-          <p className="mb-1.5 text-[11px] font-semibold uppercase text-black/45">Say something to {look.name}</p>
+          <p className="mb-1.5 text-[11px] font-semibold uppercase text-black/45">Ask this agent</p>
           <div className="flex flex-wrap gap-1.5">
             {options.map((o) => (
               <button

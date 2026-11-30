@@ -5,10 +5,11 @@ import { createClient } from "@/lib/supabase/client";
 import type { Agent, AgentEvent } from "@/lib/agents/types";
 import { AgentChat, OFFICE_CSS, lookFor } from "./AgentOffice";
 
-// The agents as an orbit: HOPS sits in the middle like a radar and every agent is a satellite around it. An agent
-// that is switched off is dim; one that just did something glows, pings, and has a beam running to the core; one with
-// emails to approve or replies to review wears an amber badge; one whose last run failed wears a red one. Click a
-// satellite to talk to that agent (status, what they do, recent activity, run now, on/off, settings).
+// The agents as an orbit (matches design_options/agents_option_1_orbit.html): HOPS in the middle like a radar with the
+// HOP@ inbox on the left, and every agent a satellite around it. The number in each bubble is what that agent did in
+// the last 24 hours; the label is what it does. A satellite that just did something glows, pings and has a beam running
+// to the core; a switched-off one is dim; an amber badge means emails/replies waiting for you and a red ! means its last
+// run failed. Click a satellite to open that agent (status, activity, run now, on/off, settings).
 
 const POLL_MS = 6000;
 const DAY_MS = 24 * 3_600_000;
@@ -16,9 +17,9 @@ const DAY_MS = 24 * 3_600_000;
 const BUSY_MS = 90_000;
 
 const CX = 450;
-const CY = 315;
-const RADII = [150, 240];
-const SAT_R = 27;
+const CY = 300;
+const RADII = [150, 245];
+const SAT_R = 24;
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -33,20 +34,22 @@ function ago(iso: string | null, now: number): string {
   return `${Math.round(h / 24)} d ago`;
 }
 
-// Spreads the agents over two rings (inner ring first, up to 4 on it), evenly spaced and staggered so labels
-// don't sit on top of each other.
+function point(ring: number, deg: number): { x: number; y: number } {
+  const a = (deg * Math.PI) / 180;
+  return { x: r1(CX + RADII[ring] * Math.cos(a)), y: r1(CY + RADII[ring] * Math.sin(a)) };
+}
+
+// Alternate agents between the inner and outer ring, fanned across the right of the diagram so the inbox on the left
+// stays clear (inner ring -90..130 degrees, outer -50..150), like the design.
 function layout(count: number): { x: number; y: number }[] {
-  const inner = Math.min(count, count > 5 ? 4 : count);
+  const inner = Math.ceil(count / 2);
   const outer = count - inner;
+  const spread = (n: number, i: number, from: number, to: number) => (n === 1 ? (from + to) / 2 : from + ((to - from) / (n - 1)) * i);
   const out: { x: number; y: number }[] = [];
-  const put = (ring: number, n: number, offsetDeg: number) => {
-    for (let i = 0; i < n; i++) {
-      const a = ((offsetDeg + (360 / n) * i) * Math.PI) / 180;
-      out.push({ x: r1(CX + RADII[ring] * Math.cos(a)), y: r1(CY + RADII[ring] * Math.sin(a)) });
-    }
-  };
-  put(0, inner, -90);
-  if (outer > 0) put(1, outer, -90 + 180 / outer);
+  for (let i = 0; i < count; i++) {
+    const k = Math.floor(i / 2);
+    out.push(i % 2 === 0 ? point(0, spread(inner, k, -90, 130)) : point(1, spread(outer, k, -50, 150)));
+  }
   return out;
 }
 
@@ -88,6 +91,7 @@ export default function AgentOrbit({
   }, []);
 
   const spots = useMemo(() => layout(agents.length), [agents.length]);
+  const colorOf = (a: Agent) => lookFor(a.key).shirt;
 
   const info = useMemo(() => {
     const map = new Map<string, { busy: boolean; error: boolean; today: number; last: AgentEvent | null }>();
@@ -108,9 +112,11 @@ export default function AgentOrbit({
 
   const onShift = agents.filter((a) => a.enabled).length;
   const anyBusy = agents.some((a) => info.get(a.id)?.busy);
+  const inboxToday = events.filter((e) => e.kind === "inbox" || e.kind === "reply").length;
   const talking = agents.find((a) => a.id === talkingId) ?? null;
   const hover = agents.find((a) => a.id === hoverId) ?? null;
   const hoverInfo = hover ? info.get(hover.id) : null;
+  const feed = events.filter((e) => e.agent_id).slice(0, 6);
 
   return (
     <>
@@ -118,32 +124,27 @@ export default function AgentOrbit({
       <style>{`
         @keyframes ao-spin { to { transform: rotate(360deg); } }
         @keyframes ao-flow { to { stroke-dashoffset: -30; } }
-        @keyframes ao-ping { 0% { opacity: .8; transform: scale(1); } 100% { opacity: 0; transform: scale(2.3); } }
-        @keyframes ao-breathe { 0%,100% { opacity: .3; transform: scale(1); } 50% { opacity: .7; transform: scale(1.06); } }
-        .ao-sweep { animation: ao-spin ${anyBusy ? 3.5 : 10}s linear infinite; transform-origin: ${CX}px ${CY}px; }
-        .ao-orbit-a { animation: ao-spin 120s linear infinite; transform-origin: ${CX}px ${CY}px; }
-        .ao-orbit-b { animation: ao-spin 180s linear infinite reverse; transform-origin: ${CX}px ${CY}px; }
-        .ao-flow { animation: ao-flow .9s linear infinite; }
-        .ao-ping { animation: ao-ping 1.6s ease-out infinite; transform-box: fill-box; transform-origin: center; }
-        .ao-breathe { animation: ao-breathe 3.2s ease-in-out infinite; transform-origin: ${CX}px ${CY}px; }
+        @keyframes ao-ping { 0% { opacity: .8; transform: scale(1); } 100% { opacity: 0; transform: scale(2.4); } }
+        .ao-sweep { animation: ao-spin ${anyBusy ? 3.5 : 7}s linear infinite; transform-origin: ${CX}px ${CY}px; }
+        .ao-ringA { animation: ao-spin 90s linear infinite; transform-origin: ${CX}px ${CY}px; }
+        .ao-ringB { animation: ao-spin 140s linear infinite reverse; transform-origin: ${CX}px ${CY}px; }
+        .ao-flow { animation: ao-flow .8s linear infinite; }
+        .ao-ping { animation: ao-ping 1.5s ease-out infinite; transform-box: fill-box; transform-origin: center; }
         .ao-sat { cursor: pointer; outline: none; }
-        .ao-sat:hover .ao-orb, .ao-sat:focus-visible .ao-orb { stroke-width: 4; }
-        @media (prefers-reduced-motion: reduce) { .ao-sweep, .ao-orbit-a, .ao-orbit-b, .ao-flow, .ao-ping, .ao-breathe { animation: none; } }
+        .ao-sat:hover circle.ao-body, .ao-sat:focus-visible circle.ao-body { stroke-width: 3.5; }
+        @media (prefers-reduced-motion: reduce) { .ao-sweep, .ao-ringA, .ao-ringB, .ao-flow, .ao-ping { animation: none; } }
       `}</style>
 
-      <div
-        className="relative overflow-hidden rounded-xl border border-white/10 p-3 text-slate-100 shadow-lg"
-        style={{ background: "radial-gradient(1200px 500px at 45% 0%, #16264a 0%, #0b1220 55%, #070b14 100%)" }}
-      >
-        <svg viewBox="0 0 900 650" className="w-full" role="img" aria-label="The HOPS agents in orbit around HOPS">
+      <div className="relative overflow-hidden rounded-[18px] border border-[#1b2b4d] text-[#e2e8f0] shadow-lg" style={{ background: "radial-gradient(1200px 520px at 45% 0%, #16264a 0%, #0b1220 55%, #070b14 100%)" }}>
+        <svg viewBox="0 0 900 600" className="block h-auto w-full" role="img" aria-label="The HOPS agents in orbit around HOPS">
           <defs>
             <radialGradient id="ao-core" cx="50%" cy="40%" r="70%">
-              <stop offset="0%" stopColor="#2a4d96" />
-              <stop offset="100%" stopColor="#0a1530" />
+              <stop offset="0" stopColor="#2a4d96" />
+              <stop offset="1" stopColor="#0a1530" />
             </radialGradient>
             <linearGradient id="ao-wedge" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#fbbf24" stopOpacity="0" />
-              <stop offset="100%" stopColor="#fbbf24" stopOpacity="0.24" />
+              <stop offset="0" stopColor="#fbbf24" stopOpacity="0" />
+              <stop offset="1" stopColor="#fbbf24" stopOpacity="0.28" />
             </linearGradient>
             <filter id="ao-glow" x="-80%" y="-80%" width="260%" height="260%">
               <feGaussianBlur stdDeviation="5" result="b" />
@@ -152,83 +153,81 @@ export default function AgentOrbit({
                 <feMergeNode in="SourceGraphic" />
               </feMerge>
             </filter>
-            {agents.map((a, i) => {
-              const p = spots[i];
-              return (
-                <g key={`def-${a.id}`}>
-                  <radialGradient id={`ao-orb-${a.id}`} cx="35%" cy="30%" r="75%">
-                    <stop offset="0%" stopColor="#ffffff" stopOpacity="0.55" />
-                    <stop offset="45%" stopColor={lookFor(a.key).shirt} />
-                    <stop offset="100%" stopColor="#0a1226" />
-                  </radialGradient>
-                  <path id={`ao-beam-${a.id}`} d={`M ${CX} ${CY} L ${p.x} ${p.y}`} />
-                </g>
-              );
-            })}
+            {agents.map((a, i) => (
+              <path key={`beam-${a.id}`} id={`ao-beam-${a.id}`} d={`M ${CX} ${CY} L ${spots[i].x} ${spots[i].y}`} />
+            ))}
           </defs>
 
-          <g stroke="#ffffff" strokeOpacity="0.04">
-            <line x1={CX} y1="0" x2={CX} y2="650" />
-            <line x1="0" y1={CY} x2="900" y2={CY} />
+          <g stroke="#fff" strokeOpacity=".04">
+            <path d="M450 0V600M0 300H900" />
           </g>
-          <g className="ao-orbit-a">
-            <circle cx={CX} cy={CY} r={RADII[0]} fill="none" stroke="#2b4a86" strokeOpacity="0.7" strokeDasharray="3 9" />
+          <g className="ao-ringA">
+            <circle cx={CX} cy={CY} r={RADII[0]} fill="none" stroke="#2b4a86" strokeOpacity=".7" strokeDasharray="3 9" />
           </g>
-          <g className="ao-orbit-b">
-            <circle cx={CX} cy={CY} r={RADII[1]} fill="none" stroke="#2b4a86" strokeOpacity="0.55" strokeDasharray="2 12" />
+          <g className="ao-ringB">
+            <circle cx={CX} cy={CY} r={RADII[1]} fill="none" stroke="#2b4a86" strokeOpacity=".55" strokeDasharray="2 12" />
+            <circle cx={CX} cy={CY} r="285" fill="none" stroke="#1b2b4d" />
           </g>
-          <circle cx={CX} cy={CY} r="285" fill="none" stroke="#1b2b4d" />
-          <g className="ao-sweep">
-            <path d={`M ${CX} ${CY} L ${CX} ${CY - 285} A 285 285 0 0 1 ${CX + 285} ${CY} Z`} fill="url(#ao-wedge)" />
-          </g>
+          <path className="ao-sweep" d="M450 300 L450 15 A285 285 0 0 1 735 300 Z" fill="url(#ao-wedge)" />
 
           {/* beams from the core to every agent that is working */}
           {agents.map((a) => {
-            const busy = info.get(a.id)?.busy;
-            if (!busy) return null;
-            const color = lookFor(a.key).shirt;
+            if (!info.get(a.id)?.busy) return null;
             return (
-              <g key={`beam-${a.id}`}>
-                <use href={`#ao-beam-${a.id}`} fill="none" stroke={color} strokeWidth="2.5" strokeOpacity="0.9" strokeDasharray="6 8" className="ao-flow" />
-                {[0, 0.8].map((d) => (
-                  <circle key={d} r="5" fill="#fde68a" filter="url(#ao-glow)">
-                    <animateMotion dur="1.6s" begin={`${d}s`} repeatCount="indefinite">
-                      <mpath href={`#ao-beam-${a.id}`} />
-                    </animateMotion>
-                  </circle>
-                ))}
+              <g key={`b-${a.id}`}>
+                <use href={`#ao-beam-${a.id}`} fill="none" stroke={colorOf(a)} strokeWidth="2.5" strokeDasharray="6 8" opacity=".9" className="ao-flow" />
+                <circle r="5" fill="#fde68a" filter="url(#ao-glow)">
+                  <animateMotion dur="1s" repeatCount="indefinite">
+                    <mpath href={`#ao-beam-${a.id}`} />
+                  </animateMotion>
+                </circle>
               </g>
             );
           })}
 
+          {/* the HOP@ inbox */}
+          <g transform="translate(70 300)">
+            <circle r="38" fill="#0f1b33" stroke={anyBusy ? "#fbbf24" : "#475569"} strokeWidth="2" />
+            <rect x="-17" y="-11" width="34" height="22" rx="3" fill="none" stroke="#e2e8f0" strokeWidth="2" />
+            <path d="M-17 -9L0 3L17 -9" fill="none" stroke="#e2e8f0" strokeWidth="2" />
+            <text y="62" textAnchor="middle" fontSize="13" fontWeight="700" fill="#e2e8f0">
+              HOP@ inbox
+            </text>
+            <text y="80" textAnchor="middle" fontSize="11" fill="#94a3b8">
+              {inboxToday} emails today
+            </text>
+          </g>
+          <path d="M108 300 L350 300" stroke={anyBusy ? "#fbbf24" : "#334155"} strokeWidth="2" strokeDasharray="6 8" fill="none" className={anyBusy ? "ao-flow" : ""} />
+
           {/* core */}
           <g>
-            <circle cx={CX} cy={CY} r="84" fill={anyBusy ? "#fbbf24" : "#34d399"} opacity="0.12" className="ao-breathe" />
-            <circle cx={CX} cy={CY} r="70" fill="none" stroke="#1e293b" strokeWidth="6" />
-            <circle cx={CX} cy={CY} r="70" fill="none" stroke={anyBusy ? "#fbbf24" : "#34d399"} strokeWidth="6" strokeOpacity="0.8" filter="url(#ao-glow)" />
-            <circle cx={CX} cy={CY} r="60" fill="url(#ao-core)" stroke="#2b4a86" strokeWidth="1.5" />
+            <circle cx={CX} cy={CY} r="78" fill="none" stroke="#1e293b" strokeWidth="6" />
+            <circle cx={CX} cy={CY} r="78" fill="none" stroke="#fbbf24" strokeWidth="6" strokeLinecap="round" strokeDasharray="100 700" className="ao-sweep" opacity={anyBusy ? 1 : 0} filter="url(#ao-glow)" />
+            <circle cx={CX} cy={CY} r="66" fill="url(#ao-core)" stroke="#2b4a86" strokeWidth="1.5" />
             <text x={CX} y={CY - 2} textAnchor="middle" fontSize="28" fontWeight="800" letterSpacing="2" fill="#f1f5f9">
               HOPS
             </text>
             <text x={CX} y={CY + 18} textAnchor="middle" fontSize="11" fill={anyBusy ? "#fde68a" : "#94a3b8"}>
-              {anyBusy ? "agents working" : `${onShift} of ${agents.length} on shift`}
+              {anyBusy ? "processing…" : `${onShift} of ${agents.length} on shift`}
             </text>
           </g>
 
           {/* the agents */}
           {agents.map((a, i) => {
             const p = spots[i];
-            const look = lookFor(a.key);
+            const color = colorOf(a);
             const s = info.get(a.id)!;
             const count = waiting[a.id] ?? 0;
-            const dim = !a.enabled;
+            const off = !a.enabled;
             return (
               <g
                 key={a.id}
                 className="ao-sat"
+                transform={`translate(${p.x} ${p.y})`}
+                opacity={off ? 0.5 : 1}
                 tabIndex={0}
                 role="button"
-                aria-label={`Talk to ${look.name}, the ${look.role}`}
+                aria-label={`${a.name} - open`}
                 onClick={() => setTalkingId(a.id)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -238,68 +237,84 @@ export default function AgentOrbit({
                 }}
                 onMouseEnter={() => setHoverId(a.id)}
                 onMouseLeave={() => setHoverId((h) => (h === a.id ? null : h))}
-                opacity={dim ? 0.5 : 1}
               >
-                {s.busy && <circle cx={p.x} cy={p.y} r={SAT_R} fill="none" stroke={look.shirt} strokeWidth="2" className="ao-ping" />}
-                <circle
-                  className="ao-orb"
-                  cx={p.x}
-                  cy={p.y}
-                  r={SAT_R}
-                  fill={`url(#ao-orb-${a.id})`}
-                  stroke={s.busy ? look.shirt : dim ? "#334155" : `${look.shirt}aa`}
-                  strokeWidth={s.busy ? 3.5 : 2.5}
-                  filter={s.busy ? "url(#ao-glow)" : undefined}
-                />
-                <text x={p.x} y={p.y + 7} textAnchor="middle" fontSize="20" fontWeight="800" fill="#ffffff" style={{ pointerEvents: "none" }}>
-                  {look.name.slice(0, 1)}
+                {s.busy && <circle r={SAT_R} fill="none" stroke={color} strokeWidth="2" className="ao-ping" />}
+                <circle className="ao-body" r={SAT_R} fill="#0f1b33" stroke={s.busy ? color : off ? "#334155" : `${color}88`} strokeWidth="2" filter={s.busy ? "url(#ao-glow)" : undefined} />
+                <text y="5" textAnchor="middle" fontSize="15" fontWeight="800" fill={s.today > 0 ? color : "#64748b"} style={{ pointerEvents: "none" }}>
+                  {s.today}
                 </text>
                 {s.error && (
                   <g>
-                    <circle cx={p.x + 20} cy={p.y - 20} r="9" fill="#dc2626" />
-                    <text x={p.x + 20} y={p.y - 16} textAnchor="middle" fontSize="12" fontWeight="800" fill="#fff">
+                    <circle cx="19" cy="-19" r="9" fill="#dc2626" />
+                    <text x="19" y="-15" textAnchor="middle" fontSize="12" fontWeight="800" fill="#fff">
                       !
                     </text>
                   </g>
                 )}
                 {count > 0 && (
                   <g>
-                    <rect x={p.x - 40} y={p.y - 36} width="30" height="16" rx="8" fill="#fbbf24" />
-                    <text x={p.x - 25} y={p.y - 24.5} textAnchor="middle" fontSize="10.5" fontWeight="800" fill="#451a03">
+                    <rect x="-40" y="-34" width="30" height="16" rx="8" fill="#fbbf24" />
+                    <text x="-25" y="-22.5" textAnchor="middle" fontSize="10.5" fontWeight="800" fill="#451a03">
                       ✉ {count}
                     </text>
                   </g>
                 )}
-                <text x={p.x} y={p.y + SAT_R + 18} textAnchor="middle" fontSize="13" fontWeight="700" fill="#e2e8f0">
-                  {look.name}
-                </text>
-                <text x={p.x} y={p.y + SAT_R + 32} textAnchor="middle" fontSize="10.5" fill="#94a3b8">
-                  {look.role}
-                </text>
-                <text x={p.x} y={p.y + SAT_R + 46} textAnchor="middle" fontSize="10" fill={dim ? "#64748b" : s.busy ? "#fde68a" : "#64748b"}>
-                  {dim ? "switched off" : s.busy ? "working now" : `ran ${ago(a.last_run_at, now)}`}
+                <text y="44" textAnchor="middle" fontSize="12" fontWeight="700" fill="#e2e8f0">
+                  {a.name}
                 </text>
               </g>
             );
           })}
         </svg>
 
-        <div className="min-h-[2.75rem] rounded-md border border-white/10 bg-[#0a1226] px-3 py-2 text-xs text-slate-300">
+        <div className="min-h-[54px] border-t border-[#1b2b4d] bg-[#0a1226] px-5 py-3.5 text-[13px] text-[#cbd5e1]">
           {hover && hoverInfo ? (
             <>
-              <span className="font-bold" style={{ color: lookFor(hover.key).shirt }}>
-                {lookFor(hover.key).name}
-              </span>{" "}
-              · {lookFor(hover.key).role} · {hover.enabled ? (hover.mode === "approve" ? "you approve each email" : "sends on its own") : "switched off"} · {hoverInfo.today} thing{hoverInfo.today === 1 ? "" : "s"} in the last 24 hours
-              {hoverInfo.last && (
-                <span className={`block truncate ${hoverInfo.error ? "text-red-400" : "text-slate-400"}`}>
-                  {ago(hoverInfo.last.created_at, now)} · {hoverInfo.last.message}
-                </span>
-              )}
+              <b style={{ color: colorOf(hover) }}>{hover.name}</b> — {hover.description ?? lookFor(hover.key).intro}
+              <br />
+              <span className="text-[#94a3b8]">
+                {hover.enabled ? (hover.mode === "approve" ? "You approve each email" : "Sends on its own") : "Switched off"} · ran {ago(hover.last_run_at, now)} · {hoverInfo.today} in the last 24 hours
+                {hoverInfo.last ? ` · last: ${hoverInfo.last.message}` : ""}
+              </span>
             </>
           ) : (
-            <span className="text-slate-500">Hover over an agent to see what they last did - click one to talk to them.</span>
+            "Hover or tap any agent to see what it does and what it last did - click one to open it."
           )}
+        </div>
+
+        <div className="grid border-t border-[#1b2b4d] sm:grid-cols-2">
+          <div className="px-5 py-3.5 text-[12.5px]">
+            <h4 className="mb-2 text-[11px] tracking-[2px] text-[#64748b]">LIVE FEED</h4>
+            {feed.length === 0 ? (
+              <p className="text-[#64748b]">Nothing yet.</p>
+            ) : (
+              feed.map((e) => {
+                const a = agents.find((x) => x.id === e.agent_id);
+                return (
+                  <div key={e.id} className="flex items-start gap-2.5 border-b border-white/[0.03] py-[5px]">
+                    <span className="mt-1 h-2 w-2 flex-none rounded-full" style={{ background: e.kind === "error" ? "#f87171" : a ? colorOf(a) : "#64748b" }} />
+                    <span className={e.kind === "error" ? "text-red-400" : ""}>
+                      <b style={{ color: a ? colorOf(a) : undefined }}>{a?.name ?? "Agent"}</b> {e.message}
+                    </span>
+                    <small className="ml-auto flex-none text-[#64748b]">{ago(e.created_at, now)}</small>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          <div className="px-5 py-3.5 text-[12.5px]">
+            <h4 className="mb-2 text-[11px] tracking-[2px] text-[#64748b]">TODAY</h4>
+            {agents.map((a) => {
+              const s = info.get(a.id)!;
+              return (
+                <div key={a.id} className="flex items-start gap-2.5 border-b border-white/[0.03] py-[5px]">
+                  <span className="mt-1 h-2 w-2 flex-none rounded-full" style={{ background: s.today > 0 ? colorOf(a) : "#334155" }} />
+                  {a.name}
+                  <small className="ml-auto flex-none text-[#64748b]">{a.enabled ? `${s.today} actions` : "off"}</small>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
 
