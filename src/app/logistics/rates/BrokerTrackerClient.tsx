@@ -729,7 +729,7 @@ export default function BrokerTrackerClient({
               return (
                 <tr
                   key={lane.id}
-                  draggable={showManage}
+                  draggable={showManage && editingLaneId !== lane.id}
                   onDragStart={showManage ? () => handleLaneDragStart(index) : undefined}
                   onDragOver={showManage ? (e) => handleLaneDragOver(e, index) : undefined}
                   onDrop={showManage ? handleLaneDrop : undefined}
@@ -756,7 +756,50 @@ export default function BrokerTrackerClient({
                         ⠿
                       </span>
                     )}
-                    {lane.from_hub} → {lane.destination}
+                    {editingLaneId === lane.id ? (
+                      <span className="inline-flex items-center gap-1">
+                        <input
+                          autoFocus
+                          value={editFromHub}
+                          onChange={(e) => setEditFromHub(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void handleSaveEditLane();
+                            if (e.key === "Escape") setEditingLaneId(null);
+                          }}
+                          placeholder="From"
+                          className="w-24 rounded border border-black/20 bg-white px-1 py-0.5 text-xs text-black dark:border-white/20"
+                        />
+                        →
+                        <input
+                          value={editDestination}
+                          onChange={(e) => setEditDestination(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void handleSaveEditLane();
+                            if (e.key === "Escape") setEditingLaneId(null);
+                          }}
+                          placeholder="To"
+                          className="w-44 rounded border border-black/20 bg-white px-1 py-0.5 text-xs text-black dark:border-white/20"
+                        />
+                        <button type="button" onClick={() => void handleSaveEditLane()} title="Save" className="font-bold text-green-600 hover:text-green-800">
+                          ✓
+                        </button>
+                        <button type="button" onClick={() => setEditingLaneId(null)} title="Cancel" className="font-bold text-black/40 hover:text-black/70 dark:text-white/40">
+                          ×
+                        </button>
+                      </span>
+                    ) : (
+                      <>
+                        {lane.from_hub} → {lane.destination}
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditLane(lane)}
+                          title="Edit this lane (from / to)"
+                          className="ml-1.5 text-black/30 hover:text-green-700 dark:text-white/30"
+                        >
+                          ✎
+                        </button>
+                      </>
+                    )}
                   </td>
                   {otrBrokers.map((broker) => (
                     <td key={broker.id} className="px-0.5 py-1">
