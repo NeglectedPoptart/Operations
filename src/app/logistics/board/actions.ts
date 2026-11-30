@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { notifyCarrierCharge, notifyCarrierNewLoad, notifyCarrierOrderAdded } from "@/lib/brokerPortal/notifyCarrier";
+import { notifyCarrierCharge, notifyCarrierNewLoad, notifyCarrierOrderAdded, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
 // Same unpdf-based extraction as the Price Sheets PDF import - see that
 // file's comment for why unpdf specifically (serverless-safe, no separate
 // worker file to resolve at runtime).
@@ -420,6 +420,73 @@ export async function assignPodToStop(docId: string, stopId: string | null): Pro
   return { ok: true };
 }
 
+// ---- Rejections (migration 181) -------------------------------------------------------------------
+// A customer turned down all or part of a drop and the freight is going to someone else. Records the rejection, adds
+// the new order to the load as another drop (so it shows, gets its own Delivery BOL and POD like any drop), writes a
+// note on the load, optionally moves a Delivered load back On the Road while it is redelivered, and tells the
+// carrier. The Delivery BOL(s) and any charges are saved by the caller right after, against the new drop's id.
+export async function recordRejection(input: {
+  loadId: string;
+  stopId: string | null;
+  what: string;
+  reason: string;
+  rejectedOn: string;
+  newStop: StopInput;
+  reopen: boolean;
+}): Promise<{ ok: true; rejectionId: string; stopId: string } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!input.newStop.client_name?.trim()) return { error: "Enter the customer the freight is being redelivered to." };
+  const { data: load, error: loadError } = await supabase.from("loads").select("id, status, notes, broker_id").eq("id", input.loadId).maybeSingle();
+  if (loadError || !load) return { error: loadError?.message ?? "Load not found." };
+
+  const { data: stops } = await supabase.from("load_stops").select("id, position, client_name, order_number").eq("load_id", input.loadId);
+  const rejected = (stops ?? []).find((s) => s.id === input.stopId) ?? null;
+  const next = Math.max(0, ...((stops ?? []).map((s) => s.position as number))) + 1;
+  const { data: stop, error: stopError } = await supabase.from("load_stops").insert({ load_id: input.loadId, position: next, ...input.newStop }).select("*").single();
+  if (stopError || !stop) return { error: stopError?.message ?? "Couldn't add the new order." };
+
+  const by = user ? await personName(supabase, user) : null;
+  const { data: rejection, error } = await supabase
+    .from("load_rejections")
+    .insert({
+      load_id: input.loadId,
+      stop_id: rejected?.id ?? null,
+      redelivery_stop_id: stop.id,
+      rejected_customer: (rejected?.client_name as string | null) ?? null,
+      rejected_order: (rejected?.order_number as string | null) ?? null,
+      what: input.what.trim() || null,
+      reason: input.reason.trim() || null,
+      rejected_on: input.rejectedOn || todayISO(),
+      redelivery_customer: input.newStop.client_name,
+      redelivery_order: input.newStop.order_number,
+      created_by: by,
+    })
+    .select("id")
+    .single();
+  if (error || !rejection) {
+    await supabase.from("load_stops").delete().eq("id", stop.id);
+    return { error: /load_rejections/.test(error?.message ?? "") ? "Rejections aren't set up yet - run migration 181." : (error?.message ?? "Couldn't save the rejection.") };
+  }
+
+  const stamp = (input.rejectedOn || todayISO()).slice(5).replace("-", "/").replace(/^0/, "");
+  const line = `↩ Rejection ${stamp}: ${rejected?.client_name ?? "a drop"}${rejected?.order_number ? ` #${rejected.order_number}` : ""}${input.what.trim() ? ` - ${input.what.trim()}` : ""}${input.reason.trim() ? ` (${input.reason.trim()})` : ""} → redelivering to ${input.newStop.client_name}${input.newStop.order_number ? ` #${input.newStop.order_number}` : ""}`;
+  const patch: Record<string, unknown> = { notes: [load.notes as string | null, line].filter(Boolean).join("\n") };
+  if (input.reopen && load.status === "complete") {
+    patch.status = "on_the_road";
+    patch.pod_pending = false;
+  }
+  await supabase.from("loads").update(patch).eq("id", input.loadId);
+
+  if (load.broker_id) {
+    after(() => notifyCarrierRejection(input.loadId, { customer: (rejected?.client_name as string | null) ?? null, order: (rejected?.order_number as string | null) ?? null, what: input.what.trim() || null, reason: input.reason.trim() || null }, stop as Record<string, unknown>));
+  }
+  revalidateAll();
+  return { ok: true, rejectionId: rejection.id as string, stopId: stop.id as string };
+}
+
 export interface LoadDocumentLink {
   id: string;
   file_name: string;
@@ -771,6 +838,8 @@ export async function recordLoadRateCon(input: {
 // The carrier downloads it from their Broker Pending List tile to give to the driver.
 export async function recordLoadDeliveryBol(input: {
   loadId: string;
+  // The drop this BOL is for (a redelivery after a rejection has its own); omitted = the whole load.
+  stopId?: string | null;
   fileName: string;
   storagePath: string;
   contentType: string | null;
@@ -779,6 +848,7 @@ export async function recordLoadDeliveryBol(input: {
   const supabase = await createClient();
   const { error } = await supabase.from("load_documents").insert({
     load_id: input.loadId,
+    ...(input.stopId ? { stop_id: input.stopId } : {}),
     kind: "delivery_bol",
     file_name: input.fileName,
     storage_path: input.storagePath,

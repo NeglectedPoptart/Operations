@@ -114,6 +114,32 @@ export async function notifyCarrierOrderAdded(loadId: string, added: Row[]): Pro
   }
 }
 
+// A customer rejected (part of) a delivery on this carrier's load and the freight is being redelivered to a new drop.
+export async function notifyCarrierRejection(
+  loadId: string,
+  rejection: { customer: string | null; order: string | null; what: string | null; reason: string | null },
+  newDrop: Row,
+): Promise<void> {
+  try {
+    if (!graphConfigured()) return;
+    const c = await carrierLoad(loadId);
+    if (!c) return;
+    const lines = [
+      `A delivery on your load ${c.ref} was rejected${rejection.customer ? ` by ${rejection.customer}` : ""}${rejection.order ? ` (order #${rejection.order})` : ""}.`,
+      ...(rejection.what ? [`Rejected: ${rejection.what}`] : []),
+      ...(rejection.reason ? [`Reason: ${rejection.reason}`] : []),
+      "",
+      "That freight is being redelivered to:",
+      ...dropLines([newDrop]),
+      "",
+      "Please wait for the new Delivery BOL from us before redelivering. If this redelivery means extra charges (reconsignment, extra stop), send them through your Broker Pending List so we can review them.",
+    ];
+    await send(c, `Rejected delivery - redelivery needed - ${c.ref}`, lines);
+  } catch {
+    // the rejection is saved either way
+  }
+}
+
 // A charge was added to one of this carrier's loads.
 export async function notifyCarrierCharge(loadId: string, charge: { kind: string; amount: number; note: string | null }): Promise<void> {
   try {

@@ -8,6 +8,7 @@ import { CHARGE_KINDS, payerSummary, payerTone, type LoadCharge } from "@/lib/lo
 import type { Load, LoadStop } from "@/lib/types";
 import { addLoadCharge, deleteLoadCharge, markStopDelivered, recordLoadPod, recordStopPod, requestCarrierUpdate, sendCustomerDeliveredNotice, setLoadClaim } from "./actions";
 import ChargePayerPicker, { emptyPayer } from "./ChargePayerPicker";
+import { RejectionPanel } from "./RejectionPanel";
 
 // The Claim flag and the extra freight charges on a load - shared by the List's load
 // cards and the Order Check window, so they work the same in both.
@@ -249,7 +250,7 @@ export function ClaimBanner({ load }: { load: Load }) {
 // `flags` are the load's other flag buttons, shown on the same row as the Claim one.
 export function LoadClaimCharges({ load, charges, flags }: { load: Load; charges: LoadCharge[]; flags?: ReactNode }) {
   const confirm = useConfirm();
-  const [panel, setPanel] = useState<null | "charge" | "claim">(null);
+  const [panel, setPanel] = useState<null | "charge" | "claim" | "rejection">(null);
   const { busy, run } = useRun(() => setPanel(null));
   const [charge, setCharge] = useState({ kind: CHARGE_KINDS[0] as string, amount: "", note: "" });
   const [payer, setPayer] = useState(emptyPayer());
@@ -258,12 +259,17 @@ export function LoadClaimCharges({ load, charges, flags }: { load: Load; charges
 
   return (
     <div className="space-y-2">
-      {(flags || !load.claim_flag) && (
+      {(flags || !load.claim_flag || load.status !== "pending_to_load") && (
         <div className="flex flex-wrap items-center gap-1.5">
           {flags}
           {!load.claim_flag && (
             <button onClick={() => setPanel(panel === "claim" ? null : "claim")} disabled={busy} className={`${smallBtn} text-red-700 dark:text-red-300`}>
               🚩 Flag as Claim
+            </button>
+          )}
+          {load.status !== "pending_to_load" && (
+            <button onClick={() => setPanel(panel === "rejection" ? null : "rejection")} disabled={busy} className={`${smallBtn} text-orange-700 dark:text-orange-300`} title="A customer rejected all or part of a delivery and it is going to someone else">
+              ↩ Rejection
             </button>
           )}
         </div>
@@ -359,6 +365,8 @@ export function LoadClaimCharges({ load, charges, flags }: { load: Load; charges
           </button>
         </div>
       )}
+
+      {panel === "rejection" && <RejectionPanel load={load} onDone={() => setPanel(null)} />}
 
       {panel === "claim" && (
         <div className="flex flex-wrap items-end gap-2 rounded border border-red-300 bg-white/70 p-2 dark:bg-white/5">

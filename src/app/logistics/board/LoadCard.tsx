@@ -11,6 +11,8 @@ import {
 } from "./actions";
 import { AddPodButton, ClaimBanner, LoadClaimCharges, RequestUpdateButton, SendDeliveredNoticeButton, StopPodControls } from "./LoadExtras";
 import type { LoadCharge } from "@/lib/loadCharges";
+import type { LoadRejection } from "@/lib/loadRejections";
+import { RejectionBanner } from "./RejectionPanel";
 import { LOAD_STATUSES, type Load, type LoadStatus } from "@/lib/types";
 import LoadSummary from "@/components/LoadSummary";
 
@@ -20,6 +22,7 @@ export default function LoadCard({
   dateFirst = false,
   compact = false,
   charges = [],
+  rejections = [],
   selectedLotGrowers,
 }: {
   load: Load;
@@ -29,6 +32,8 @@ export default function LoadCard({
   compact?: boolean;
   // Extra freight charges on this load (migration 155).
   charges?: LoadCharge[];
+  // Rejections recorded on this load (migration 181).
+  rejections?: LoadRejection[];
   // Grower name(s) from any Mexico Arrivals row paired with this load -
   // undefined/empty means nothing's been paired to it.
   selectedLotGrowers?: string[];
@@ -116,6 +121,11 @@ export default function LoadCard({
                 <ClaimBanner load={load} />
               </div>
             )}
+            {rejections.map((r) => (
+              <div key={r.id} className="mb-1">
+                <RejectionBanner rejection={r} loadId={load.id} />
+              </div>
+            ))}
             <LoadSummary load={load} dateFirst={dateFirst} compact chargeTotal={chargeTotal} />
             {unsignedWhenDelivered && (
               <p className="mt-1 inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800" title="Delivered, but the carrier hasn't signed the rate confirmation yet - it stays on their Broker Pending List until they do">
@@ -159,6 +169,11 @@ export default function LoadCard({
           <ClaimBanner load={load} />
         </div>
       )}
+      {rejections.map((r) => (
+        <div key={r.id} className="mb-2">
+          <RejectionBanner rejection={r} loadId={load.id} />
+        </div>
+      ))}
       <LoadSummary load={load} dateFirst={dateFirst} chargeTotal={chargeTotal} stopActions={(stop) => <StopPodControls stop={stop} loadId={load.id} />} />
 
       {load.status === "on_the_road" && (

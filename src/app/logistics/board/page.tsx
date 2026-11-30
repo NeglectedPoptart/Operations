@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { todayISO } from "@/lib/dates";
 import type { LoadCharge } from "@/lib/loadCharges";
+import type { LoadRejection } from "@/lib/loadRejections";
 import { loadSubmissions } from "@/lib/brokerPortal/staffReview";
 import type { Broker, DestinationCity, Hub, Load } from "@/lib/types";
 import BoardClient from "./BoardClient";
@@ -59,6 +60,18 @@ export default async function BoardPage() {
   const chargesByLoadId: Record<string, LoadCharge[]> = {};
   for (const c of (chargeRows ?? []) as LoadCharge[]) (chargesByLoadId[c.load_id] ??= []).push(c);
 
+  // Rejections (migration 181) and whether each redelivery has its Delivery BOL. Fetched on their own so the List still
+  // loads if migration 181 hasn't been run.
+  const rejectionsByLoadId: Record<string, LoadRejection[]> = {};
+  const { data: rejectionRows } = await supabase.from("load_rejections").select("*").order("created_at", { ascending: true });
+  const rejections = (rejectionRows ?? []) as LoadRejection[];
+  if (rejections.length > 0) {
+    const stopIds = rejections.map((r) => r.redelivery_stop_id).filter(Boolean) as string[];
+    const { data: bolRows } = stopIds.length > 0 ? await supabase.from("load_documents").select("stop_id").eq("kind", "delivery_bol").in("stop_id", stopIds) : { data: [] };
+    const withBol = new Set(((bolRows ?? []) as { stop_id: string }[]).map((d) => d.stop_id));
+    for (const r of rejections) (rejectionsByLoadId[r.load_id] ??= []).push({ ...r, has_bol: r.redelivery_stop_id ? withBol.has(r.redelivery_stop_id) : false });
+  }
+
   // What carriers sent (PODs, charge requests - migration 163); never stops the List from loading.
   const submissions = await loadSubmissions(supabase);
 
@@ -96,6 +109,7 @@ export default async function BoardPage() {
       cityOptions={cityOptions}
       initialOverdueLoads={initialOverdueLoads}
       chargesByLoadId={chargesByLoadId}
+      rejectionsByLoadId={rejectionsByLoadId}
       selectedLotsByLoadId={selectedLotsByLoadId}
       submissions={submissions}
     />

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { formatDate } from "@/lib/dates";
 import { groupByLoadingDate } from "@/lib/loadGrouping";
 import type { LoadCharge } from "@/lib/loadCharges";
+import type { LoadRejection } from "@/lib/loadRejections";
 import {
   LOAD_STATUSES,
   type Broker,
@@ -24,6 +25,7 @@ export default function BoardClient({
   cityOptions,
   initialOverdueLoads,
   chargesByLoadId,
+  rejectionsByLoadId,
   selectedLotsByLoadId,
   submissions,
 }: {
@@ -33,6 +35,7 @@ export default function BoardClient({
   cityOptions: string[];
   initialOverdueLoads: Load[] | null;
   chargesByLoadId: Record<string, LoadCharge[]>;
+  rejectionsByLoadId: Record<string, LoadRejection[]>;
   selectedLotsByLoadId: Record<string, string[]>;
   submissions: Submissions;
 }) {
@@ -185,6 +188,7 @@ export default function BoardClient({
                           onEdit={() => setEditingLoad(load)}
                           dateFirst
                           charges={chargesByLoadId[load.id]}
+                          rejections={rejectionsByLoadId[load.id]}
                           selectedLotGrowers={selectedLotsByLoadId[load.id]}
                         />
                       ))}
@@ -207,6 +211,7 @@ export default function BoardClient({
                     compact={section.value === "complete"}
                     onEdit={() => setEditingLoad(load)}
                     charges={chargesByLoadId[load.id]}
+                    rejections={rejectionsByLoadId[load.id]}
                     selectedLotGrowers={selectedLotsByLoadId[load.id]}
                   />
                 ))}
