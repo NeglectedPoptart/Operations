@@ -4,9 +4,10 @@ import { useState } from "react";
 import PasswordRequirements from "@/components/PasswordRequirements";
 import { generatePassword, passwordProblem } from "@/lib/passwordRules";
 import type { RoleRow } from "@/lib/roleAccess";
-import type { Broker, Profile } from "@/lib/types";
+import { BROKER_CATEGORIES, type Broker, type BrokerCategory, type Profile } from "@/lib/types";
 import { createUserAccount } from "./actions";
 
+const NEW_CARRIER = "__new__";
 const input = "w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black";
 
 // Add a login directly: email, a role and a password you choose (or generate).
@@ -27,6 +28,10 @@ export default function AddUserModal({
   const [email, setEmail] = useState("");
   const [role, setRole] = useState(defaultRole);
   const [brokerId, setBrokerId] = useState("");
+  // "+ Add a new carrier": the company is created together with its login.
+  const [newCarrierName, setNewCarrierName] = useState("");
+  const [newCarrierCategory, setNewCarrierCategory] = useState<BrokerCategory | "">("");
+  const addingCarrier = brokerId === NEW_CARRIER;
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +42,13 @@ export default function AddUserModal({
     setBusy(true);
     setError(null);
     try {
-      const result = await createUserAccount({ email, password, role, brokerId: role === "broker_carrier" ? brokerId || null : null });
+      const result = await createUserAccount({
+        email,
+        password,
+        role,
+        brokerId: role === "broker_carrier" && !addingCarrier ? brokerId || null : null,
+        newBroker: role === "broker_carrier" && addingCarrier && newCarrierCategory ? { name: newCarrierName, category: newCarrierCategory } : null,
+      });
       if ("error" in result) setError(result.error);
       else {
         onCreated(result.profile as unknown as Profile);
@@ -116,6 +127,7 @@ export default function AddUserModal({
                 Carrier / broker company
                 <select value={brokerId} onChange={(e) => setBrokerId(e.target.value)} className={`${input} mt-1`}>
                   <option value="">- choose -</option>
+                  <option value={NEW_CARRIER}>+ Add a new carrier...</option>
                   {brokers.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.name}
@@ -123,6 +135,26 @@ export default function AddUserModal({
                   ))}
                 </select>
               </label>
+            )}
+            {role === "broker_carrier" && addingCarrier && (
+              <div className="space-y-2 rounded-md border border-green-600/30 bg-green-50 p-3">
+                <label className="block text-sm">
+                  New carrier&apos;s company name
+                  <input value={newCarrierName} onChange={(e) => setNewCarrierName(e.target.value)} placeholder="e.g. Acme Freight LLC" autoComplete="off" className={`${input} mt-1`} />
+                </label>
+                <label className="block text-sm">
+                  What kind of carrier?
+                  <select value={newCarrierCategory} onChange={(e) => setNewCarrierCategory(e.target.value as BrokerCategory | "")} className={`${input} mt-1`}>
+                    <option value="">- choose -</option>
+                    {BROKER_CATEGORIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label === "OTR" ? "OTR (over the road / full truckload)" : c.label === "LTL" ? "LTL (less than truckload)" : "Local"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-xs text-black/60">They are added to the carrier list as well, so loads and rates can use them straight away.</p>
+              </div>
             )}
             <div className="space-y-1">
               <span className="text-sm">Password</span>
@@ -150,7 +182,7 @@ export default function AddUserModal({
               </button>
               <button
                 onClick={save}
-                disabled={busy || !email.trim() || passwordProblem(password) !== null}
+                disabled={busy || !email.trim() || passwordProblem(password) !== null || (role === "broker_carrier" && addingCarrier && (!newCarrierName.trim() || !newCarrierCategory))}
                 className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
               >
                 {busy ? "Adding..." : "Add user"}

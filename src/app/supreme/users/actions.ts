@@ -69,6 +69,8 @@ export async function createUserAccount(input: {
   password: string;
   role: string;
   brokerId?: string | null;
+  // A carrier company that isn't on the list yet: created together with its login.
+  newBroker?: { name: string; category: "otr" | "local" | "ltl" } | null;
 }): Promise<{ error: string } | { profile: Record<string, unknown> }> {
   const supabase = await createClient();
   const {
@@ -84,28 +86,56 @@ export async function createUserAccount(input: {
   const { data: role } = await supabase.from("roles").select("key").eq("key", input.role).maybeSingle();
   if (!role) return { error: "Pick a role for them." };
 
+  const newBrokerName = input.newBroker?.name.trim() ?? "";
+  if (input.role === "broker_carrier" && input.newBroker) {
+    if (!newBrokerName) return { error: "Enter the new carrier's name." };
+    if (!["otr", "local", "ltl"].includes(input.newBroker.category)) return { error: "Pick what kind of carrier it is." };
+  }
+
+  let createdBrokerId: string | null = null;
   try {
     const admin = adminClient();
+    if (input.role === "broker_carrier" && input.newBroker) {
+      const { data: same } = await admin.from("brokers").select("id").ilike("name", newBrokerName).limit(1);
+      if ((same ?? []).length > 0) return { error: `A carrier called "${newBrokerName}" already exists - pick it from the list instead.` };
+      const { data: maxRow } = await admin.from("brokers").select("position").order("position", { ascending: false }).limit(1).maybeSingle();
+      const nextPosition = ((maxRow as { position: number | null } | null)?.position ?? -1) + 1;
+      const { data: broker, error: brokerError } = await admin
+        .from("brokers")
+        .insert({ name: newBrokerName, category: input.newBroker.category, position: nextPosition })
+        .select("id")
+        .single();
+      if (brokerError || !broker) return { error: brokerError?.message ?? "Couldn't add the carrier." };
+      createdBrokerId = broker.id as string;
+    }
     const { data: created, error } = await admin.auth.admin.createUser({
       email,
       password: input.password,
       email_confirm: true, // no confirmation / setup email
     });
     if (error || !created.user) {
+      // Don't leave the brand-new carrier behind if its login couldn't be made.
+      if (createdBrokerId) await admin.from("brokers").delete().eq("id", createdBrokerId);
       const message = error?.message ?? "Couldn't create the user.";
       return { error: /already|registered|exists/i.test(message) ? "Someone with that email already has a login." : message };
     }
 
     // A profile row is added automatically (as Sales); set the real role and the rest.
     const patch: Record<string, unknown> = { role: input.role, password_changed_at: new Date().toISOString() };
-    if (input.role === "broker_carrier") patch.broker_id = input.brokerId || null;
+    if (input.role === "broker_carrier") patch.broker_id = createdBrokerId ?? (input.brokerId || null);
     const { error: profileError } = await admin.from("profiles").update(patch).eq("id", created.user.id);
     if (profileError) return { error: `The login was created but its role couldn't be set: ${profileError.message}` };
 
     const { data: profile } = await admin.from("profiles").select("*").eq("id", created.user.id).single();
     revalidatePath("/supreme/users");
+    if (createdBrokerId) {
+      revalidatePath("/logistics/rates");
+      revalidatePath("/logistics/board");
+      revalidatePath("/accounting/logistics-invoicing");
+    }
     return { profile: (profile ?? { id: created.user.id, email, role: input.role }) as Record<string, unknown> };
   } catch (e) {
+    if (createdBrokerId) await adminClient().from("brokers").delete().eq("id", createdBrokerId);
     return { error: e instanceof Error ? e.message : "Couldn't create the user." };
   }
 }
