@@ -7,12 +7,14 @@ import { formatWeekLabel, nextWeekStart, prevWeekStart as prevWeek, currentWeekS
 import { computeLaneWeekStats } from "@/lib/laneStats";
 import { matchRateLines, parseRateEmail, type MatchedRateLine } from "@/lib/rateEmailParse";
 import { BROKER_CATEGORIES, type Broker, type BrokerCategory, type BrokerRateEntry, type Lane, type RateSubmission } from "@/lib/types";
+import { compareLanes } from "@/lib/laneSort";
 import {
   createBroker,
   createLane,
   deleteBroker,
   deleteLane,
   reorderLanes,
+  setLanePriority,
   submitWeek,
   unlockWeek,
   updateBrokerCategory,
@@ -292,15 +294,18 @@ export default function BrokerTrackerClient({
     [lanes, otrBrokers, prevEntries],
   );
 
-  const sortedLanes = useMemo(
-    () =>
-      [...lanes].sort((a, b) => {
-        const posDiff = (a.position ?? 0) - (b.position ?? 0);
-        if (posDiff !== 0) return posDiff;
-        return (a.from_hub + a.destination).localeCompare(b.from_hub + b.destination);
-      }),
-    [lanes],
-  );
+  const sortedLanes = useMemo(() => [...lanes].sort(compareLanes), [lanes]);
+
+  async function handleTogglePriority(lane: Lane) {
+    const next = !lane.priority;
+    setLanes((prev) => prev.map((l) => (l.id === lane.id ? { ...l, priority: next } : l)));
+    try {
+      await setLanePriority(lane.id, next);
+    } catch (err) {
+      setLanes((prev) => prev.map((l) => (l.id === lane.id ? { ...l, priority: !next } : l)));
+      alert(err instanceof Error ? err.message : "Couldn't change that - try again.");
+    }
+  }
 
   function rateOf(laneId: string, brokerId: string): number | null {
     return entries.find((e) => e.lane_id === laneId && e.broker_id === brokerId)?.rate ?? null;
@@ -729,15 +734,23 @@ export default function BrokerTrackerClient({
                   onDragOver={showManage ? (e) => handleLaneDragOver(e, index) : undefined}
                   onDrop={showManage ? handleLaneDrop : undefined}
                   onDragEnd={showManage ? handleLaneDragEnd : undefined}
-                  className={`border-t border-black/10 dark:border-white/10 ${
+                  className={`border-t border-black/10 dark:border-white/10 ${lane.priority ? "bg-amber-50 dark:bg-amber-900/10" : ""} ${
                     showManage && draggedLaneIndex === index ? "opacity-40" : ""
                   }`}
                 >
                   <td
-                    className={`sticky left-0 z-10 whitespace-nowrap bg-white px-2 py-1.5 font-medium dark:bg-neutral-950 ${
+                    className={`sticky left-0 z-10 whitespace-nowrap px-2 py-1.5 font-medium ${lane.priority ? "bg-amber-100 dark:bg-amber-900/40" : "bg-white dark:bg-neutral-950"} ${
                       showManage ? "cursor-grab select-none active:cursor-grabbing" : ""
                     }`}
                   >
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePriority(lane)}
+                      title={lane.priority ? "Priority lane - carriers see it highlighted. Click to unmark." : "Mark as a priority lane (carriers will see it highlighted)"}
+                      className={`mr-1 text-sm leading-none ${lane.priority ? "text-amber-500" : "text-black/20 hover:text-amber-500 dark:text-white/20"}`}
+                    >
+                      {lane.priority ? "★" : "☆"}
+                    </button>
                     {showManage && (
                       <span aria-hidden className="mr-1 text-black/30 dark:text-white/30">
                         ⠿

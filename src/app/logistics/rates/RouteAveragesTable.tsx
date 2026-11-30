@@ -2,6 +2,7 @@ import { formatWeekLabel } from "@/lib/dates";
 import { computeLaneWeekStats } from "@/lib/laneStats";
 import type { BookedStat } from "@/lib/rateAverages";
 import type { Broker, BrokerRateEntry, Lane } from "@/lib/types";
+import { compareLanes } from "@/lib/laneSort";
 
 function money(n: number | null): string {
   if (n == null) return "—";
@@ -28,11 +29,7 @@ export default function RouteAveragesTable({
   const currentStats = computeLaneWeekStats(lanes, brokers, currentEntries);
   const prevStats = computeLaneWeekStats(lanes, brokers, prevEntries);
 
-  const sortedLanes = [...lanes].sort((a, b) => {
-    const posDiff = (a.position ?? 0) - (b.position ?? 0);
-    if (posDiff !== 0) return posDiff;
-    return (a.from_hub + a.destination).localeCompare(b.from_hub + b.destination);
-  });
+  const sortedLanes = [...lanes].sort(compareLanes);
 
   return (
     <div className="space-y-2">

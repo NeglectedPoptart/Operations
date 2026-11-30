@@ -69,6 +69,8 @@ export interface Lane {
   from_hub: string;
   destination: string;
   position: number | null;
+  // Marked a priority lane - highlighted for staff and carriers (migration 179).
+  priority?: boolean;
 }
 
 export interface Hub {

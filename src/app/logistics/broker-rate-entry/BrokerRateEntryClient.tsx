@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { formatTimestamp, formatWeekLabel } from "@/lib/dates";
 import type { Broker, BrokerRateEntry, Lane, RateSubmission } from "@/lib/types";
+import { compareLanes } from "@/lib/laneSort";
 import { upsertMyRate } from "./actions";
 
 export default function BrokerRateEntryClient({
@@ -34,15 +35,7 @@ export default function BrokerRateEntryClient({
     () => (initialBrokerId ? { [initialBrokerId]: { entries: initialEntries, submission: initialSubmission } } : {}),
   );
 
-  const sortedLanes = useMemo(
-    () =>
-      [...lanes].sort((a, b) => {
-        const posDiff = (a.position ?? 0) - (b.position ?? 0);
-        if (posDiff !== 0) return posDiff;
-        return (a.from_hub + a.destination).localeCompare(b.from_hub + b.destination);
-      }),
-    [lanes],
-  );
+  const sortedLanes = useMemo(() => [...lanes].sort(compareLanes), [lanes]);
 
   const broker = brokers.find((b) => b.id === brokerId) ?? null;
   const cached = brokerId ? cache[brokerId] : undefined;
@@ -176,9 +169,13 @@ export default function BrokerRateEntryClient({
                   // when staff switches which broker they're viewing, since
                   // an uncontrolled input otherwise ignores a changed
                   // defaultValue on re-render.
-                  <tr key={`${brokerId}-${lane.id}`} className="border-t border-black/10 dark:border-white/10">
+                  <tr key={`${brokerId}-${lane.id}`} className={`border-t border-black/10 dark:border-white/10 ${lane.priority ? "bg-amber-100 dark:bg-amber-900/30" : ""}`}>
                     <td className="px-3 py-2 font-medium">
+                      {lane.priority && <span title="Priority lane" className="mr-1 text-amber-500">★</span>}
                       {lane.from_hub} → {lane.destination}
+                      {lane.priority && (
+                        <span className="ml-2 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-950">Priority - best rate here</span>
+                      )}
                     </td>
                     <td className="px-2 py-1.5">
                       <input

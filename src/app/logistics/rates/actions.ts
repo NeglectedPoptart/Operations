@@ -104,6 +104,15 @@ export async function updateLane(id: string, fromHub: string, destination: strin
   return data;
 }
 
+// Marks (or unmarks) a lane as a priority - shown highlighted to carriers on Broker Rate Entry too.
+export async function setLanePriority(id: string, priority: boolean) {
+  const supabase = await createClient();
+  const { error } = await supabase.from("lanes").update({ priority }).eq("id", id);
+  if (error) throw new Error(/priority|column/i.test(error.message) ? "Priority lanes aren't set up yet - run migration 179." : error.message);
+  revalidatePath("/logistics/rates");
+  revalidatePath("/logistics/broker-rate-entry");
+}
+
 export async function deleteLane(id: string) {
   const supabase = await createClient();
   const { error } = await supabase.from("lanes").delete().eq("id", id);
