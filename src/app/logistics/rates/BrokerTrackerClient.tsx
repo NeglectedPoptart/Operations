@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { createClient } from "@/lib/supabase/client";
 import { formatWeekLabel, nextWeekStart, prevWeekStart as prevWeek, currentWeekStart } from "@/lib/dates";
@@ -13,7 +13,6 @@ import {
   createLane,
   deleteBroker,
   deleteLane,
-  reorderLanes,
   setLanePriority,
   submitWeek,
   unlockWeek,
@@ -219,8 +218,6 @@ export default function BrokerTrackerClient({
   const [editingLaneId, setEditingLaneId] = useState<string | null>(null);
   const [editFromHub, setEditFromHub] = useState("");
   const [editDestination, setEditDestination] = useState("");
-  const [draggedLaneIndex, setDraggedLaneIndex] = useState<number | null>(null);
-  const dragStartLaneOrder = useRef<Lane[] | null>(null);
   const [, startTransition] = useTransition();
   const [submitting, setSubmitting] = useState(false);
 
@@ -422,49 +419,6 @@ export default function BrokerTrackerClient({
     }
   }
 
-  function handleLaneDragStart(index: number) {
-    dragStartLaneOrder.current = sortedLanes;
-    setDraggedLaneIndex(index);
-  }
-
-  // Reassigns every lane's position to match the dragged-over order, not
-  // just the array order - sortedLanes re-sorts by position on every
-  // render, so a plain array reorder here would get silently undone by
-  // that sort as soon as this state update takes effect.
-  function handleLaneDragOver(e: React.DragEvent, index: number) {
-    e.preventDefault();
-    if (draggedLaneIndex === null || draggedLaneIndex === index) return;
-    const reordered = [...sortedLanes];
-    const [moved] = reordered.splice(draggedLaneIndex, 1);
-    reordered.splice(index, 0, moved);
-    const positionById = new Map(reordered.map((l, i) => [l.id, i]));
-    setLanes((prev) => prev.map((l) => (positionById.has(l.id) ? { ...l, position: positionById.get(l.id)! } : l)));
-    setDraggedLaneIndex(index);
-  }
-
-  function handleLaneDrop(e: React.DragEvent) {
-    e.preventDefault();
-    const previous = dragStartLaneOrder.current;
-    const finalOrder = sortedLanes;
-    setDraggedLaneIndex(null);
-    dragStartLaneOrder.current = null;
-    if (!previous || previous.map((l) => l.id).join() === finalOrder.map((l) => l.id).join()) return;
-    const orderedIds = finalOrder.map((l) => l.id);
-    startTransition(() => {
-      reorderLanes(orderedIds).catch(() => {
-        setLanes((prev) => {
-          const byId = new Map(prev.map((l) => [l.id, l]));
-          return previous.map((l) => byId.get(l.id) ?? l);
-        });
-      });
-    });
-  }
-
-  function handleLaneDragEnd() {
-    setDraggedLaneIndex(null);
-    dragStartLaneOrder.current = null;
-  }
-
   function handleChangeBrokerCategory(id: string, category: BrokerCategory) {
     setBrokers((prev) => prev.map((b) => (b.id === id ? { ...b, category } : b)));
     updateBrokerCategory(id, category).catch(() => {});
@@ -620,7 +574,7 @@ export default function BrokerTrackerClient({
               </button>
             </form>
             <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
-              {sortedLanes.map((lane, index) =>
+              {sortedLanes.map((lane) =>
                 editingLaneId === lane.id ? (
                   <span
                     key={lane.id}
@@ -662,20 +616,7 @@ export default function BrokerTrackerClient({
                     </button>
                   </span>
                 ) : (
-                  <span
-                    key={lane.id}
-                    draggable
-                    onDragStart={() => handleLaneDragStart(index)}
-                    onDragOver={(e) => handleLaneDragOver(e, index)}
-                    onDrop={handleLaneDrop}
-                    onDragEnd={handleLaneDragEnd}
-                    className={`inline-flex cursor-grab items-center gap-1 rounded-full bg-black/5 px-2 py-1 text-xs select-none active:cursor-grabbing dark:bg-white/10 ${
-                      draggedLaneIndex === index ? "opacity-40" : ""
-                    }`}
-                  >
-                    <span aria-hidden className="text-black/30 dark:text-white/30">
-                      ⠿
-                    </span>
+                  <span key={lane.id} className="inline-flex items-center gap-1 rounded-full bg-black/5 px-2 py-1 text-xs select-none dark:bg-white/10">
                     <button
                       onClick={() => handleStartEditLane(lane)}
                       title={`Edit ${lane.from_hub} → ${lane.destination}`}
@@ -698,8 +639,7 @@ export default function BrokerTrackerClient({
               )}
             </div>
             <p className="text-xs text-black/40 dark:text-white/40">
-              Drag ⠿ to reorder lanes, or drag any row by its lane name in the rate grid below - either
-              one works. Click a lane name here to edit it.
+              Lanes sort themselves: by Source (Pharr first), then same state, Midwest, East Coast and West Coast, nearest first. Click a lane name here to edit it.
             </p>
           </div>
         </div>
@@ -723,25 +663,16 @@ export default function BrokerTrackerClient({
             </tr>
           </thead>
           <tbody>
-            {sortedLanes.map((lane, index) => {
+            {sortedLanes.map((lane) => {
               const stat = currentStats.get(lane.id);
               const prevStat = prevStats.get(lane.id);
               return (
                 <tr
                   key={lane.id}
-                  draggable={showManage && editingLaneId !== lane.id}
-                  onDragStart={showManage ? () => handleLaneDragStart(index) : undefined}
-                  onDragOver={showManage ? (e) => handleLaneDragOver(e, index) : undefined}
-                  onDrop={showManage ? handleLaneDrop : undefined}
-                  onDragEnd={showManage ? handleLaneDragEnd : undefined}
-                  className={`border-t border-black/10 dark:border-white/10 ${lane.priority ? "bg-amber-50 dark:bg-amber-900/10" : ""} ${
-                    showManage && draggedLaneIndex === index ? "opacity-40" : ""
-                  }`}
+                  className={`border-t border-black/10 dark:border-white/10 ${lane.priority ? "bg-amber-50 dark:bg-amber-900/10" : ""}`}
                 >
                   <td
-                    className={`sticky left-0 z-10 whitespace-nowrap px-2 py-1.5 font-medium ${lane.priority ? "bg-amber-100 dark:bg-amber-900/40" : "bg-white dark:bg-neutral-950"} ${
-                      showManage ? "cursor-grab select-none active:cursor-grabbing" : ""
-                    }`}
+                    className={`sticky left-0 z-10 whitespace-nowrap px-2 py-1.5 font-medium ${lane.priority ? "bg-amber-100 dark:bg-amber-900/40" : "bg-white dark:bg-neutral-950"}`}
                   >
                     <button
                       type="button"
@@ -751,11 +682,6 @@ export default function BrokerTrackerClient({
                     >
                       {lane.priority ? "★" : "☆"}
                     </button>
-                    {showManage && (
-                      <span aria-hidden className="mr-1 text-black/30 dark:text-white/30">
-                        ⠿
-                      </span>
-                    )}
                     {editingLaneId === lane.id ? (
                       <span className="inline-flex items-center gap-1">
                         <input
