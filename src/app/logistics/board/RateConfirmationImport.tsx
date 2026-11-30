@@ -4,7 +4,9 @@ import { useState, type ChangeEvent } from "react";
 import { parseRateConfirmationText } from "@/lib/rateConfirmationParse";
 import { splitDestinationLabel, validateCityStateLabel } from "@/lib/destination";
 import LockedCombobox from "@/components/LockedCombobox";
-import type { Broker } from "@/lib/types";
+import { formatMilitaryInput } from "@/lib/dates";
+import { LOAD_STATUSES, type Broker, type LoadStatus } from "@/lib/types";
+import PickupsEditor, { type PickupFormState } from "./PickupsEditor";
 import { createClient } from "@/lib/supabase/client";
 import {
   createBroker,
@@ -52,6 +54,7 @@ interface StopDraft {
   clientName: string;
   destination: string;
   deliveryDate: string;
+  deliveryTime: string;
   appointment: string;
   warnings: string[];
 }
@@ -65,6 +68,10 @@ interface LoadDraft {
   source: string;
   rate: string;
   notes: string;
+  // Same options as Add Load: its status, buying from vendors (the source isn't a pickup) and extra pickups.
+  status: LoadStatus;
+  vendorBuy: boolean;
+  pickups: PickupFormState[];
   brokerChoice: BrokerChoice;
   warnings: string[];
   stops: StopDraft[];
@@ -158,6 +165,9 @@ export default function RateConfirmationImport({
       source: parsed.source ?? "",
       rate: parsed.rate !== null ? String(parsed.rate) : "",
       notes: parsed.notes ?? "",
+      status: "pending_to_load",
+      vendorBuy: false,
+      pickups: [],
       brokerChoice: guessedBrokerId
         ? { mode: "existing", brokerId: guessedBrokerId }
         : { mode: "new", newName: parsed.brokerName ?? "" },
@@ -172,6 +182,7 @@ export default function RateConfirmationImport({
           clientName: parsed.clientName ?? "",
           destination,
           deliveryDate: parsed.deliveryDate ?? "",
+          deliveryTime: "",
           appointment: parsed.appointment ?? "",
           warnings: stopWarnings,
         },
@@ -212,6 +223,27 @@ export default function RateConfirmationImport({
         d.id === draftId ? { ...d, stops: d.stops.map((s) => (s.id === stopId ? { ...s, ...patch } : s)) } : d,
       ),
     );
+  }
+
+  // A drop typed in by hand (no rate confirmation behind it).
+  function addTypedStop(draftId: string) {
+    setDrafts((prev) =>
+      prev.map((d) =>
+        d.id === draftId
+          ? {
+              ...d,
+              stops: [
+                ...d.stops,
+                { id: crypto.randomUUID(), fileName: "Typed in", orderNumber: "", poNumber: "", clientName: "", destination: "", deliveryDate: "", deliveryTime: "", appointment: "", warnings: [] },
+              ],
+            }
+          : d,
+      ),
+    );
+  }
+
+  function removeStop(draftId: string, stopId: string) {
+    setDrafts((prev) => prev.map((d) => (d.id === draftId && d.stops.length > 1 ? { ...d, stops: d.stops.filter((s) => s.id !== stopId) } : d)));
   }
 
   function removeDraft(id: string) {
@@ -279,7 +311,7 @@ export default function RateConfirmationImport({
             destination_city: city || null,
             destination_state: state || null,
             delivery_date: s.deliveryDate || null,
-            delivery_time: null,
+            delivery_time: s.deliveryTime || null,
             appointment: s.appointment || null,
           };
         }),
@@ -305,7 +337,7 @@ export default function RateConfirmationImport({
         destination_city: city || null,
         destination_state: state || null,
         delivery_date: s.deliveryDate || null,
-        delivery_time: null,
+        delivery_time: s.deliveryTime || null,
         appointment: s.appointment || null,
       };
     });
@@ -313,7 +345,9 @@ export default function RateConfirmationImport({
     const formData = new FormData();
     formData.set("loading_date", draft.loadingDate);
     formData.set("source", draft.source);
-    formData.set("status", "pending_to_load");
+    formData.set("status", draft.status);
+    formData.set("pickups_json", JSON.stringify(draft.pickups));
+    if (draft.vendorBuy) formData.set("source_is_pickup", "1");
     formData.set("rate", draft.rate);
     formData.set("broker_id", brokerId);
     formData.set("notes", draft.notes);
@@ -519,18 +553,47 @@ export default function RateConfirmationImport({
               </div>
               )}
 
+              {!draft.existingLoadId && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div>
+                      <label className={label}>Status</label>
+                      <select value={draft.status} onChange={(e) => updateDraft(draft.id, { status: e.target.value as LoadStatus })} className={`${field} bg-white text-black`}>
+                        {LOAD_STATUSES.map((st) => (
+                          <option key={st.value} value={st.value}>
+                            {st.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <label className="flex items-start gap-2 text-xs text-black/70 dark:text-white/70">
+                    <input type="checkbox" checked={draft.vendorBuy} onChange={(e) => updateDraft(draft.id, { vendorBuy: e.target.checked })} className="mt-0.5 h-4 w-4" />
+                    <span>Buying from vendors - the Source City is only the lane, not a pickup. The tile counts just the pickups below.</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <PickupsEditor pickups={draft.pickups} onChange={(pickups) => updateDraft(draft.id, { pickups })} />
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-3">
                 {draft.stops.map((stop) => (
                   <div key={stop.id} className="space-y-2 rounded-md bg-black/5 p-2 dark:bg-white/5">
                     <div className="flex items-center justify-between">
                       <p className="text-xs font-medium text-black/50 dark:text-white/50">{stop.fileName}</p>
                       {draft.stops.length > 1 && (
-                        <button
-                          onClick={() => splitOut(draft.id, stop.id)}
-                          className="text-xs font-medium text-black/60 hover:underline dark:text-white/60"
-                        >
-                          Split into its own load
-                        </button>
+                        <span className="flex items-center gap-3">
+                          <button
+                            onClick={() => splitOut(draft.id, stop.id)}
+                            className="text-xs font-medium text-black/60 hover:underline dark:text-white/60"
+                          >
+                            Split into its own load
+                          </button>
+                          <button onClick={() => removeStop(draft.id, stop.id)} className="text-xs font-medium text-red-600 hover:underline">
+                            Remove drop
+                          </button>
+                        </span>
                       )}
                     </div>
                     {stop.warnings.length > 0 && (
@@ -587,6 +650,15 @@ export default function RateConfirmationImport({
                         />
                       </div>
                       <div>
+                        <label className={label}>Delivery Time</label>
+                        <input
+                          value={stop.deliveryTime}
+                          onChange={(e) => updateStop(draft.id, stop.id, { deliveryTime: formatMilitaryInput(e.target.value) })}
+                          placeholder="e.g. 0830"
+                          className={field}
+                        />
+                      </div>
+                      <div>
                         <label className={label}>Appointment</label>
                         <input
                           value={stop.appointment}
@@ -598,6 +670,9 @@ export default function RateConfirmationImport({
                     </div>
                   </div>
                 ))}
+                <button type="button" onClick={() => addTypedStop(draft.id)} className="text-xs font-medium text-green-600 hover:underline">
+                  + Add a drop (type it in)
+                </button>
               </div>
 
               {!draft.existingLoadId && (
