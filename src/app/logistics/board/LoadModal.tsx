@@ -90,6 +90,7 @@ export default function LoadModal({
   };
   const rateConDocs = allDocs.filter((d) => d.kind === "ratecon" || d.kind === "ratecon_signed");
   const [rateConBusy, setRateConBusy] = useState(false);
+  const [revisionNote, setRevisionNote] = useState("");
   // Delivery BOL (optional): on an existing load it uploads straight away; on a new load the chosen file is
   // uploaded right after the load is saved.
   const bolDocs = allDocs.filter((d) => d.kind === "delivery_bol");
@@ -106,7 +107,7 @@ export default function LoadModal({
   }, [loadId]);
 
   // The rate confirmation PDF kept on the load: the carrier reads and e-signs it on their Broker Pending List.
-  async function handleRateConFile(file: File) {
+  async function handleRateConFile(file: File, revision?: { note: string | null }) {
     if (!load) return;
     setPodError(null);
     setRateConBusy(true);
@@ -114,9 +115,10 @@ export default function LoadModal({
       const storagePath = `ratecons/${load.id}/${crypto.randomUUID()}.pdf`;
       const { error: uploadError } = await createClient().storage.from("load-documents").upload(storagePath, file, { contentType: "application/pdf" });
       if (uploadError) throw new Error(uploadError.message);
-      const r = await recordLoadRateCon({ loadId: load.id, fileName: file.name, storagePath, contentType: "application/pdf", sizeBytes: file.size });
+      const r = await recordLoadRateCon({ loadId: load.id, fileName: file.name, storagePath, contentType: "application/pdf", sizeBytes: file.size, revision });
       if ("error" in r) throw new Error(r.error);
       setAllDocs(await getLoadDocuments(load.id));
+      if (revision) setRevisionNote("");
     } catch (e) {
       setPodError(e instanceof Error ? e.message : "Upload failed.");
     } finally {
@@ -430,6 +432,29 @@ export default function LoadModal({
                     }}
                   />
                 </label>
+                <label
+                  className="cursor-pointer rounded-md border border-amber-500 px-2 py-1 font-medium text-amber-700 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-500/10"
+                  title="Replaces the current rate confirmation, clears the carrier's signature and emails them to sign the new one"
+                >
+                  {rateConBusy ? "Uploading..." : "Upload revised rate con (carrier re-signs)"}
+                  <input
+                    type="file"
+                    accept="application/pdf"
+                    className="hidden"
+                    disabled={rateConBusy}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) void handleRateConFile(f, { note: revisionNote.trim() || null });
+                    }}
+                  />
+                </label>
+                <input
+                  value={revisionNote}
+                  onChange={(e) => setRevisionNote(e.target.value)}
+                  placeholder="What changed? (goes in the carrier's email)"
+                  className="min-w-[14rem] flex-1 rounded-md border border-black/20 bg-white px-2 py-1 text-xs text-black"
+                />
                 {load.ratecon_signed_at && (
                   <>
                     <span className="text-green-700 dark:text-green-400">Signed by {load.ratecon_signed_by}</span>

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { notifyCarrierCharge, notifyCarrierNewLoad, notifyCarrierOrderAdded, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
+import { notifyCarrierCharge, notifyCarrierNewLoad, notifyCarrierOrderAdded, notifyCarrierRateConRevised, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
 // Same unpdf-based extraction as the Price Sheets PDF import - see that
 // file's comment for why unpdf specifically (serverless-safe, no separate
 // worker file to resolve at runtime).
@@ -816,8 +816,15 @@ export async function recordLoadRateCon(input: {
   storagePath: string;
   contentType: string | null;
   sizeBytes: number;
+  // A revised rate confirmation: it replaces the current one (the earlier unsigned PDFs come off the load), the
+  // carrier's signature is reset so they sign the new one, and they're emailed. Signed copies stay as history.
+  revision?: { note: string | null };
 }): Promise<{ ok: true } | { error: string }> {
   const supabase = await createClient();
+  if (input.revision) {
+    const { error: delError } = await supabase.from("load_documents").delete().eq("load_id", input.loadId).eq("kind", "ratecon");
+    if (delError) return { error: delError.message };
+  }
   const { error } = await supabase.from("load_documents").insert({
     load_id: input.loadId,
     kind: "ratecon",
@@ -831,7 +838,11 @@ export async function recordLoadRateCon(input: {
     return { error: /kind|check|constraint/i.test(error.message) ? "The Broker Pending List isn't set up yet - run migration 163." : error.message };
   }
   // On the carrier's Broker Pending List the moment it is attached.
-  await supabase.from("loads").update({ rate_con_sent: true }).eq("id", input.loadId);
+  await supabase.from("loads").update(input.revision ? { rate_con_sent: true, ratecon_signed_at: null, ratecon_signed_by: null } : { rate_con_sent: true }).eq("id", input.loadId);
+  if (input.revision) {
+    const note = input.revision.note?.trim() || null;
+    after(() => notifyCarrierRateConRevised(input.loadId, note));
+  }
   revalidateAll();
   return { ok: true };
 }

@@ -114,6 +114,27 @@ export async function notifyCarrierOrderAdded(loadId: string, added: Row[]): Pro
   }
 }
 
+// Staff uploaded a revised rate confirmation (something changed that has to be on the physical copy).
+export async function notifyCarrierRateConRevised(loadId: string, note: string | null): Promise<void> {
+  try {
+    if (!graphConfigured()) return;
+    const c = await carrierLoad(loadId);
+    if (!c) return;
+    const lines = [
+      `We've updated the rate confirmation for your load ${c.ref}.`,
+      ...(note ? ["", `What changed: ${note}`] : []),
+      "",
+      "Please open it on your list and sign it again - the earlier version no longer applies.",
+      "",
+      "Deliveries on the truck:",
+      ...dropLines(c.stops),
+    ];
+    await send(c, `Updated rate confirmation - please re-sign - ${c.ref}`, lines);
+  } catch {
+    // the rate confirmation is saved either way
+  }
+}
+
 // A customer rejected (part of) a delivery on this carrier's load and the freight is being redelivered to a new drop.
 export async function notifyCarrierRejection(
   loadId: string,
