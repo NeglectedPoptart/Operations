@@ -125,3 +125,15 @@ select
   (select count(*) from mail_contacts c where c.unsubscribed_campaign_id = s.campaign_id) as unsubscribed
 from mail_sends s
 group by s.campaign_id;
+
+-- Outside (Broker/Carrier) logins get nothing from these tables (same rule as migration 180).
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['mail_contacts', 'mail_campaigns', 'mail_sends', 'mail_events']
+  loop
+    execute format('drop policy if exists "no carrier access" on public.%I', t);
+    execute format('create policy "no carrier access" on public.%I as restrictive for all to authenticated using ((select not public.is_broker_carrier())) with check ((select not public.is_broker_carrier()))', t);
+  end loop;
+end $$;
