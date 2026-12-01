@@ -449,6 +449,41 @@ export function parseAlimatPdfText(text: string): ParseResult {
   return { rows };
 }
 
+// The STATEMENT PDF carriers billing through the same freight-billing system send (RWB Trucking, Primary Freight):
+//   Date | Invoice Number | Pro Number | PO Number | Shipper Ref # | Due Date | Amount | Open Amount
+// Pro Number, PO Number and Shipper Ref # can each be blank, so a row's middle is just whatever is left between the
+// invoice number and the due date. unpdf reads one row per line, e.g.
+//   11/23/2026 132748395 3415 P2611-038-610124 36057 1/7/2027 $1,800.00 $1,800.00
+//   11/24/2026 132890178 #36056, #36166 12/24/2026 $2,650.00 $2,650.00
+// Customer PO is the PO Number column: the Pxxxx-xxx-xxxxxx reference when the row has one, otherwise what's left.
+// Amount is the invoiced Amount, not the Open Amount (same as the carriers' invoices and other statements).
+export function isFreightBillingStatement(text: string): boolean {
+  return /\bSTATEMENT\b/.test(text) && /Open Amount/i.test(text) && /Invoice Number/i.test(text);
+}
+
+export function parseFreightBillingStatementPdfText(text: string): ParseResult {
+  const rows: ParsedInvoiceRow[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const m = raw.trim().match(/^(\d{1,2}\/\d{1,2}\/\d{4})\s+(\S+)\s+(.*?)\s*(\d{1,2}\/\d{1,2}\/\d{4})\s+\$?\s*([\d,]+\.\d{2})\s+\$?\s*([\d,]+\.\d{2})$/);
+    if (!m) continue;
+    const middle = m[3].trim().split(/\s+/).filter(Boolean);
+    const pos = middle.filter((t) => /^[A-Z]\d{4}-\d{3}-\d+$/i.test(t));
+    rows.push({
+      invoice_no: m[2],
+      invoice_date: parseUsDateToIso(m[1]),
+      customer_po: pos.length > 0 ? pos.join(", ") : middle.join(" "),
+      amount: parseMoney(m[5]),
+    });
+  }
+  if (rows.length === 0) return { rows: [], error: "Couldn't find any invoice rows in this statement." };
+  return { rows };
+}
+
+// RWB and Primary Freight: a statement lists every open invoice; a single invoice PDF is one line.
+export function parseFreightBillingPdfText(text: string): ParseResult {
+  return isFreightBillingStatement(text) ? parseFreightBillingStatementPdfText(text) : parseRwbInvoicePdfText(text);
+}
+
 // RWB Trucking's own invoice PDF (not a statement - one invoice per file, forwarded to HOPS as it arrives).
 // unpdf reads it in normal order, one labelled field per line:
 //   Invoice # 132748395 / PO Number P2611-038-610124 / Invoice Date 11/23/2026 / ... / Total Due $1,800.00
@@ -547,12 +582,14 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
   ["PGTRANS", parsePgtransPastedTable],
   ["PROFREIGHT", parseProfreightPdfText],
   // Matched to the broker whose name starts with "RWB" (its full name is "RWB Trucking, LLC./Wintrust Bank").
-  ["RWB", parseRwbInvoicePdfText],
+  ["RWB", parseFreightBillingPdfText],
+  // Primary Freight, LLC (its broker row can be named Primary Freight or FreightUp - see carrierKeyForBrokerName).
+  ["PRIMARY FREIGHT", parseFreightBillingPdfText],
   ["VITA", parseVitaStatementPdfText],
 ]);
 
 // Only these carriers send an actual PDF - Jear's is an emailed Excel table and PGTrans's is a spreadsheet export.
-export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "GRIFFITH", "JERUE", "PROFREIGHT", "RWB", "VITA"]);
+export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "GRIFFITH", "JERUE", "PRIMARY FREIGHT", "PROFREIGHT", "RWB", "VITA"]);
 
 // Jear also sends a separate weekly CSV export ("Weekly SOA") with its own due-date-to-invoice-date terms.
 export const CSV_CARRIERS = new Map<string, StatementParser>([["JEAR", parseJearStatementCsv]]);
@@ -568,7 +605,22 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
   ["JEAR", /(?<![a-z])jear(?![a-z])/i],
   ["JERUE", /jerue/i],
   ["PGTRANS", /pg[\s_-]?trans/i],
+  ["PRIMARY FREIGHT", /primary[\s_-]?freight|freight[\s_-]?up/i],
   ["PROFREIGHT", /pro[\s_-]?freight/i],
   ["RWB", /RWB\s+Trucking|(?<![A-Za-z])RWB(?![A-Za-z])/i],
   ["VITA", /(?<![a-z])vita(?![a-z])/i],
 ];
+
+// Other names a carrier's broker row can go by in HOPS (the parser is keyed on the name above).
+const BROKER_NAME_ALIASES: [string, RegExp][] = [["PRIMARY FREIGHT", /^primary|freight[\s_-]?up/i]];
+
+// The parser key for a broker row's name: the exact key (any capitalization), a name that starts with it, or an alias.
+export function carrierKeyForBrokerName(name: string): string | null {
+  const n = name.trim().toLowerCase();
+  const keys = [...CARRIER_PARSERS.keys()];
+  const exact = keys.find((k) => k.toLowerCase() === n);
+  if (exact) return exact;
+  const starts = keys.filter((k) => n.startsWith(k.toLowerCase()));
+  if (starts.length === 1) return starts[0];
+  return BROKER_NAME_ALIASES.find(([, re]) => re.test(name))?.[0] ?? null;
+}

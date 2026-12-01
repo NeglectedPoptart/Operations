@@ -6,6 +6,8 @@ import { appBaseUrl } from "@/lib/carrierRates/token";
 import {
   CARRIER_NAME_HINTS,
   CARRIER_PARSERS,
+  carrierKeyForBrokerName,
+  isFreightBillingStatement,
   isVitaColdStorage,
   PDF_CARRIERS,
   parseJearPastedTable,
@@ -39,7 +41,7 @@ const OWN_MAIL = /\[HOPS-[0-9A-F]{6}\]|^\s*(re|fw|fwd)\s*:\s*(new load booked|or
 const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "RWB"]);
 // A scanned proof-of-delivery file sent along with an invoice ("POD_Invoice_AF271B.pdf"): no text to read, not a statement.
 const POD_FILE = /(^|[^a-z])pod([^a-z]|$)/i;
-const SUPPORTED = "AFNIN (invoices), ALIMAT, AMP, DSV, Griffith, Jear, Jerue, PGTrans, Profreight, RWB (invoices) and Vita Transport";
+const SUPPORTED = "AFNIN (invoices), ALIMAT, AMP, DSV, Griffith, Jear, Jerue, PGTrans, Primary Freight, Profreight, RWB and Vita Transport";
 
 // ---- reading the files -----------------------------------------------------------------------------
 
@@ -259,6 +261,9 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
 
   const outcomes: Outcome[] = [];
   const touched = new Set<string>();
+  // RWB sends both single invoices and full statements; only a statement counts as checking the carrier.
+  const statementCarriers = new Set<string>();
+  const invoiceOnly = (c: string) => SINGLE_INVOICE_CARRIERS.has(c) && !statementCarriers.has(c);
   for (const source of sources) {
     const isBody = source.kind === "body";
     if (!isBody && POD_FILE.test(source.label)) continue;
@@ -293,7 +298,9 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
     const names = (brokers ?? []) as { id: string; name: string }[];
     const exact = names.find((b) => String(b.name).trim().toLowerCase() === carrier.toLowerCase());
     const starts = names.filter((b) => String(b.name).trim().toLowerCase().startsWith(carrier.toLowerCase()));
-    const broker = exact ?? (starts.length === 1 ? starts[0] : undefined);
+    // Or a broker row under another name for the same carrier (Primary Freight's can be "FreightUp").
+    const aliased = names.filter((b) => carrierKeyForBrokerName(String(b.name)) === carrier);
+    const broker = exact ?? (starts.length === 1 ? starts[0] : aliased.length === 1 ? aliased[0] : undefined);
     if (!broker) {
       outcomes.push({ label: source.label, carrier, error: `there's no carrier called "${carrier}" under Logistics Invoicing.` });
       continue;
@@ -305,7 +312,9 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
       touched.add(carrier);
       // A statement that arrived by email counts as checking that carrier's statement, same as running the
       // Statement Checker - even when every invoice on it was already on the list. (A single invoice isn't a statement.)
-      if (!SINGLE_INVOICE_CARRIERS.has(carrier)) {
+      const isStatement = !SINGLE_INVOICE_CARRIERS.has(carrier) || (source.kind === "pdf" && isFreightBillingStatement(source.text));
+      if (isStatement) statementCarriers.add(carrier);
+      if (isStatement) {
         await db.from("brokers").update({ last_statement_checked_at: new Date().toISOString() }).eq("id", String(broker.id));
       }
     } catch (err) {
@@ -350,7 +359,7 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
   try {
     await sendEmail({
       to: [msg.fromEmail],
-      subject: `${bad.length > 0 ? "Statement problem" : touched.size === 0 ? "Nothing added" : ([...touched].every((c) => SINGLE_INVOICE_CARRIERS.has(c)) ? "Invoice added" : "Statement added")}: ${[...touched].join(", ") || msg.subject}`,
+      subject: `${bad.length > 0 ? "Statement problem" : touched.size === 0 ? "Nothing added" : ([...touched].every(invoiceOnly) ? "Invoice added" : "Statement added")}: ${[...touched].join(", ") || msg.subject}`,
       body: emailBody,
     });
   } catch (err) {
@@ -358,7 +367,7 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
   }
   // The owner always hears about a problem; a good result only when someone else sent the statement.
   if (bad.length > 0) await deps.notify("Freight statement needs a look", `${msg.fromEmail}: ${bad.map((o) => `${o.label} - ${o.error}`).join("; ")}`.slice(0, 220));
-  else if (msg.fromEmail.toLowerCase() !== SUPREME_EMAIL.toLowerCase()) await deps.notify(([...touched].every((c) => SINGLE_INVOICE_CARRIERS.has(c)) ? "Freight invoice added" : "Freight statement added"), `${[...touched].join(", ")}: ${totalNew} new invoice${totalNew === 1 ? "" : "s"}.`);
+  else if (msg.fromEmail.toLowerCase() !== SUPREME_EMAIL.toLowerCase()) await deps.notify(([...touched].every(invoiceOnly) ? "Freight invoice added" : "Freight statement added"), `${[...touched].join(", ")}: ${totalNew} new invoice${totalNew === 1 ? "" : "s"}.`);
 
   await markRead(msg.id).catch(() => {});
   return true;

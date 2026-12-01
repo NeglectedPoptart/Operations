@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ChangeEvent } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
-import { CARRIER_PARSERS, CSV_CARRIERS, PDF_CARRIERS } from "@/lib/carrierStatementParse";
+import { carrierKeyForBrokerName, CARRIER_PARSERS, CSV_CARRIERS, PDF_CARRIERS } from "@/lib/carrierStatementParse";
 import { daysSince, formatDateSlash } from "@/lib/dates";
 import { copyOrDownloadPng, renderPriceSheetPng, type CanvasBlock } from "@/lib/fobPricing";
 import { OVERDUE_DAYS, parsePastedInvoices, type ParsedInvoiceRow, type ParseResult } from "@/lib/invoicingParse";
@@ -167,9 +167,10 @@ export default function InvoicingClient({
   const [imageStatus, setImageStatus] = useState<string | null>(null);
   const [imageFilter, setImageFilter] = useState<ImageFilter>("all");
 
-  const carrierParser = CARRIER_PARSERS.get(broker.name);
-  const acceptsPdf = PDF_CARRIERS.has(broker.name);
-  const csvParser = CSV_CARRIERS.get(broker.name);
+  const carrierKey = carrierKeyForBrokerName(broker.name) ?? broker.name;
+  const carrierParser = CARRIER_PARSERS.get(carrierKey);
+  const acceptsPdf = PDF_CARRIERS.has(carrierKey);
+  const csvParser = CSV_CARRIERS.get(carrierKey);
 
   // Server-side fetch already sorts oldest-first, but rows added later
   // (paste-import, Statement Checker) just get appended to local state -
