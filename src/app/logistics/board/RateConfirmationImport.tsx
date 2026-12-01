@@ -102,10 +102,9 @@ export default function RateConfirmationImport({
   const [hubOptions, setHubOptions] = useState(initialHubOptions);
   const [cityOptions, setCityOptions] = useState(initialCityOptions);
   const [savingAll, setSavingAll] = useState(false);
-  // A new load is being created here - no existing assignment to preserve,
-  // so a broker marked "not actively using" simply isn't offered, same as
-  // the guess-matching against a parsed rate confirmation.
-  const activeBrokers = brokers.filter((b) => b.active);
+  // Active brokers first, then ones marked "not actively using" - those are still real brokers (with logins, history),
+  // so a rate con from one must match it instead of offering to create a duplicate.
+  const activeBrokers = [...brokers.filter((b) => b.active), ...brokers.filter((b) => !b.active)];
 
   function reset() {
     setDrafts([]);
@@ -538,6 +537,7 @@ export default function RateConfirmationImport({
                     {activeBrokers.map((b) => (
                       <option key={b.id} value={b.id}>
                         {b.name}
+                        {b.active ? "" : " (not active)"}
                       </option>
                     ))}
                   </select>
