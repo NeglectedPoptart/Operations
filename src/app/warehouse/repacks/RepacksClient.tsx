@@ -8,6 +8,7 @@ import { costPerCase, money, qtyText, type Repack } from "@/lib/repacks";
 import type { RepackItem } from "@/lib/types";
 import type { RepackRequest } from "@/lib/repackRequests";
 import { deleteRepack, saveRepack } from "./actions";
+import RepackPricesPanel from "./RepackPricesPanel";
 import RepackRequestsPanel from "./RepackRequestsPanel";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-sm text-black placeholder:text-black/40";
@@ -136,6 +137,7 @@ export default function RepacksClient({ initialRepacks, supplyItems, requests }:
         </div>
 
         <RepackRequestsPanel requests={requests} supplyItems={supplyItems} />
+        <RepackPricesPanel requests={requests} />
 
         <div className="flex flex-wrap items-end gap-3 rounded-lg border border-black/10 p-3 dark:border-white/10">
           <label className="text-xs font-medium text-black/60 dark:text-white/60">
