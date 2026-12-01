@@ -127,6 +127,7 @@ const AGENT_ICON: Record<string, string> = {
   delivered_sheets: "🏷️",
   carrier_rates: "📈",
   freight_statements: "🧾",
+  repack_requests: "📦",
 };
 
 // "17:00" -> "5:00 PM"

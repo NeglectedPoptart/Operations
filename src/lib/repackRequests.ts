@@ -1,0 +1,60 @@
+// A repack request tracked from its emails (migration 184).
+export type RepackRequestStatus = "requested" | "priced" | "confirmed" | "completed" | "cancelled";
+
+export const REPACK_REQUEST_STATUSES: { value: RepackRequestStatus; label: string }[] = [
+  { value: "requested", label: "Requested" },
+  { value: "priced", label: "Priced - waiting on you" },
+  { value: "confirmed", label: "Confirmed" },
+  { value: "completed", label: "Completed" },
+  { value: "cancelled", label: "Cancelled" },
+];
+
+export interface RepackTag {
+  tag: string;
+  document: string;
+  description: string;
+  size: string;
+  qty: number | null;
+}
+
+export interface RepackTimelineEvent {
+  at: string;
+  kind: "requested" | "priced" | "confirmed" | "cancelled" | "note";
+  by: string;
+  text: string;
+}
+
+export interface RepackRequest {
+  id: string;
+  repack_no: string | null;
+  order_no: string | null;
+  product: string;
+  total_cases: number | null;
+  tags: RepackTag[];
+  instructions: string | null;
+  warehouse: string | null;
+  requested_by: string | null;
+  requested_on: string;
+  status: RepackRequestStatus;
+  price_per_case: number | null;
+  timeline: RepackTimelineEvent[];
+  repack_id: string | null;
+}
+
+// The job total: the warehouse's price per case times the cases being repacked.
+export function repackRequestTotal(r: Pick<RepackRequest, "price_per_case" | "total_cases">): number | null {
+  return r.price_per_case !== null && r.total_cases !== null ? Math.round(r.price_per_case * r.total_cases * 100) / 100 : null;
+}
+
+// "Repack Request 25lb Bell quality // REF 1840 // Order 0036283" - the REF and order the subject carries.
+export function repackRefsFromSubject(subject: string): { repackNo: string | null; orderNo: string | null; product: string | null; isRequest: boolean } {
+  const repackNo = subject.match(/\bREF\s*#?\s*(\d{2,})/i)?.[1] ?? null;
+  const orderNo = subject.match(/\bOrder\s*#?\s*0*(\d{3,})/i)?.[1] ?? null;
+  const product = subject.match(/repack\s+request\s*[-:]?\s*(.*?)\s*(?:\/\/|$)/i)?.[1]?.trim() || null;
+  return { repackNo, orderNo, product, isRequest: !/^\s*(re|fw|fwd)\s*:/i.test(subject) && /repack\s+request/i.test(subject) };
+}
+
+// A "Repack Request" thread: the subject says repack and carries a REF number.
+export function looksLikeRepackThread(subject: string): boolean {
+  return /repack/i.test(subject) && repackRefsFromSubject(subject).repackNo !== null;
+}

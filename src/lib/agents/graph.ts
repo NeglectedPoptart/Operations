@@ -288,3 +288,28 @@ export async function listStatementAttachments(messageId: string): Promise<MailA
   }
   return out;
 }
+
+// Pictures pasted into a repack request (a screenshot of the iSolve "To Repack" screen). Signature logos and the
+// mail add-in's banner images are skipped - only real screenshots / photos, a few at most.
+export async function listRepackImages(messageId: string): Promise<MailAttachment[]> {
+  const mailbox = encodeURIComponent(agentMailbox());
+  const res = await graph(`/users/${mailbox}/messages/${messageId}/attachments?$select=id,name,contentType,size,isInline`);
+  const json = (await res.json()) as {
+    value: { "@odata.type"?: string; id: string; name?: string; contentType?: string; size?: number }[];
+  };
+  const out: MailAttachment[] = [];
+  for (const a of json.value) {
+    if (out.length >= 3) break;
+    const name = a.name ?? "";
+    const contentType = (a.contentType ?? "").toLowerCase();
+    if (a["@odata.type"] !== "#microsoft.graph.fileAttachment") continue;
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(contentType)) continue;
+    if (/^lsi-attach|logo|signature|outlook-/i.test(name)) continue;
+    if ((a.size ?? 0) < 15_000 || (a.size ?? 0) > MAX_ATTACHMENT_BYTES) continue;
+    const fileRes = await graph(`/users/${mailbox}/messages/${messageId}/attachments/${a.id}/$value`, {
+      headers: { "Content-Type": "application/octet-stream" },
+    });
+    out.push({ fileName: name || "image", contentType, data: Buffer.from(await fileRes.arrayBuffer()) });
+  }
+  return out;
+}

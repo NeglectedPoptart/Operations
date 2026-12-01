@@ -6,7 +6,9 @@ import { useConfirm } from "@/components/ConfirmProvider";
 import { addDays, formatDateSlash, todayISO } from "@/lib/dates";
 import { costPerCase, money, qtyText, type Repack } from "@/lib/repacks";
 import type { RepackItem } from "@/lib/types";
+import type { RepackRequest } from "@/lib/repackRequests";
 import { deleteRepack, saveRepack } from "./actions";
+import RepackRequestsPanel from "./RepackRequestsPanel";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-sm text-black placeholder:text-black/40";
 const btn = "rounded-md border border-black/20 px-3 py-1.5 text-sm font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10";
@@ -55,7 +57,7 @@ const fromRepack = (r: Repack): Form => ({
   supplies: r.supplies.map((s) => ({ itemId: s.itemId, qty: String(s.qty) })),
 });
 
-export default function RepacksClient({ initialRepacks, supplyItems }: { initialRepacks: Repack[]; supplyItems: RepackItem[] }) {
+export default function RepacksClient({ initialRepacks, supplyItems, requests }: { initialRepacks: Repack[]; supplyItems: RepackItem[]; requests: RepackRequest[] }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [form, setForm] = useState<Form | null>(null);
@@ -132,6 +134,8 @@ export default function RepacksClient({ initialRepacks, supplyItems }: { initial
             + Log a repack
           </button>
         </div>
+
+        <RepackRequestsPanel requests={requests} />
 
         <div className="flex flex-wrap items-end gap-3 rounded-lg border border-black/10 p-3 dark:border-white/10">
           <label className="text-xs font-medium text-black/60 dark:text-white/60">

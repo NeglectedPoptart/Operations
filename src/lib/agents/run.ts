@@ -7,6 +7,7 @@ import { runDeliveredSheets } from "./deliveredSheets";
 import { runCarrierRates } from "./carrierRates";
 import { handleStatementEmail, runFreightStatements } from "./freightStatements";
 import { handleQcInspectionEmail } from "./qcInspectionEmail";
+import { handleRepackEmail } from "./repackRequests";
 import { processFullPhotos } from "@/lib/lotpathFullPhotos";
 import { sendPushToTokens } from "@/lib/push";
 import { SUPREME_EMAIL } from "@/lib/roles";
@@ -1273,6 +1274,19 @@ export async function pollInbox(
           notify: (title, body) => notifyOwner(db, title, body),
         }).catch(async (err) => {
           await logEvent(db, null, "error", `Statement email could not be read: ${err instanceof Error ? err.message : String(err)}`);
+          return false;
+        })
+      ) {
+        processed++;
+        continue;
+      }
+      // A repack request / the warehouse's price / the confirmation, with HOP@ copied: entered on Warehouse > Repacks.
+      if (
+        await handleRepackEmail(db, msg, {
+          log: (agentId, kind, message) => logEvent(db, agentId, kind, message),
+          notify: (title, body) => notifyOwner(db, title, body, "/warehouse/repacks"),
+        }).catch(async (err) => {
+          await logEvent(db, null, "error", `Repack email could not be read: ${err instanceof Error ? err.message : String(err)}`);
           return false;
         })
       ) {

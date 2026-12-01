@@ -95,3 +95,60 @@ export async function deleteRepack(id: string): Promise<{ ok: true } | { error: 
   revalidateAll();
   return { ok: true };
 }
+
+// ---- Repack requests read from email (migration 184) ----------------------------------------------
+
+const REQUESTS_MISSING = "Repack requests aren't set up yet - run migration 184.";
+
+// Fixes what the email reading got wrong or adds what it couldn't know: status, the warehouse's price, the cases.
+export async function updateRepackRequest(
+  id: string,
+  patch: { status?: "requested" | "priced" | "confirmed" | "completed" | "cancelled"; price_per_case?: number | null; total_cases?: number | null; product?: string; order_no?: string | null },
+): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  const { error } = await supabase.from("repack_requests").update(patch).eq("id", id);
+  if (error) return { error: /repack_requests/.test(error.message) ? REQUESTS_MISSING : error.message };
+  revalidateAll();
+  return { ok: true };
+}
+
+export async function deleteRepackRequest(id: string): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  const { error } = await supabase.from("repack_requests").delete().eq("id", id);
+  if (error) return { error: error.message };
+  revalidateAll();
+  return { ok: true };
+}
+
+// The job is done: logs it as a finished repack (the Repacks log below) with the warehouse's price as its cost, and
+// marks the request completed.
+export async function completeRepackRequest(id: string): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  const { data: r, error } = await supabase.from("repack_requests").select("*").eq("id", id).maybeSingle();
+  if (error || !r) return { error: error?.message ?? "That request isn't there any more." };
+  if (r.repack_id) return { error: "This one is already logged as a repack." };
+  const cost = r.price_per_case !== null && r.total_cases !== null ? Math.round(Number(r.price_per_case) * Number(r.total_cases) * 100) / 100 : null;
+  const { data: logged, error: insertError } = await supabase
+    .from("repacks")
+    .insert({
+      repack_date: new Date().toISOString().slice(0, 10),
+      product_in: r.product ?? "",
+      qty_in: r.total_cases,
+      product_out: r.product ?? "",
+      qty_out: null,
+      cost,
+      notes: [`Repack #${r.repack_no ?? "?"}`, r.order_no ? `order ${r.order_no}` : null, r.instructions].filter(Boolean).join(" - "),
+      created_by: await personName(supabase, user),
+    })
+    .select("id")
+    .single();
+  if (insertError) return { error: insertError.message };
+  const { error: updateError } = await supabase.from("repack_requests").update({ status: "completed", repack_id: logged.id }).eq("id", id);
+  if (updateError) return { error: updateError.message };
+  revalidateAll();
+  return { ok: true };
+}
