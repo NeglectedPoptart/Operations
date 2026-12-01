@@ -1,5 +1,6 @@
 import { addDays, currentWeekStart, prevWeekStart, todayISO } from "@/lib/dates";
 import { computeLaneWeekStats } from "@/lib/laneStats";
+import { compareLanes } from "@/lib/laneSort";
 import { loadAllQcInspections } from "@/lib/qcInspectionRows";
 import { loadRepacks } from "@/lib/repacksLoad";
 import { createClient } from "@/lib/supabase/server";
@@ -50,7 +51,8 @@ export default async function WeeklyCompanyCallPage() {
     allEntries.filter((e) => e.week_start_date === prevWeek),
   );
 
-  const laneRates: LaneRateRow[] = lanes.map((lane) => ({
+  // Same order as the Freight Rates / Broker Rate Entry lists: Pharr first, then by region and distance.
+  const laneRates: LaneRateRow[] = [...lanes].sort(compareLanes).map((lane) => ({
     id: lane.id,
     fromHub: lane.from_hub,
     destination: lane.destination,
