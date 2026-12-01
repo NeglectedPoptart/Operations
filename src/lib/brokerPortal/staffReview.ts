@@ -53,12 +53,28 @@ export async function loadSubmissions(supabase: SupabaseClient): Promise<Submiss
     }
     const file = (d: { file_name: unknown; storage_path: unknown }): SubmissionFile => ({ name: d.file_name as string, url: urlByPath.get(d.storage_path as string) ?? null });
 
+    // A load with a rejection being redelivered is waiting on the replacement's POD: its earlier PODs drop off this list
+    // until the carrier uploads a new one after the rejection was recorded (migration 181; skipped if not set up).
+    const lastRejectionAt = new Map<string, string>();
+    const { data: rejections } = await supabase.from("load_rejections").select("load_id, created_at");
+    for (const r of rejections ?? []) {
+      const id = r.load_id as string;
+      const at = r.created_at as string;
+      if (!lastRejectionAt.has(id) || at > lastRejectionAt.get(id)!) lastRejectionAt.set(id, at);
+    }
+
     const podsByLoad = new Map<string, PodSubmission>();
     for (const d of podRes.data ?? []) {
       const id = d.load_id as string;
       const cur = podsByLoad.get(id) ?? { loadId: id, submittedAt: d.created_at as string, files: [] };
       cur.files.push(file(d));
+      // docs are read oldest first, so the last one is the newest
+      cur.submittedAt = d.created_at as string;
       podsByLoad.set(id, cur);
+    }
+    for (const [id, pod] of podsByLoad) {
+      const rejectedAt = lastRejectionAt.get(id);
+      if (rejectedAt && pod.submittedAt < rejectedAt) podsByLoad.delete(id);
     }
     return {
       pods: [...podsByLoad.values()],
