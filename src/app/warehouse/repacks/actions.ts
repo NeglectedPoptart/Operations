@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { todayISO } from "@/lib/dates";
 import { personName } from "@/lib/displayName";
+import { sumQty, type RepackMaterial, type RepackTag } from "@/lib/repackRequests";
 import { createClient } from "@/lib/supabase/server";
 
 function revalidateAll() {
@@ -103,11 +105,24 @@ const REQUESTS_MISSING = "Repack requests aren't set up yet - run migration 184.
 // Fixes what the email reading got wrong or adds what it couldn't know: status, the warehouse's price, the cases.
 export async function updateRepackRequest(
   id: string,
-  patch: { status?: "requested" | "priced" | "confirmed" | "completed" | "cancelled"; price_per_case?: number | null; total_cases?: number | null; product?: string; order_no?: string | null },
+  patch: {
+    status?: "requested" | "priced" | "confirmed" | "completed" | "cancelled";
+    price_per_case?: number | null;
+    total_cases?: number | null;
+    product?: string;
+    order_no?: string | null;
+    tags?: RepackTag[];
+    name?: string | null;
+    out_notes?: string | null;
+    materials?: RepackMaterial[];
+  },
 ): Promise<{ ok: true } | { error: string }> {
   const supabase = await createClient();
   const { error } = await supabase.from("repack_requests").update(patch).eq("id", id);
-  if (error) return { error: /repack_requests/.test(error.message) ? REQUESTS_MISSING : error.message };
+  if (error) {
+    if (/name|out_notes|materials/.test(error.message)) return { error: "Run migration 185 first (repack names, OUT quantities, materials)." };
+    return { error: /repack_requests/.test(error.message) ? REQUESTS_MISSING : error.message };
+  }
   revalidateAll();
   return { ok: true };
 }
@@ -131,22 +146,26 @@ export async function completeRepackRequest(id: string): Promise<{ ok: true } | 
   const { data: r, error } = await supabase.from("repack_requests").select("*").eq("id", id).maybeSingle();
   if (error || !r) return { error: error?.message ?? "That request isn't there any more." };
   if (r.repack_id) return { error: "This one is already logged as a repack." };
-  const cost = r.price_per_case !== null && r.total_cases !== null ? Math.round(Number(r.price_per_case) * Number(r.total_cases) * 100) / 100 : null;
-  const { data: logged, error: insertError } = await supabase
-    .from("repacks")
-    .insert({
-      repack_date: new Date().toISOString().slice(0, 10),
-      product_in: r.product ?? "",
-      qty_in: r.total_cases,
-      product_out: r.product ?? "",
-      qty_out: null,
-      cost,
-      notes: [`Repack #${r.repack_no ?? "?"}`, r.order_no ? `order ${r.order_no}` : null, r.instructions].filter(Boolean).join(" - "),
-      created_by: await personName(supabase, user),
-    })
-    .select("id")
-    .single();
-  if (insertError) return { error: insertError.message };
+  const tags = ((r.tags as RepackTag[] | null) ?? []) as RepackTag[];
+  const qtyIn = sumQty(tags, "qty") ?? (r.total_cases !== null ? Number(r.total_cases) : null);
+  const qtyOut = sumQty(tags, "qty_out");
+  if (qtyOut === null) return { error: "Enter the OUT quantity first (the OUT column), then log it." };
+  const cost = r.price_per_case !== null && qtyIn !== null ? Math.round(Number(r.price_per_case) * qtyIn * 100) / 100 : null;
+  const materials = ((r.materials as RepackMaterial[] | null) ?? []).filter((m) => m.itemId && Number(m.qty) > 0);
+  // The repack log row + its materials (taken off the Repack Inventory shelf) go in through the same path as a hand-entered repack.
+  const logged = await saveRepack({
+    repack_date: todayISO(),
+    product_in: r.product ?? "",
+    qty_in: qtyIn,
+    product_out: r.product ?? "",
+    qty_out: qtyOut,
+    cartons_used: null,
+    carton_type: "",
+    cost,
+    notes: [r.name, `Repack #${r.repack_no ?? "?"}`, r.order_no ? `order ${r.order_no}` : null, r.instructions, r.out_notes].filter(Boolean).join(" - "),
+    supplies: materials.map((m) => ({ itemId: m.itemId, qty: Number(m.qty) })),
+  });
+  if ("error" in logged) return logged;
   const { error: updateError } = await supabase.from("repack_requests").update({ status: "completed", repack_id: logged.id }).eq("id", id);
   if (updateError) return { error: updateError.message };
   revalidateAll();

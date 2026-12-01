@@ -135,7 +135,7 @@ export default function RepacksClient({ initialRepacks, supplyItems, requests }:
           </button>
         </div>
 
-        <RepackRequestsPanel requests={requests} />
+        <RepackRequestsPanel requests={requests} supplyItems={supplyItems} />
 
         <div className="flex flex-wrap items-end gap-3 rounded-lg border border-black/10 p-3 dark:border-white/10">
           <label className="text-xs font-medium text-black/60 dark:text-white/60">

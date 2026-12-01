@@ -5,7 +5,16 @@ import { useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { formatDateSlash } from "@/lib/dates";
 import { money, qtyText } from "@/lib/repacks";
-import { REPACK_REQUEST_STATUSES, repackRequestTotal, type RepackRequest, type RepackRequestStatus } from "@/lib/repackRequests";
+import {
+  REPACK_REQUEST_STATUSES,
+  repackRequestTotal,
+  sumQty,
+  type RepackMaterial,
+  type RepackRequest,
+  type RepackRequestStatus,
+  type RepackTag,
+} from "@/lib/repackRequests";
+import type { RepackItem } from "@/lib/types";
 import { completeRepackRequest, deleteRepackRequest, updateRepackRequest } from "./actions";
 
 const BADGE: Record<RepackRequestStatus, string> = {
@@ -17,25 +26,20 @@ const BADGE: Record<RepackRequestStatus, string> = {
 };
 
 const field = "rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
+const smallBtn = "rounded-md border border-black/20 px-2 py-1 text-xs font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10";
 
-// Repack requests HOPS read from the emails (CC the HOP@ mailbox on the request to the warehouse).
-export default function RepackRequestsPanel({ requests }: { requests: RepackRequest[] }) {
-  const router = useRouter();
-  const confirm = useConfirm();
+const NAME_SUGGESTIONS = ["Dump decay and repack", "Re-size", "Re-label", "Re-pack to new case", "Re-sort / grade"];
+
+const toNum = (v: string): number | null => (v.trim() === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+// Repack requests HOPS read from the emails (CC the HOP@ mailbox on the request to the warehouse). They stay up here
+// until the OUT quantity and notes are in and "Done - log it as a repack" is pressed; then they move to the log below.
+export default function RepackRequestsPanel({ requests, supplyItems }: { requests: RepackRequest[]; supplyItems: RepackItem[] }) {
   const [showDone, setShowDone] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [prices, setPrices] = useState<Record<string, string>>({});
 
   const shown = requests.filter((r) => showDone || (r.status !== "completed" && r.status !== "cancelled"));
   const waiting = requests.filter((r) => r.status === "priced").length;
-
-  async function run(p: Promise<{ ok: true } | { error: string }>) {
-    setError(null);
-    const r = await p;
-    if ("error" in r) setError(r.error);
-    else router.refresh();
-  }
+  const toLog = requests.filter((r) => r.status === "confirmed" && !r.repack_id).length;
 
   return (
     <section className="space-y-2 rounded-lg border border-black/10 p-3 dark:border-white/10">
@@ -43,112 +47,399 @@ export default function RepackRequestsPanel({ requests }: { requests: RepackRequ
         <h2 className="text-lg font-bold">Repack requests</h2>
         <span className="text-xs text-black/50 dark:text-white/50">Copy HOP@ on the request to the warehouse - HOPS enters it, then the warehouse&apos;s price, then your confirmation.</span>
         {waiting > 0 && <span className="rounded bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-800">{waiting} priced - waiting on you</span>}
+        {toLog > 0 && <span className="rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">{toLog} confirmed - add OUT and log it</span>}
         <label className="ml-auto flex items-center gap-1.5 text-xs">
           <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} />
           Show completed / cancelled
         </label>
       </div>
-      {error && <p className="text-sm text-red-600">{error}</p>}
       {shown.length === 0 && <p className="py-3 text-sm text-black/50 dark:text-white/50">No open repack requests.</p>}
       <div className="space-y-1.5">
-        {shown.map((r) => {
-          const total = repackRequestTotal(r);
-          const isOpen = open === r.id;
-          return (
-            <div key={r.id} className="rounded-md border border-black/10 dark:border-white/10">
-              <button onClick={() => setOpen(isOpen ? null : r.id)} className="flex w-full flex-wrap items-center gap-2 px-3 py-2 text-left text-sm">
-                <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${BADGE[r.status]}`}>{REPACK_REQUEST_STATUSES.find((s) => s.value === r.status)?.label}</span>
-                <span className="font-semibold">REF {r.repack_no ?? "?"}</span>
-                {r.order_no && <span className="text-black/60 dark:text-white/60">order {r.order_no}</span>}
-                <span>{r.product}</span>
-                <span className="text-black/50 dark:text-white/50">{r.total_cases !== null ? `${qtyText(r.total_cases)} cases` : ""}</span>
-                <span className="ml-auto flex items-center gap-3 text-xs">
-                  {r.price_per_case !== null && (
-                    <span className="font-medium">
-                      {money(r.price_per_case)}/case{total !== null ? ` = ${money(total)}` : ""}
-                    </span>
-                  )}
-                  <span className="text-black/50 dark:text-white/50">{formatDateSlash(r.requested_on)}</span>
-                </span>
-              </button>
-              {isOpen && (
-                <div className="space-y-3 border-t border-black/10 px-3 py-3 text-sm dark:border-white/10">
-                  {r.instructions && <p className="text-xs">{r.instructions}</p>}
-                  {r.tags.length > 0 && (
-                    <table className="text-xs">
-                      <thead className="text-left text-black/50 dark:text-white/50">
-                        <tr>
-                          <th className="pr-4">Tag</th>
-                          <th className="pr-4">Document</th>
-                          <th className="pr-4">Description</th>
-                          <th className="pr-4">Size</th>
-                          <th>Qty</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {r.tags.map((t, i) => (
-                          <tr key={i}>
-                            <td className="pr-4">{t.tag}</td>
-                            <td className="pr-4">{t.document}</td>
-                            <td className="pr-4">{t.description}</td>
-                            <td className="pr-4">{t.size}</td>
-                            <td>{t.qty ?? ""}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                  <ul className="space-y-0.5 text-xs">
-                    {r.timeline.map((e, i) => (
-                      <li key={i}>
-                        <span className="text-black/50 dark:text-white/50">{new Date(e.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span> - <b>{e.by}</b>: {e.text}
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="flex items-center gap-1 text-xs">
-                      $ / case
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={prices[r.id] ?? (r.price_per_case ?? "")}
-                        onChange={(e) => setPrices((p) => ({ ...p, [r.id]: e.target.value }))}
-                        className={`${field} w-24`}
-                      />
-                    </label>
-                    <button
-                      onClick={() => run(updateRepackRequest(r.id, { price_per_case: (prices[r.id] ?? "") === "" ? r.price_per_case : Number(prices[r.id]) }))}
-                      className="rounded-md border border-black/20 px-2 py-1 text-xs font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
-                    >
-                      Save price
-                    </button>
-                    <select value={r.status} onChange={(e) => run(updateRepackRequest(r.id, { status: e.target.value as RepackRequestStatus }))} className={field}>
-                      {REPACK_REQUEST_STATUSES.map((s) => (
-                        <option key={s.value} value={s.value}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                    {r.status !== "completed" && r.status !== "cancelled" && !r.repack_id && (
-                      <button onClick={() => run(completeRepackRequest(r.id))} className="rounded-md bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-700">
-                        Done - log it as a repack
-                      </button>
-                    )}
-                    <button
-                      onClick={async () => {
-                        if (await confirm(`Delete the repack request REF ${r.repack_no ?? "?"}?`)) await run(deleteRepackRequest(r.id));
-                      }}
-                      className="ml-auto text-xs font-medium text-red-600 hover:underline"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {shown.map((r) => (
+          <RequestCard key={r.id} r={r} supplyItems={supplyItems} />
+        ))}
       </div>
     </section>
+  );
+}
+
+function RequestCard({ r, supplyItems }: { r: RepackRequest; supplyItems: RepackItem[] }) {
+  const router = useRouter();
+  const confirm = useConfirm();
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [tags, setTags] = useState<RepackTag[]>(r.tags ?? []);
+  const [outNotes, setOutNotes] = useState(r.out_notes ?? "");
+  const [materials, setMaterials] = useState<{ itemId: string; qty: string }[]>((r.materials ?? []).map((m) => ({ itemId: m.itemId, qty: String(m.qty) })));
+  const [price, setPrice] = useState<string>(r.price_per_case !== null ? String(r.price_per_case) : "");
+  const [dirty, setDirty] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState(r.name ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const inTotal = sumQty(tags, "qty");
+  const outTotal = sumQty(tags, "qty_out");
+  const total = repackRequestTotal({ price_per_case: r.price_per_case, total_cases: inTotal ?? r.total_cases });
+  const isActive = r.status !== "completed" && r.status !== "cancelled" && !r.repack_id;
+
+  function setTag(i: number, patch: Partial<RepackTag>) {
+    setTags((prev) => prev.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+    setDirty(true);
+  }
+
+  const materialsClean = (): RepackMaterial[] =>
+    materials.filter((m) => m.itemId && Number(m.qty) > 0).map((m) => ({ itemId: m.itemId, qty: Number(m.qty) }));
+
+  async function run(p: Promise<{ ok: true } | { error: string }>): Promise<boolean> {
+    setError(null);
+    setBusy(true);
+    const res = await p;
+    setBusy(false);
+    if ("error" in res) {
+      setError(res.error);
+      return false;
+    }
+    router.refresh();
+    return true;
+  }
+
+  const saveDraft = () =>
+    updateRepackRequest(r.id, { tags, out_notes: outNotes.trim() || null, materials: materialsClean(), total_cases: inTotal ?? r.total_cases });
+
+  async function save() {
+    if (await run(saveDraft())) {
+      setDirty(false);
+      setEditing(false);
+    }
+  }
+
+  async function finish() {
+    if (outTotal === null) {
+      setError("Enter the OUT quantity first (the OUT column), then log it.");
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    const saved = await saveDraft();
+    if ("error" in saved) {
+      setBusy(false);
+      setError(saved.error);
+      return;
+    }
+    setBusy(false);
+    if (await run(completeRepackRequest(r.id))) setDirty(false);
+  }
+
+  async function saveWithName() {
+    const name = nameDraft.trim();
+    if (!name) return;
+    const patch = { name, ...(price.trim() !== "" ? { price_per_case: Number(price) } : {}) };
+    if (await run(updateRepackRequest(r.id, patch))) setNaming(false);
+  }
+
+  const label = r.name?.trim() || r.product;
+
+  return (
+    <div className="rounded-md border border-black/10 dark:border-white/10">
+      <button onClick={() => setOpen(!open)} className="flex w-full flex-wrap items-center gap-2 px-3 py-2 text-left text-sm">
+        <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${BADGE[r.status]}`}>{REPACK_REQUEST_STATUSES.find((s) => s.value === r.status)?.label}</span>
+        <span className="font-semibold">REF {r.repack_no ?? "?"}</span>
+        {r.order_no && <span className="text-black/60 dark:text-white/60">order {r.order_no}</span>}
+        <span>{label}</span>
+        {r.name?.trim() && r.product && <span className="text-xs text-black/50 dark:text-white/50">{r.product}</span>}
+        <span className="text-black/50 dark:text-white/50">
+          {inTotal !== null || r.total_cases !== null ? `${qtyText(inTotal ?? r.total_cases ?? 0)} in` : ""}
+          {outTotal !== null ? ` / ${qtyText(outTotal)} out` : ""}
+        </span>
+        <span className="ml-auto flex items-center gap-3 text-xs">
+          {r.price_per_case !== null && (
+            <span className="font-medium">
+              {money(r.price_per_case)}/case{total !== null ? ` = ${money(total)}` : ""}
+            </span>
+          )}
+          <span className="text-black/50 dark:text-white/50">{formatDateSlash(r.requested_on)}</span>
+        </span>
+      </button>
+      {open && (
+        <div className="space-y-3 border-t border-black/10 px-3 py-3 text-sm dark:border-white/10">
+          {r.instructions && <p className="text-xs">{r.instructions}</p>}
+
+          {/* The breakdown: what went IN (editable) and what came OUT */}
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold">Breakdown</span>
+              {isActive && (
+                <button onClick={() => setEditing(!editing)} className={smallBtn}>
+                  {editing ? "Stop editing IN" : "Edit"}
+                </button>
+              )}
+              {dirty && <span className="text-xs text-orange-700">Unsaved changes</span>}
+            </div>
+            {tags.length === 0 && !editing && <p className="text-xs text-black/50 dark:text-white/50">No tags were read from the email - press Edit to add them.</p>}
+            {(tags.length > 0 || editing) && (
+              <div className="overflow-x-auto">
+                <table className="text-xs">
+                  <thead className="text-left text-black/50 dark:text-white/50">
+                    <tr>
+                      <th className="pr-3">Tag</th>
+                      <th className="pr-3">Document</th>
+                      <th className="pr-3">Description</th>
+                      <th className="pr-3">Size</th>
+                      <th className="pr-3">IN</th>
+                      <th>OUT</th>
+                      {editing && <th />}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tags.map((t, i) => (
+                      <tr key={i}>
+                        {editing ? (
+                          <>
+                            <td className="pr-2 pb-1">
+                              <input value={t.tag} onChange={(e) => setTag(i, { tag: e.target.value })} className={`${field} w-24`} />
+                            </td>
+                            <td className="pr-2 pb-1">
+                              <input value={t.document} onChange={(e) => setTag(i, { document: e.target.value })} className={`${field} w-40`} />
+                            </td>
+                            <td className="pr-2 pb-1">
+                              <input value={t.description} onChange={(e) => setTag(i, { description: e.target.value })} className={`${field} w-40`} />
+                            </td>
+                            <td className="pr-2 pb-1">
+                              <input value={t.size} onChange={(e) => setTag(i, { size: e.target.value })} className={`${field} w-16`} />
+                            </td>
+                            <td className="pr-2 pb-1">
+                              <input type="number" value={t.qty ?? ""} onChange={(e) => setTag(i, { qty: toNum(e.target.value) })} className={`${field} w-20`} />
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="pr-3">{t.tag}</td>
+                            <td className="pr-3">{t.document}</td>
+                            <td className="pr-3">{t.description}</td>
+                            <td className="pr-3">{t.size}</td>
+                            <td className="pr-3 font-medium">{t.qty ?? ""}</td>
+                          </>
+                        )}
+                        <td className="pb-1">
+                          {isActive ? (
+                            <input type="number" value={t.qty_out ?? ""} onChange={(e) => setTag(i, { qty_out: toNum(e.target.value) })} className={`${field} w-20`} placeholder="OUT" />
+                          ) : (
+                            <span className="font-medium">{t.qty_out ?? ""}</span>
+                          )}
+                        </td>
+                        {editing && (
+                          <td className="pb-1 pl-2">
+                            <button
+                              onClick={() => {
+                                setTags((prev) => prev.filter((_, j) => j !== i));
+                                setDirty(true);
+                              }}
+                              className="text-xs font-medium text-red-600 hover:underline"
+                            >
+                              Remove
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                    <tr className="border-t border-black/10 font-semibold dark:border-white/10">
+                      <td colSpan={4} className="pt-1 pr-3 text-right">
+                        Total
+                      </td>
+                      <td className="pt-1 pr-3">{inTotal ?? ""}</td>
+                      <td className="pt-1">{outTotal ?? ""}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {editing && (
+              <button
+                onClick={() => {
+                  setTags((prev) => [...prev, { tag: "", document: "", description: r.product, size: "", qty: null, qty_out: null }]);
+                  setDirty(true);
+                }}
+                className={smallBtn}
+              >
+                + Add tag
+              </button>
+            )}
+          </div>
+
+          {/* Notes */}
+          {isActive && (
+            <label className="block text-xs font-semibold">
+              Notes
+              <textarea
+                value={outNotes}
+                onChange={(e) => {
+                  setOutNotes(e.target.value);
+                  setDirty(true);
+                }}
+                rows={2}
+                placeholder="Anything to record about how it went (dumped cases, shrink, problems...)"
+                className={`${field} mt-1 w-full font-normal`}
+              />
+            </label>
+          )}
+          {!isActive && r.out_notes && <p className="text-xs">Notes: {r.out_notes}</p>}
+
+          {/* Materials used */}
+          <div className="space-y-1">
+            <span className="text-xs font-semibold">Materials used</span>
+            {materials.length === 0 && <p className="text-xs text-black/50 dark:text-white/50">None.</p>}
+            {materials.map((m, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <select
+                  value={m.itemId}
+                  disabled={!isActive}
+                  onChange={(e) => {
+                    setMaterials((prev) => prev.map((x, j) => (j === i ? { ...x, itemId: e.target.value } : x)));
+                    setDirty(true);
+                  }}
+                  className={`${field} min-w-48`}
+                >
+                  {supplyItems.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min="0"
+                  value={m.qty}
+                  disabled={!isActive}
+                  onChange={(e) => {
+                    setMaterials((prev) => prev.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)));
+                    setDirty(true);
+                  }}
+                  placeholder="How many"
+                  className={`${field} w-24`}
+                />
+                {isActive && (
+                  <button
+                    onClick={() => {
+                      setMaterials((prev) => prev.filter((_, j) => j !== i));
+                      setDirty(true);
+                    }}
+                    className="text-xs font-medium text-red-600 hover:underline"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+            {isActive &&
+              (supplyItems.length > 0 ? (
+                <button
+                  onClick={() => {
+                    setMaterials((prev) => [...prev, { itemId: supplyItems[0].id, qty: "" }]);
+                    setDirty(true);
+                  }}
+                  className={smallBtn}
+                >
+                  + Add material
+                </button>
+              ) : (
+                <p className="text-xs text-black/50 dark:text-white/50">Add the materials (cartons, labels...) to Repack Inventory first and they will show here. What you use comes off that stock when the repack is logged.</p>
+              ))}
+          </div>
+
+          {isActive && (
+            <div>
+              <button disabled={busy || !dirty} onClick={save} className={`${smallBtn} disabled:opacity-40`}>
+                Save changes
+              </button>
+            </div>
+          )}
+
+          <ul className="space-y-0.5 text-xs">
+            {r.timeline.map((e, i) => (
+              <li key={i}>
+                <span className="text-black/50 dark:text-white/50">{new Date(e.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span> - <b>{e.by}</b>: {e.text}
+              </li>
+            ))}
+          </ul>
+
+          {error && <p className="text-sm text-red-600">{error}</p>}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1 text-xs">
+              $ / case
+              <input type="number" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} className={`${field} w-24`} />
+            </label>
+            <button
+              onClick={() => {
+                setNameDraft(r.name ?? "");
+                setNaming(true);
+              }}
+              className={smallBtn}
+            >
+              Save price
+            </button>
+            <select disabled={busy} value={r.status} onChange={(e) => run(updateRepackRequest(r.id, { status: e.target.value as RepackRequestStatus }))} className={field}>
+              {REPACK_REQUEST_STATUSES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            {isActive && (
+              <button disabled={busy} onClick={finish} className="rounded-md bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50">
+                Done - log it as a repack
+              </button>
+            )}
+            <button
+              onClick={async () => {
+                if (await confirm(`Delete the repack request REF ${r.repack_no ?? "?"}?`)) await run(deleteRepackRequest(r.id));
+              }}
+              className="ml-auto text-xs font-medium text-red-600 hover:underline"
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+      )}
+
+      {naming && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-24" onClick={() => !busy && setNaming(false)}>
+          <div className="w-full max-w-md space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold">Name this repack</h3>
+            <p className="text-xs text-black/60">
+              REF {r.repack_no ?? "?"}
+              {r.order_no ? ` - order ${r.order_no}` : ""} - {r.product}. Give the repack action a name so it is labeled correctly in the log.
+            </p>
+            <input
+              autoFocus
+              list={`repack-names-${r.id}`}
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") saveWithName();
+              }}
+              placeholder="e.g. Dump decay and repack"
+              className={`${field} w-full`}
+            />
+            <datalist id={`repack-names-${r.id}`}>
+              {NAME_SUGGESTIONS.map((n) => (
+                <option key={n} value={n} />
+              ))}
+            </datalist>
+            {price.trim() !== "" && <p className="text-xs text-black/60">Price: {money(Number(price))} per case.</p>}
+            {error && <p className="text-sm text-red-600">{error}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setNaming(false)} disabled={busy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">
+                Cancel
+              </button>
+              <button disabled={busy || !nameDraft.trim()} onClick={saveWithName} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

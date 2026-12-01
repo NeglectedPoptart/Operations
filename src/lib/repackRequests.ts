@@ -14,8 +14,20 @@ export interface RepackTag {
   document: string;
   description: string;
   size: string;
+  // Cases that went IN (the "Qty" column on the To Repack screen) and what came OUT, entered when it is finished.
   qty: number | null;
+  qty_out?: number | null;
 }
+
+export interface RepackMaterial {
+  itemId: string;
+  qty: number;
+}
+
+export const sumQty = (tags: RepackTag[], which: "qty" | "qty_out"): number | null => {
+  const nums = tags.map((t) => t[which]).filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+  return nums.length === 0 ? null : nums.reduce((a, b) => a + b, 0);
+};
 
 export interface RepackTimelineEvent {
   at: string;
@@ -39,6 +51,10 @@ export interface RepackRequest {
   price_per_case: number | null;
   timeline: RepackTimelineEvent[];
   repack_id: string | null;
+  // migration 185
+  name?: string | null;
+  out_notes?: string | null;
+  materials?: RepackMaterial[] | null;
 }
 
 // The job total: the warehouse's price per case times the cases being repacked.

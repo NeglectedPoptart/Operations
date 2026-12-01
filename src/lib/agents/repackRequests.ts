@@ -46,7 +46,11 @@ const SCHEMA = {
           document: { type: "string" },
           description: { type: "string" },
           size: { type: "string" },
-          qty: { anyOf: [{ type: "number" }, { type: "null" }] },
+          qty: {
+            anyOf: [{ type: "number" }, { type: "null" }],
+            description:
+              'Cases on this tag: the number in the column headed exactly "Qty" (the column just before "Unit", which reads Ct). NOT the "Comm" column (usually 10) and NOT "Var" or "Gwr". The Qty figures add up to "Total Unpack".',
+          },
         },
       },
     },
@@ -72,7 +76,7 @@ type Extract = {
   note: string;
 };
 
-async function extract(msg: InboxMessage, fromStaff: boolean, images: { contentType: string; data: Buffer }[], context: string): Promise<Extract> {
+async function extract(msg: InboxMessage, fromStaff: boolean, images: { contentType: string; data: Buffer }[], context: string, model = "claude-haiku-4-5"): Promise<Extract> {
   const client = new Anthropic();
   const content: Anthropic.ContentBlockParam[] = images.map(
     (img) => ({ type: "image", source: { type: "base64", media_type: img.contentType as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: img.data.toString("base64") } }) as const,
@@ -82,7 +86,7 @@ async function extract(msg: InboxMessage, fromStaff: boolean, images: { contentT
     text: `Subject: ${msg.subject}\nSent by: ${fromStaff ? "Harvest Best staff" : "the warehouse"}\n${context ? `What HOPS already has on this repack: ${context}\n` : ""}\nNew text of the email:\n${msg.text.slice(0, 4000)}`,
   });
   const response = await client.messages.create({
-    model: "claude-haiku-4-5",
+    model,
     max_tokens: 1500,
     output_config: { format: { type: "json_schema", schema: SCHEMA } },
     system: SYSTEM,
@@ -151,6 +155,14 @@ export async function handleRepackEmail(db: SupabaseClient, msg: InboxMessage, d
   try {
     const pictures = !existing && msg.hasInlineImages ? await listRepackImages(msg.id).catch(() => []) : [];
     result = await extract(msg, staff, pictures, context);
+    // The tag quantities must add up to the screen's "Total Unpack". If they don't, the wrong column was read - try the
+    // stronger model once, and flag it for a person if it still doesn't add up.
+    const tagSum = (r: Extract) => r.tags.reduce((a, t) => a + (t.qty ?? 0), 0);
+    if (pictures.length > 0 && result.tags.length > 0 && result.total_cases !== null && tagSum(result) !== result.total_cases) {
+      const retry = await extract(msg, staff, pictures, context, "claude-sonnet-5-5").catch(() => null);
+      if (retry && retry.tags.length > 0 && (retry.total_cases === null || tagSum(retry) === retry.total_cases)) result = retry;
+      else result.note = `${result.note} (tag quantities don't add up to the ${result.total_cases} total - check the IN numbers)`;
+    }
   } catch (err) {
     await deps.log(agent.id, "error", `Repack email "${msg.subject}" could not be read: ${err instanceof Error ? err.message : String(err)}`);
     return false; // not remembered - tried again next pass
