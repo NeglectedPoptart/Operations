@@ -75,6 +75,20 @@ export async function updateBrokerCategory(id: string, category: BrokerCategory)
   revalidatePath("/logistics/rates");
 }
 
+// Renames a broker/carrier. Everything else points at the broker by id, so loads, rates, invoicing and the
+// carrier's portal login all follow the new name.
+export async function renameBroker(id: string, name: string) {
+  const clean = name.trim();
+  if (!clean) throw new Error("Enter a name.");
+  const supabase = await createClient();
+  const { error } = await supabase.from("brokers").update({ name: clean }).eq("id", id);
+  if (error) throw new Error(error.message);
+  revalidatePath("/logistics/rates");
+  revalidatePath("/logistics/board");
+  revalidatePath("/accounting/logistics-invoicing");
+  revalidatePath("/");
+}
+
 // Deletes a broker everywhere it's referenced: broker_rate_entries and
 // invoice_statements both cascade-delete (their FKs are ON DELETE CASCADE),
 // so this broker's rate history and invoicing list go with it. loads.broker_id

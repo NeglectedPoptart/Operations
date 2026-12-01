@@ -12,6 +12,7 @@ import {
   createBroker,
   createLane,
   deleteBroker,
+  renameBroker,
   deleteLane,
   setLanePriority,
   submitWeek,
@@ -215,6 +216,7 @@ export default function BrokerTrackerClient({
   const [brokers, setBrokers] = useState(initialBrokers);
   const [weekStart, setWeekStart] = useState(initialWeekStart);
   const [showManage, setShowManage] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [editingLaneId, setEditingLaneId] = useState<string | null>(null);
   const [editFromHub, setEditFromHub] = useState("");
   const [editDestination, setEditDestination] = useState("");
@@ -424,6 +426,23 @@ export default function BrokerTrackerClient({
     updateBrokerCategory(id, category).catch(() => {});
   }
 
+  async function handleRenameBroker() {
+    if (!renaming) return;
+    const name = renaming.name.trim();
+    const current = brokers.find((b) => b.id === renaming.id);
+    if (!name || !current || name === current.name) {
+      setRenaming(null);
+      return;
+    }
+    try {
+      await renameBroker(renaming.id, name);
+      setBrokers((prev) => prev.map((b) => (b.id === renaming.id ? { ...b, name } : b)).sort((a, b) => a.name.localeCompare(b.name)));
+      setRenaming(null);
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "Could not rename.");
+    }
+  }
+
   async function handleDeleteBroker(id: string, name: string) {
     if (
       !(await confirm(
@@ -525,7 +544,30 @@ export default function BrokerTrackerClient({
                   key={b.id}
                   className="inline-flex items-center gap-1 rounded-full bg-black/5 px-2 py-1 text-xs dark:bg-white/10"
                 >
-                  {b.name}
+                  {renaming?.id === b.id ? (
+                    <input
+                      autoFocus
+                      value={renaming.name}
+                      onChange={(e) => setRenaming({ id: b.id, name: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleRenameBroker();
+                        if (e.key === "Escape") setRenaming(null);
+                      }}
+                      onBlur={handleRenameBroker}
+                      className="w-40 rounded border border-black/20 px-1 text-xs dark:border-white/20 dark:bg-black/20"
+                    />
+                  ) : (
+                    <>
+                      {b.name}
+                      <button
+                        onClick={() => setRenaming({ id: b.id, name: b.name })}
+                        title={`Rename ${b.name}`}
+                        className="text-black/40 hover:text-black dark:text-white/40 dark:hover:text-white"
+                      >
+                        ✎
+                      </button>
+                    </>
+                  )}
                   <select
                     value={b.category}
                     onChange={(e) => handleChangeBrokerCategory(b.id, e.target.value as BrokerCategory)}
