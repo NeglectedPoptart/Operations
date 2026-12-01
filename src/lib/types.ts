@@ -1446,6 +1446,10 @@ export interface SrInventoryLot {
   warehouse: string | null;
   status: SrLotStatus;
   notes: string | null;
+  // Set when the lot came in through ERP > Inbounds (migration 183).
+  inbound_id?: string | null;
+  origin?: string | null;
+  terms?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1848,4 +1852,53 @@ export interface CompanyDocument {
   position: number;
   created_at: string;
   updated_at: string;
+}
+
+// ERP > Inbounds (migration 183) ---------------------------------------------------
+
+export type SrInboundOrigin = "local" | "mexican";
+export type SrInboundTerms = "standard" | "consignment" | "pas" | "hard_money";
+export type SrInboundStatus = "expected" | "partial" | "received" | "cancelled";
+
+export const SR_INBOUND_TERMS: Record<SrInboundOrigin, { value: SrInboundTerms; label: string; hint: string; priced: boolean }[]> = {
+  local: [
+    { value: "standard", label: "Standard", hint: "We buy it - cost known now", priced: true },
+    { value: "consignment", label: "Consignment", hint: "Vendor's product - paid after it sells", priced: false },
+    { value: "pas", label: "PAS", hint: "Price as sale - priced when it sells", priced: false },
+  ],
+  mexican: [
+    { value: "consignment", label: "Consignment", hint: "Grower's product - paid after it sells", priced: false },
+    { value: "hard_money", label: "Hard Money", hint: "Price agreed up front", priced: true },
+  ],
+};
+
+export const termsLabel = (t: string | null | undefined): string =>
+  t === "hard_money" ? "Hard Money" : t === "pas" ? "PAS" : t === "consignment" ? "Consignment" : t === "standard" ? "Standard" : "";
+
+export interface SrInbound {
+  id: string;
+  origin: SrInboundOrigin;
+  terms: SrInboundTerms;
+  vendor_id: string | null;
+  grower_id: string | null;
+  reference: string | null;
+  expected_date: string | null;
+  received_date: string | null;
+  warehouse: string | null;
+  status: SrInboundStatus;
+  notes: string | null;
+  linked_local_inbound_id: string | null;
+  linked_mx_arrival_id: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface SrInboundLine {
+  id: string;
+  inbound_id: string;
+  position: number;
+  item_id: string | null;
+  qty_expected: number | null;
+  unit_cost: number | null;
+  qty_received: number;
 }

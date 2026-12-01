@@ -199,6 +199,7 @@ export const NAV: NavCategory[] = [
     tab: "shipping_receiving",
     items: [
       { href: "/shipping-receiving/inventory", label: "Inventory" },
+      { href: "/shipping-receiving/inbounds", label: "Inbounds" },
       { href: "/shipping-receiving/order-entry", label: "Order Entry" },
       { href: "/shipping-receiving/po-entry", label: "PO Entry" },
       { href: "/shipping-receiving/shipping", label: "Shipping" },
