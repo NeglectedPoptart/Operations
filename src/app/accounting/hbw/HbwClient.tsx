@@ -104,7 +104,7 @@ const HB_COLS: Col[] = [
   { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-72", list: "hbw-commodities" },
   { k: "select", field: "rate_group", label: "Fees from", width: "w-48" },
   { k: "edit", field: "price", label: "HBW Price", kind: "num", width: "w-28" },
-  { k: "edit", field: "product_cost", label: "Product Cost / Case", kind: "num", width: "w-32" },
+  { k: "edit", field: "product_cost", label: "Vendor Cost / Case (what HBI paid)", kind: "num", width: "w-32" },
   { k: "edit", field: "customs", label: "Customs", kind: "num", width: "w-28" },
   { k: "edit", field: "qc", label: "QC", kind: "num", width: "w-24" },
   { k: "edit", field: "admin", label: "Admin", kind: "num", width: "w-24" },
@@ -254,7 +254,8 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
       setError("Pick a commodity in the Fees from column first.");
       return;
     }
-    void patch(l.id, feesFromRate(rate, l.cases));
+    const f = feesFromRate(rate, l.cases);
+    void patch(l.id, l.source === "PUR" ? { customs: null, qc: null, admin: null, in_out: f.in_out } : f);
   }
 
   const money = (v: number | null) => (v === null ? "" : fmtMoney(v));
@@ -306,6 +307,14 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
       );
     }
     const value = l[c.field as keyof HbwLine] as string | number | null;
+    // A purchase-order (PUR) line pays no Customs / QC / Admin - only In & Out.
+    if (ledger === "hb" && l.source === "PUR" && (c.field === "customs" || c.field === "qc" || c.field === "admin")) {
+      return (
+        <td key={i} className="bg-gray-100 px-3 py-0.5 text-right text-xs text-gray-400">
+          n/a
+        </td>
+      );
+    }
     const alert = c.field === costField && needsCost(l);
     return (
       <td key={i} className={alert ? "bg-red-100 px-1 py-1" : "px-1 py-0.5"}>
@@ -385,7 +394,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
 
       {inLedger.some(needsCost) && (
         <div className="rounded-lg border-2 border-red-600 bg-red-50 px-4 py-3 text-xl font-extrabold text-red-700">
-          {inLedger.filter(needsCost).length} purchase-order (PUR) line{inLedger.filter(needsCost).length === 1 ? "" : "s"} still need the cost of the product - enter it in the red box.
+          {inLedger.filter(needsCost).length} purchase-order (PUR) line{inLedger.filter(needsCost).length === 1 ? "" : "s"} still need the real cost of the product (what HBI paid the vendor) - enter it in the red box.
         </div>
       )}
 
@@ -540,7 +549,7 @@ function AddLinePanel({
       return;
     }
     if (f.source === "PUR" && !num(ledger === "hb" ? "cost" : "unit")) {
-      onError("A purchase-order (PUR) line needs the cost of the product.");
+      onError("A purchase-order (PUR) line needs the real cost of the product - what HBI paid the vendor per case.");
       return;
     }
     setBusy(true);
@@ -559,7 +568,7 @@ function AddLinePanel({
       };
       const row =
         ledger === "hb"
-          ? await addHbwLine("hb", { ...base, rate_group: rateGroup || null, ...fees, product_cost: f.source === "PUR" ? num("cost") : null, temp_recorder: num("temp"), other_expenses: num("other") })
+          ? await addHbwLine("hb", { ...base, rate_group: rateGroup || null, ...(f.source === "PUR" ? { customs: null, qc: null, admin: null, in_out: fees.in_out } : fees), product_cost: f.source === "PUR" ? num("cost") : null, temp_recorder: num("temp"), other_expenses: num("other") })
           : await addHbwLine("hbi", {
               ...base,
               so2_ref: f.so2?.trim() || null,
@@ -639,13 +648,13 @@ function AddLinePanel({
                 ))}
               </select>
             </label>
-            {f.source === "PUR" && costField("cost", "COST OF PRODUCT / CASE (required)")}
+            {f.source === "PUR" && costField("cost", "REAL COST PER CASE - what HBI paid the vendor (required)")}
             {field("temp", "Temp recorder", { inputMode: "decimal" })}
             {field("other", "Other expenses", { inputMode: "decimal" })}
           </>
         ) : (
           <>
-            {f.source === "PUR" ? costField("unit", "COST OF PRODUCT / CASE (required)") : field("unit", "HBW PO Price", { inputMode: "decimal" })}
+            {f.source === "PUR" ? costField("unit", "REAL COST PER CASE - what HBI paid the vendor (required)") : field("unit", "HBW PO Price", { inputMode: "decimal" })}
             {field("extra", "Additional charges", { inputMode: "decimal" })}
             <label className="text-xs text-gray-500">
               Cooling & Carton
@@ -664,9 +673,13 @@ function AddLinePanel({
           <option key={c} value={c} />
         ))}
       </datalist>
-      {ledger === "hb" && f.source === "Grower" && (
+      {ledger === "hb" && (
         <div className="text-xs text-gray-500">
-          Fees: Customs {fmtMoney(fees.customs) || "-"} · QC {fmtMoney(fees.qc) || "-"} · Admin {fmtMoney(fees.admin) || "-"} · In &amp; Out {fmtMoney(fees.in_out) || "-"} (editable on the line afterwards)
+          {f.source === "PUR" ? (
+            <>Fees: In &amp; Out {fmtMoney(fees.in_out) || "-"} only - no Customs, QC or Admin on a purchase-order line (editable on the line afterwards)</>
+          ) : (
+            <>Fees: Customs {fmtMoney(fees.customs) || "-"} · QC {fmtMoney(fees.qc) || "-"} · Admin {fmtMoney(fees.admin) || "-"} · In &amp; Out {fmtMoney(fees.in_out) || "-"} (editable on the line afterwards)</>
+          )}
         </div>
       )}
       <button disabled={busy} className={`${btn} bg-green-700 text-white hover:bg-green-800 disabled:opacity-50`} onClick={() => void submit()}>
