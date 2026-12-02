@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ChangeEvent } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
-import { carrierKeyForBrokerName, CARRIER_PARSERS, CSV_CARRIERS, PDF_CARRIERS } from "@/lib/carrierStatementParse";
+import { carrierKeyForBrokerName, CARRIER_PARSERS, CSV_CARRIERS } from "@/lib/carrierStatementParse";
 import { daysSince, formatDateSlash } from "@/lib/dates";
 import { copyOrDownloadPng, renderPriceSheetPng, type CanvasBlock } from "@/lib/fobPricing";
 import { OVERDUE_DAYS, parsePastedInvoices, type ParsedInvoiceRow, type ParseResult } from "@/lib/invoicingParse";
@@ -150,8 +150,6 @@ export default function InvoicingClient({
 }) {
   const confirm = useConfirm();
   const [items, setItems] = useState(initialItems);
-  const [showPaste, setShowPaste] = useState(false);
-  const [pasteText, setPasteText] = useState("");
   const [previewRows, setPreviewRows] = useState<PreviewRow[] | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -169,7 +167,6 @@ export default function InvoicingClient({
 
   const carrierKey = carrierKeyForBrokerName(broker.name) ?? broker.name;
   const carrierParser = CARRIER_PARSERS.get(carrierKey);
-  const acceptsPdf = PDF_CARRIERS.has(carrierKey);
   const csvParser = CSV_CARRIERS.get(carrierKey);
 
   // Server-side fetch already sorts oldest-first, but rows added later
@@ -228,11 +225,6 @@ export default function InvoicingClient({
     setPreviewRows(result.rows.map((r) => ({ ...r, alreadyImported: existingKeys.has(matchKey(r.invoice_no)) })));
   }
 
-  function handlePreview() {
-    setPreviewError(null);
-    applyParseResult((carrierParser ?? parsePastedInvoices)(pasteText));
-  }
-
   async function handlePdfUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -244,10 +236,9 @@ export default function InvoicingClient({
       formData.append("file", file);
       const result = await extractPdfText(formData);
       if ("error" in result) {
-        setPreviewError(`Couldn't read that PDF (${result.error}) - try pasting the text instead.`);
+        setPreviewError(`Couldn't read that PDF (${result.error}).`);
         return;
       }
-      setPasteText(result.text);
       applyParseResult((carrierParser ?? parsePastedInvoices)(result.text));
     } finally {
       setUploadingPdf(false);
@@ -266,8 +257,6 @@ export default function InvoicingClient({
     setUploadingCsv(true);
     try {
       const text = await file.text();
-      setPasteText(text);
-      setShowPaste(true);
       applyParseResult(csvParser(text));
     } finally {
       setUploadingCsv(false);
@@ -284,8 +273,6 @@ export default function InvoicingClient({
       const inserted = await importInvoices(broker.id, newRows);
       setItems((prev) => [...prev, ...(inserted as InvoiceStatement[])]);
       setPreviewRows(null);
-      setPasteText("");
-      setShowPaste(false);
     } finally {
       setAdding(false);
     }
@@ -379,15 +366,13 @@ export default function InvoicingClient({
           >
             {showAddForm ? "Hide add invoice" : "+ Add Invoice"}
           </button>
-          <button
-            onClick={() => setShowPaste((v) => !v)}
-            className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
-          >
-            {showPaste ? "Hide paste box" : "Paste Statement"}
-          </button>
+          <label className="cursor-pointer rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">
+            {uploadingPdf ? "Reading PDF..." : "Upload Statement (PDF)"}
+            <input type="file" accept="application/pdf" onChange={handlePdfUpload} disabled={uploadingPdf} className="hidden" />
+          </label>
           {csvParser && (
             <label className="cursor-pointer rounded-md border border-black/20 px-3 py-1.5 text-sm font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10">
-              {uploadingCsv ? "Reading..." : "Upload Statement"}
+              {uploadingCsv ? "Reading..." : "Upload Weekly SOA (CSV)"}
               <input type="file" accept=".csv,text/csv" onChange={handleCsvUpload} disabled={uploadingCsv} className="hidden" />
             </label>
           )}
@@ -440,38 +425,10 @@ export default function InvoicingClient({
         </div>
       )}
 
-      {showPaste && (
+      {(previewRows || previewError) && (
         <div className="space-y-3">
-          <p className="text-sm text-black/60 dark:text-white/60">
-            {carrierParser
-              ? acceptsPdf
-                ? `${broker.name} sends its own statement format - upload it as a PDF, or paste its text, and it's read directly. Rows already on this list (matched on Invoice #) are skipped automatically.`
-                : `Paste its statement directly, whether or not it keeps its column formatting - ${broker.name}'s layout is read directly. Rows already on this list (matched on Invoice #) are skipped automatically.`
-              : "Paste the statement including its header row - every carrier formats theirs a little differently, but we just need columns for Invoice #, Date, Customer PO, and Amount somewhere in there. Rows already on this list (matched on Invoice #) are skipped automatically."}
-          </p>
-          <textarea
-            value={pasteText}
-            onChange={(e) => setPasteText(e.target.value)}
-            rows={6}
-            placeholder="Paste tab-separated rows from Excel here..."
-            className={field}
-          />
+          <p className="text-sm text-black/60 dark:text-white/60">Rows already on this list (matched on Invoice #) are skipped automatically.</p>
           {previewError && <p className="text-sm text-red-600">{previewError}</p>}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={handlePreview}
-              disabled={uploadingPdf}
-              className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60"
-            >
-              Preview
-            </button>
-            {acceptsPdf && (
-              <label className="cursor-pointer rounded-md border border-black/20 px-3 py-1.5 text-sm font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10">
-                {uploadingPdf ? "Reading PDF..." : "Or upload a PDF"}
-                <input type="file" accept="application/pdf" onChange={handlePdfUpload} disabled={uploadingPdf} className="hidden" />
-              </label>
-            )}
-          </div>
           {previewRows && (
             <PastePreview
               rows={previewRows}
@@ -563,7 +520,7 @@ export default function InvoicingClient({
             {items.length === 0 && (
               <tr>
                 <td colSpan={8} className="px-3 py-4 text-center text-black/40 dark:text-white/40">
-                  No invoices yet - paste a statement above to get started.
+                  No invoices yet - upload a statement above to get started.
                 </td>
               </tr>
             )}

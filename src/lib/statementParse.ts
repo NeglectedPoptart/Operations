@@ -178,7 +178,7 @@ export function parsePdfStatement(text: string): ParseResult {
     .filter((r): r is ParsedStatementLine => r !== null);
 
   if (rows.length === 0) {
-    return { rows: [], error: "Couldn't find any bill rows in this PDF - try pasting the text instead." };
+    return { rows: [], error: "Couldn't find any bill rows in this PDF - make sure it is the carrier's statement PDF." };
   }
   return { rows };
 }

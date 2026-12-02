@@ -40,14 +40,12 @@ export default function MasterBillsImportClient({
   brokers: Broker[];
   initialStatements: InvoiceStatement[];
 }) {
-  const [pasteText, setPasteText] = useState("");
   const [matched, setMatched] = useState<MatchedCarrier[] | null>(null);
   const [cleanBrokers, setCleanBrokers] = useState<Broker[] | null>(null);
   const [unmatched, setUnmatched] = useState<UnmatchedSection[] | null>(null);
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [applying, setApplying] = useState(false);
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
@@ -124,24 +122,12 @@ export default function MasterBillsImportClient({
       formData.append("file", file);
       const result = await extractPdfText(formData);
       if ("error" in result) {
-        setError(`Couldn't read that PDF (${result.error}) - try pasting the text instead.`);
+        setError(`Couldn't read that PDF (${result.error}).`);
         return;
       }
-      setPasteText(result.text);
       runImport(result.text);
     } finally {
       setUploadingPdf(false);
-    }
-  }
-
-  function handleCheckPaste() {
-    setError(null);
-    setDoneMessage(null);
-    setLoading(true);
-    try {
-      runImport(pasteText);
-    } finally {
-      setLoading(false);
     }
   }
 
@@ -191,7 +177,6 @@ export default function MasterBillsImportClient({
       setMatched(null);
       setCleanBrokers(null);
       setUnmatched(null);
-      setPasteText("");
     } finally {
       setApplying(false);
     }
@@ -216,14 +201,6 @@ export default function MasterBillsImportClient({
         reconciliation on each one automatically - no need to isolate each carrier&apos;s statement by hand.
       </p>
 
-      <textarea
-        value={pasteText}
-        onChange={(e) => setPasteText(e.target.value)}
-        rows={4}
-        placeholder="Or paste the extracted Bills report text here..."
-        className="w-full rounded border border-gray-300 bg-white px-2 py-1 font-mono text-xs text-black"
-      />
-
       {error && <p className="text-sm text-red-600">{error}</p>}
       {doneMessage && <p className="text-sm text-green-700 dark:text-green-400">{doneMessage}</p>}
 
@@ -234,17 +211,10 @@ export default function MasterBillsImportClient({
             type="file"
             accept="application/pdf"
             onChange={handlePdfUpload}
-            disabled={uploadingPdf || loading}
+            disabled={uploadingPdf}
             className="hidden"
           />
         </label>
-        <button
-          onClick={handleCheckPaste}
-          disabled={loading || uploadingPdf || pasteText.trim() === ""}
-          className="rounded-md border border-black/20 px-3 py-1.5 text-sm font-medium hover:bg-black/5 disabled:opacity-60 dark:border-white/20 dark:hover:bg-white/10"
-        >
-          {loading ? "Scanning..." : "Scan Pasted Text"}
-        </button>
       </div>
 
       {matched && cleanBrokers && unmatched && (

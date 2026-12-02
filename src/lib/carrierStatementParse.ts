@@ -71,7 +71,7 @@ export function parseDsvPdfText(text: string): ParseResult {
     .filter((r): r is ParsedInvoiceRow => r !== null);
 
   if (rows.length === 0) {
-    return { rows: [], error: "Couldn't find any invoice rows in this DSV statement - try pasting the text instead." };
+    return { rows: [], error: "Couldn't find any invoice rows in this DSV statement - make sure it is the carrier's statement PDF." };
   }
   return { rows };
 }
@@ -115,7 +115,7 @@ export function parseGriffithPdfText(text: string): ParseResult {
   if (rows.length === 0) {
     return {
       rows: [],
-      error: "Couldn't find any invoice rows in this Griffith statement - try pasting the text instead.",
+      error: "Couldn't find any invoice rows in this Griffith statement - make sure it is the carrier's statement PDF.",
     };
   }
   return { rows };
@@ -151,7 +151,7 @@ export function parseJeruePdfText(text: string): ParseResult {
     .filter((r): r is ParsedInvoiceRow => r !== null);
 
   if (rows.length === 0) {
-    return { rows: [], error: "Couldn't find any invoice rows in this Jerue statement - try pasting the text instead." };
+    return { rows: [], error: "Couldn't find any invoice rows in this Jerue statement - make sure it is the carrier's statement PDF." };
   }
   return { rows };
 }
@@ -187,7 +187,7 @@ export function parseProfreightPdfText(text: string): ParseResult {
   if (rows.length === 0) {
     return {
       rows: [],
-      error: "Couldn't find any invoice rows in this Profreight statement - try pasting the text instead.",
+      error: "Couldn't find any invoice rows in this Profreight statement - make sure it is the carrier's statement PDF.",
     };
   }
   return { rows };
@@ -368,7 +368,9 @@ export function parsePgtransPastedTable(raw: string): ParseResult {
 // the "Open Balance" header. P.O. # is anchored the same way Griffith's is
 // (against the literal "Harvest Best Inc" customer name) since it can
 // itself contain a space, e.g. "34933 B".
-const AMP_LINE_RE = /^Invoice\s+(\d{1,2}\/\d{1,2}\/\d{4})\s+(\S+)\s+(.+?)\s+Harvest Best Inc\s+\d+\s*$/;
+// A newer export fits on one page with the Open Balance at the end of each invoice line
+// ("Invoice 09/18/2026 57021 35125 Harvest Best Inc 74 520.00"); those lines carry their own amount.
+const AMP_LINE_RE = /^Invoice\s+(\d{1,2}\/\d{1,2}\/\d{4})\s+(\S+)(?:\s+(.+?))?\s+Harvest Best Inc\s+\d+(?:\s+([\d,]+\.\d{2}))?\s*$/;
 
 export function parseAmpPdfText(text: string): ParseResult {
   const lines = text.split(/\r?\n/).map((l) => l.trim());
@@ -379,18 +381,24 @@ export function parseAmpPdfText(text: string): ParseResult {
     .map((m) => ({
       invoice_no: m[2],
       invoice_date: parseUsDateToIso(m[1]),
-      customer_po: m[3].trim(),
+      customer_po: (m[3] ?? "").trim(),
+      inlineAmount: m[4] ? parseMoney(m[4]) : null,
     }));
 
   if (invoiceRows.length === 0) {
-    return { rows: [], error: "Couldn't find any invoice rows in this AMP statement - try pasting the text instead." };
+    return { rows: [], error: "Couldn't find any invoice rows in this AMP statement - make sure it is AMP's A/R Aging statement PDF." };
+  }
+
+  // One-page layout: every invoice line already has its Open Balance.
+  if (invoiceRows.every((r) => r.inlineAmount !== null)) {
+    return { rows: invoiceRows.map(({ inlineAmount, ...r }) => ({ ...r, amount: inlineAmount as number })) };
   }
 
   const balanceHeaderIdx = lines.findIndex((l) => l === "Open Balance");
   if (balanceHeaderIdx === -1) {
     return {
       rows: [],
-      error: "Couldn't find the Open Balance column in this AMP statement - try pasting the text instead.",
+      error: "Couldn't find the Open Balance column in this AMP statement - make sure it is the carrier's statement PDF.",
     };
   }
   const amounts = lines
@@ -402,11 +410,11 @@ export function parseAmpPdfText(text: string): ParseResult {
   if (amounts.length !== invoiceRows.length) {
     return {
       rows: [],
-      error: "Couldn't match every invoice to an Open Balance amount - try pasting the text instead.",
+      error: "Couldn't match every invoice to an Open Balance amount - make sure it is the carrier's statement PDF.",
     };
   }
 
-  const rows: ParsedInvoiceRow[] = invoiceRows.map((r, i) => ({ ...r, amount: amounts[i] }));
+  const rows: ParsedInvoiceRow[] = invoiceRows.map((r, i) => ({ invoice_no: r.invoice_no, invoice_date: r.invoice_date, customer_po: r.customer_po, amount: amounts[i] }));
   return { rows };
 }
 
@@ -444,7 +452,7 @@ export function parseAlimatPdfText(text: string): ParseResult {
     .filter((r): r is ParsedInvoiceRow => r !== null);
 
   if (rows.length === 0) {
-    return { rows: [], error: "Couldn't find any invoice rows in this Ali-Mat statement - try pasting the text instead." };
+    return { rows: [], error: "Couldn't find any invoice rows in this Ali-Mat statement - make sure it is the carrier's statement PDF." };
   }
   return { rows };
 }
@@ -599,7 +607,7 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
   ["AFNIN", /afnin/i],
   ["ALIMAT", /ali[\s_-]?mat/i],
   // Letters on either side rule a match out, but an underscore or digit doesn't ("AMP_statement.pdf" is AMP).
-  ["AMP", /A\.M\.P\.\s*Carriers|(?<![A-Za-z])AMP(?![A-Za-z])/],
+  ["AMP", /A\.M\.P\.|(?<![A-Za-z])AMP(?![A-Za-z])/],
   ["DSV Logistics LLC", /(?<![a-z])DSV(?![a-z])/i],
   ["GRIFFITH", /griffith/i],
   ["JEAR", /(?<![a-z])jear(?![a-z])/i],
