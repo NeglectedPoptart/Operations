@@ -521,8 +521,6 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
               </tr>
             )}
             {groups.map((g) => {
-              const active = g.lines.filter((l) => l.status === "active");
-              const orderTotal = active.reduce((s, l) => s + (ledger === "hb" ? calcHb(l).invoiceTotal : calcHbi(l).total), 0);
               return (
                 <Fragment key={g.key}>
                   {g.lines.map((l) => (
@@ -539,15 +537,6 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
                       )}
                     </tr>
                   ))}
-                  {g.ref && active.length > 1 && (
-                    <tr className="border-t border-gray-200 bg-gray-50 text-xs">
-                      <td colSpan={cols.length} className="px-2 py-0.5">
-                        <span className="sticky left-2 inline-block font-medium text-gray-600">
-                          Order {g.ref} - all {active.length} lines: <span className="font-semibold tabular-nums text-gray-900">{fmtMoney(orderTotal)}</span>
-                        </span>
-                      </td>
-                    </tr>
-                  )}
                 </Fragment>
               );
             })}
