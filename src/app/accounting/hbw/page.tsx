@@ -27,7 +27,7 @@ export default async function HbwPage() {
 
   const normalize = (l: Record<string, unknown>) => {
     const out: Record<string, unknown> = { ...l };
-    for (const k of ["cases", "price", "customs", "qc", "admin", "in_out", "temp_recorder", "other_expenses", "unit_price", "additional_charges"]) {
+    for (const k of ["cases", "price", "customs", "qc", "admin", "in_out", "temp_recorder", "other_expenses", "unit_price", "product_cost", "additional_charges"]) {
       out[k] = l[k] === null || l[k] === undefined ? null : Number(l[k]);
     }
     return out as unknown as HbwLine;

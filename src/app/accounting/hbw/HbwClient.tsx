@@ -36,7 +36,7 @@ const parseNum = (s: string): number | null | "bad" => {
   return Number.isFinite(x) ? x : "bad";
 };
 
-const inputCls = "w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-gray-300 focus:border-green-600 focus:bg-white focus:outline-none";
+const inputCls = "rounded border border-transparent bg-transparent px-2 py-1 text-sm hover:border-gray-300 focus:border-green-600 focus:bg-white focus:outline-none";
 const fieldCls = "rounded border border-gray-300 px-2 py-1 text-sm focus:border-green-600 focus:outline-none";
 const btn = "rounded px-3 py-1.5 text-sm font-medium";
 
@@ -46,7 +46,9 @@ function EditCell({
   onSave,
   width,
   list,
+  alert,
 }: {
+  alert?: boolean;
   value: string | number | null;
   kind: "text" | "num" | "date";
   onSave: (v: string | number | null) => void;
@@ -61,7 +63,12 @@ function EditCell({
       type={kind === "date" ? "date" : "text"}
       inputMode={kind === "num" ? "decimal" : undefined}
       list={list}
-      className={`${inputCls} ${width} ${kind === "num" ? "text-right tabular-nums" : ""}`}
+      placeholder={alert ? "ENTER COST" : undefined}
+      className={
+        alert
+          ? "w-44 rounded border-2 border-red-600 bg-red-50 px-2 py-1.5 text-right text-lg font-extrabold tabular-nums text-red-700 placeholder:font-extrabold placeholder:text-red-500"
+          : `${inputCls} ${width} ${kind === "num" ? "text-right tabular-nums" : ""}`
+      }
       onKeyDown={(e) => {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
       }}
@@ -88,52 +95,53 @@ type Col =
   | { k: "calc"; label: string; get: (l: HbwLine) => number | null; bold?: boolean };
 
 const HB_COLS: Col[] = [
-  { k: "edit", field: "order_ref", label: "HB Order #", kind: "text", width: "w-24" },
-  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "so_ref", label: "HBW SO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-32" },
-  { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-16" },
-  { k: "select", field: "source", label: "Source", width: "w-20" },
-  { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-56", list: "hbw-commodities" },
-  { k: "select", field: "rate_group", label: "Fees from", width: "w-36" },
-  { k: "edit", field: "price", label: "HBW Price", kind: "num", width: "w-20" },
-  { k: "edit", field: "customs", label: "Customs", kind: "num", width: "w-20" },
-  { k: "edit", field: "qc", label: "QC", kind: "num", width: "w-16" },
-  { k: "edit", field: "admin", label: "Admin", kind: "num", width: "w-16" },
-  { k: "edit", field: "in_out", label: "In & Out", kind: "num", width: "w-20" },
+  { k: "edit", field: "order_ref", label: "HB Order #", kind: "text", width: "w-32" },
+  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-32" },
+  { k: "edit", field: "so_ref", label: "HBW SO #", kind: "text", width: "w-32" },
+  { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-40" },
+  { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-24" },
+  { k: "select", field: "source", label: "Source", width: "w-28" },
+  { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-72", list: "hbw-commodities" },
+  { k: "select", field: "rate_group", label: "Fees from", width: "w-48" },
+  { k: "edit", field: "price", label: "HBW Price", kind: "num", width: "w-28" },
+  { k: "edit", field: "product_cost", label: "Product Cost / Case", kind: "num", width: "w-32" },
+  { k: "edit", field: "customs", label: "Customs", kind: "num", width: "w-28" },
+  { k: "edit", field: "qc", label: "QC", kind: "num", width: "w-24" },
+  { k: "edit", field: "admin", label: "Admin", kind: "num", width: "w-24" },
+  { k: "edit", field: "in_out", label: "In & Out", kind: "num", width: "w-28" },
   { k: "calc", label: "Total Sale", get: (l) => calcHb(l).totalSale },
   { k: "calc", label: "Gross Profit", get: (l) => calcHb(l).grossProfit },
   { k: "calc", label: "HB Cost", get: (l) => calcHb(l).hbCost },
   { k: "calc", label: "HB 40%", get: (l) => calcHb(l).hbNet },
   { k: "calc", label: "HBW 60%", get: (l) => calcHb(l).hbwNet },
   { k: "calc", label: "Invoice / Case", get: (l) => calcHb(l).invoicePerCase },
-  { k: "edit", field: "temp_recorder", label: "Temp Rec.", kind: "num", width: "w-16" },
-  { k: "edit", field: "other_expenses", label: "Other Exp.", kind: "num", width: "w-20" },
+  { k: "edit", field: "temp_recorder", label: "Temp Rec.", kind: "num", width: "w-24" },
+  { k: "edit", field: "other_expenses", label: "Other Exp.", kind: "num", width: "w-28" },
   { k: "calc", label: "Invoice Total", get: (l) => calcHb(l).invoiceTotal, bold: true },
-  { k: "edit", field: "notes", label: "Notes", kind: "text", width: "w-44" },
+  { k: "edit", field: "notes", label: "Notes", kind: "text", width: "w-56" },
 ];
 
 const HBI_COLS: Col[] = [
-  { k: "edit", field: "order_ref", label: "HBW SO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "so_ref", label: "HBI PO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "so2_ref", label: "HBI SO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-32" },
-  { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-16" },
-  { k: "select", field: "cooling_carton", label: "Cooling & Carton", width: "w-20" },
-  { k: "select", field: "source", label: "Source", width: "w-20" },
-  { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-56", list: "hbw-commodities" },
-  { k: "edit", field: "price", label: "HBI FOB Price", kind: "num", width: "w-20" },
-  { k: "edit", field: "unit_price", label: "HBW PO Price", kind: "num", width: "w-20" },
+  { k: "edit", field: "order_ref", label: "HBW SO #", kind: "text", width: "w-32" },
+  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-32" },
+  { k: "edit", field: "so_ref", label: "HBI PO #", kind: "text", width: "w-32" },
+  { k: "edit", field: "so2_ref", label: "HBI SO #", kind: "text", width: "w-32" },
+  { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-40" },
+  { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-24" },
+  { k: "select", field: "cooling_carton", label: "Cooling & Carton", width: "w-28" },
+  { k: "select", field: "source", label: "Source", width: "w-28" },
+  { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-72", list: "hbw-commodities" },
+  { k: "edit", field: "price", label: "HBI FOB Price", kind: "num", width: "w-28" },
+  { k: "edit", field: "unit_price", label: "HBW PO Price", kind: "num", width: "w-28" },
   { k: "calc", label: "Total Sale", get: (l) => calcHbi(l).totalSale },
   { k: "calc", label: "Acquisition", get: (l) => calcHbi(l).acquisition },
   { k: "calc", label: "HBW Cost", get: (l) => calcHbi(l).hbwCost },
   { k: "calc", label: "HBW 40%", get: (l) => calcHbi(l).hbwProfit },
   { k: "calc", label: "HBI 60%", get: (l) => calcHbi(l).hbiProfit },
   { k: "calc", label: "Final Price", get: (l) => calcHbi(l).finalPrice },
-  { k: "edit", field: "additional_charges", label: "Add'l Charges", kind: "num", width: "w-20" },
+  { k: "edit", field: "additional_charges", label: "Add'l Charges", kind: "num", width: "w-28" },
   { k: "calc", label: "Total", get: (l) => calcHbi(l).total, bold: true },
-  { k: "edit", field: "notes", label: "Notes", kind: "text", width: "w-44" },
+  { k: "edit", field: "notes", label: "Notes", kind: "text", width: "w-56" },
 ];
 
 const LEAD = { hb: 4, hbi: 5 } as const; // columns before (and including) the date
@@ -150,6 +158,9 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
   const [error, setError] = useState<string | null>(null);
 
   const cols = ledger === "hb" ? HB_COLS : HBI_COLS;
+  // A purchase-order (PUR) line must carry the cost of the product.
+  const costField = ledger === "hb" ? "product_cost" : "unit_price";
+  const needsCost = (l: HbwLine) => l.status === "active" && l.source === "PUR" && !(l[costField] ?? 0);
   const rateNames = rates.map((r) => r.name);
 
   const inLedger = useMemo(() => lines.filter((l) => l.ledger === ledger), [lines, ledger]);
@@ -252,7 +263,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
     if (c.k === "calc") {
       const v = l.status === "active" ? c.get(l) : null;
       return (
-        <td key={i} className={`whitespace-nowrap px-2 py-0.5 text-right tabular-nums ${c.bold ? "font-semibold" : "text-gray-700"} ${v !== null && v < 0 ? "text-red-600" : ""}`}>
+        <td key={i} className={`whitespace-nowrap px-3 py-0.5 min-w-[7.5rem] text-right tabular-nums ${c.bold ? "font-semibold" : "text-gray-700"} ${v !== null && v < 0 ? "text-red-600" : ""}`}>
           {money(v)}
         </td>
       );
@@ -295,9 +306,11 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
       );
     }
     const value = l[c.field as keyof HbwLine] as string | number | null;
+    const alert = c.field === costField && needsCost(l);
     return (
-      <td key={i} className="px-1 py-0.5">
+      <td key={i} className={alert ? "bg-red-100 px-1 py-1" : "px-1 py-0.5"}>
         <EditCell
+          alert={alert}
           value={value}
           kind={c.kind}
           width={c.width}
@@ -370,6 +383,12 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
         </label>
       </div>
 
+      {inLedger.some(needsCost) && (
+        <div className="rounded-lg border-2 border-red-600 bg-red-50 px-4 py-3 text-xl font-extrabold text-red-700">
+          {inLedger.filter(needsCost).length} purchase-order (PUR) line{inLedger.filter(needsCost).length === 1 ? "" : "s"} still need the cost of the product - enter it in the red box.
+        </div>
+      )}
+
       {error && <div className="rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
       {panel === "add" && (
@@ -421,7 +440,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
           <thead className="bg-gray-50 text-xs uppercase text-gray-500">
             <tr>
               {cols.map((c, i) => (
-                <th key={i} className={`whitespace-nowrap px-2 py-2 ${c.k === "calc" || (c.k === "edit" && c.kind === "num") ? "text-right" : "text-left"} ${c.k === "calc" ? "bg-green-50" : ""}`}>
+                <th key={i} className={`whitespace-nowrap px-3 py-2 ${c.k === "calc" || (c.k === "edit" && c.kind === "num") ? "text-right" : "text-left"} ${c.k === "calc" ? "bg-green-50" : ""}`}>
                   {c.label}
                 </th>
               ))}
@@ -520,6 +539,10 @@ function AddLinePanel({
       onError("Enter the commodity and the cases.");
       return;
     }
+    if (f.source === "PUR" && !num(ledger === "hb" ? "cost" : "unit")) {
+      onError("A purchase-order (PUR) line needs the cost of the product.");
+      return;
+    }
     setBusy(true);
     onError(null);
     try {
@@ -536,7 +559,7 @@ function AddLinePanel({
       };
       const row =
         ledger === "hb"
-          ? await addHbwLine("hb", { ...base, rate_group: rateGroup || null, ...fees, temp_recorder: num("temp"), other_expenses: num("other") })
+          ? await addHbwLine("hb", { ...base, rate_group: rateGroup || null, ...fees, product_cost: f.source === "PUR" ? num("cost") : null, temp_recorder: num("temp"), other_expenses: num("other") })
           : await addHbwLine("hbi", {
               ...base,
               so2_ref: f.so2?.trim() || null,
@@ -556,6 +579,7 @@ function AddLinePanel({
         in_out: n(r.in_out),
         temp_recorder: n(r.temp_recorder),
         other_expenses: n(r.other_expenses),
+        product_cost: n(r.product_cost),
         unit_price: n(r.unit_price),
         additional_charges: n(r.additional_charges),
       });
@@ -570,6 +594,18 @@ function AddLinePanel({
     <label className="text-xs text-gray-500">
       {label}
       <input className={`${fieldCls} mt-0.5 block w-full text-gray-900`} value={f[k] ?? ""} onChange={(e) => set(k, e.target.value)} {...props} />
+    </label>
+  );
+
+  const costField = (k: string, label: string) => (
+    <label className="col-span-2 text-base font-extrabold text-red-700">
+      {label}
+      <input
+        className="mt-0.5 block w-full rounded border-2 border-red-600 bg-red-50 px-2 py-1.5 text-lg font-extrabold text-red-700 focus:outline-none"
+        inputMode="decimal"
+        value={f[k] ?? ""}
+        onChange={(e) => set(k, e.target.value)}
+      />
     </label>
   );
 
@@ -603,12 +639,13 @@ function AddLinePanel({
                 ))}
               </select>
             </label>
+            {f.source === "PUR" && costField("cost", "COST OF PRODUCT / CASE (required)")}
             {field("temp", "Temp recorder", { inputMode: "decimal" })}
             {field("other", "Other expenses", { inputMode: "decimal" })}
           </>
         ) : (
           <>
-            {field("unit", "HBW PO Price", { inputMode: "decimal" })}
+            {f.source === "PUR" ? costField("unit", "COST OF PRODUCT / CASE (required)") : field("unit", "HBW PO Price", { inputMode: "decimal" })}
             {field("extra", "Additional charges", { inputMode: "decimal" })}
             <label className="text-xs text-gray-500">
               Cooling & Carton
