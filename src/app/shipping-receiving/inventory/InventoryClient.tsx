@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { daysSince } from "@/lib/dates";
-import type { SrInventoryLot, SrItem, SrLotStatus, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrVendor } from "@/lib/types";
+import type { SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrLotStatus, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrVendor } from "@/lib/types";
 import {
   addLot,
   createItem,
@@ -15,7 +15,7 @@ import {
   updateLot,
   updateVendor,
 } from "./actions";
-import WarehouseDeskTable from "./WarehouseDeskTable";
+import InventoryGrid from "./InventoryGrid";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
 
@@ -37,7 +37,11 @@ export default function InventoryClient({
   initialVendors,
   initialLots,
   purchaseOrders,
+  poLines,
   salesOrders,
+  soLines,
+  inbounds,
+  inboundLines,
 }: {
   initialItems: SrItem[];
   initialVendors: SrVendor[];
@@ -46,6 +50,8 @@ export default function InventoryClient({
   poLines: SrPoLine[];
   salesOrders: SrSalesOrder[];
   soLines: SrSoLine[];
+  inbounds: SrInbound[];
+  inboundLines: SrInboundLine[];
 }) {
   const confirm = useConfirm();
   const [items, setItems] = useState(initialItems);
@@ -130,50 +136,24 @@ export default function InventoryClient({
     await deleteLot(id).catch(() => {});
   }
 
-  const summary = useMemo(() => {
-    const totalOnHand = lots.reduce((s, l) => s + (l.qty_on_hand ?? 0), 0);
-    const available = lots.filter((l) => l.status === "available").length;
-    const openPos = purchaseOrders.filter((po) => po.status === "open" || po.status === "partial").length;
-    const openSos = salesOrders.filter((so) => so.status === "open").length;
-    return { totalLots: lots.length, totalOnHand, available, openPos, openSos };
-  }, [lots, purchaseOrders, salesOrders]);
-
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Inventory</h1>
-        <p className="text-sm text-black/60 dark:text-white/60">
-          Prototype ERP - Shipping/Receiving. One row per received lot (pallet-tag style), not per item, so aging and
-          rotation stay visible per lot.
-        </p>
-      </div>
+    <div className="space-y-4">
+      <h1 className="text-2xl font-bold">Inventory</h1>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="rounded-full bg-green-100 px-3 py-1 text-sm font-semibold text-green-700 dark:bg-green-900/40 dark:text-green-300">
-          {summary.totalLots} lot{summary.totalLots === 1 ? "" : "s"}
-        </span>
-        <span className="rounded-full bg-black/5 px-3 py-1 text-sm dark:bg-white/10">
-          {summary.available} available
-        </span>
-        <span className="rounded-full bg-black/5 px-3 py-1 text-sm dark:bg-white/10">
-          {summary.totalOnHand.toLocaleString()} total qty on hand
-        </span>
-        <span className="rounded-full bg-black/5 px-3 py-1 text-sm dark:bg-white/10">
-          Open Purchase Orders = {summary.openPos}
-        </span>
-        <span className="rounded-full bg-black/5 px-3 py-1 text-sm dark:bg-white/10">
-          Open Sales Orders = {summary.openSos}
-        </span>
-      </div>
+      <InventoryGrid
+        lots={lots}
+        items={items}
+        purchaseOrders={purchaseOrders}
+        poLines={poLines}
+        salesOrders={salesOrders}
+        soLines={soLines}
+        inbounds={inbounds}
+        inboundLines={inboundLines}
+      />
 
-      {/* Warehouse Desk -------------------------------------------------------- */}
-      <section className="space-y-2">
-        <h2 className="border-b-2 border-green-600 pb-1 text-lg font-bold text-green-700 dark:text-green-400">
-          Warehouse Desk
-        </h2>
-        <WarehouseDeskTable lots={lots} items={items} />
-      </section>
-
+      <details className="rounded-lg border border-black/10 p-3 dark:border-white/10">
+        <summary className="cursor-pointer text-sm font-semibold text-green-700 dark:text-green-400">Edit lots, items and vendors</summary>
+        <div className="mt-4 space-y-6">
       {/* Inventory Lots ------------------------------------------------------ */}
       <section className="space-y-2">
         <h2 className="border-b-2 border-green-600 pb-1 text-lg font-bold text-green-700 dark:text-green-400">
@@ -532,6 +512,8 @@ export default function InventoryClient({
           </button>
         </div>
       </section>
+        </div>
+      </details>
     </div>
   );
 }

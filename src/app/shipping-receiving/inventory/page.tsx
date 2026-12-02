@@ -1,5 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import type {
+  SrInbound,
+  SrInboundLine,
   SrInventoryLot,
   SrItem,
   SrPoLine,
@@ -32,6 +34,8 @@ export default async function InventoryPage() {
     supabase.from("sr_sales_orders").select("*"),
     supabase.from("sr_so_lines").select("*"),
   ]);
+  // ERP > Inbounds (migration 183) - the grid still loads without it.
+  const [{ data: inbounds }, { data: inboundLines }] = await Promise.all([supabase.from("sr_inbounds").select("*"), supabase.from("sr_inbound_lines").select("*")]);
 
   const error = itemsError ?? vendorsError ?? lotsError ?? posError ?? poLinesError ?? sosError ?? soLinesError;
   if (error) {
@@ -47,6 +51,8 @@ export default async function InventoryPage() {
       poLines={(poLines ?? []) as SrPoLine[]}
       salesOrders={(salesOrders ?? []) as SrSalesOrder[]}
       soLines={(soLines ?? []) as SrSoLine[]}
+      inbounds={(inbounds ?? []) as SrInbound[]}
+      inboundLines={(inboundLines ?? []) as SrInboundLine[]}
     />
   );
 }
