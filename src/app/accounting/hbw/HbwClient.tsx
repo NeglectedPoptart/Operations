@@ -40,6 +40,19 @@ const inputCls = "rounded border border-transparent bg-transparent px-1.5 py-0 t
 const fieldCls = "rounded border border-gray-300 px-2 py-1 text-sm focus:border-green-600 focus:outline-none";
 const btn = "rounded px-3 py-1.5 text-sm font-medium";
 
+const fmtD = (iso: string | null): string => {
+  const m = iso?.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${Number(m[2])}/${Number(m[3])}/${m[1].slice(2)}` : "";
+};
+const parseD = (t: string): string | null | "bad" => {
+  if (t === "") return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  const m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (!m) return "bad";
+  const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+  return `${y}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+};
+
 function EditCell({
   value,
   kind,
@@ -47,26 +60,29 @@ function EditCell({
   width,
   list,
   alert,
+  lead,
 }: {
   alert?: boolean;
+  lead?: React.ReactNode;
   value: string | number | null;
   kind: "text" | "num" | "date";
   onSave: (v: string | number | null) => void;
   width: string;
   list?: string;
 }) {
-  const shown = value === null || value === undefined ? "" : String(value);
-  return (
+  const shown = kind === "date" ? fmtD(value as string | null) : value === null || value === undefined ? "" : String(value);
+  const input = (
     <input
       key={shown}
       defaultValue={shown}
-      type={kind === "date" ? "date" : "text"}
+      type="text"
       inputMode={kind === "num" ? "decimal" : undefined}
       list={list}
-      placeholder={alert ? "ENTER COST" : undefined}
+      title={kind === "text" ? shown : undefined}
+      placeholder={alert ? "COST" : kind === "date" ? "m/d/yy" : undefined}
       className={
         alert
-          ? "w-20 rounded border border-red-600 bg-red-50 px-1.5 py-0 text-right text-[13px] font-bold leading-6 tabular-nums text-red-700 placeholder:text-[10px] placeholder:font-bold placeholder:text-red-500"
+          ? "w-16 rounded border border-red-600 bg-red-50 px-1 py-0 text-right text-[13px] font-bold leading-6 tabular-nums text-red-700 placeholder:text-[10px] placeholder:font-bold placeholder:text-red-500"
           : `${inputCls} ${width} ${kind === "num" ? "text-right tabular-nums" : ""}`
       }
       onKeyDown={(e) => {
@@ -81,11 +97,26 @@ function EditCell({
             return;
           }
           if (p !== (value === "" ? null : value)) onSave(p);
+        } else if (kind === "date") {
+          const d = parseD(raw);
+          if (d === "bad") {
+            e.target.value = shown;
+            return;
+          }
+          if (d !== value) onSave(d);
         } else if (raw !== shown) {
           onSave(raw === "" ? null : raw);
         }
       }}
     />
+  );
+  return lead ? (
+    <div className="flex items-center">
+      {lead}
+      {input}
+    </div>
+  ) : (
+    input
   );
 }
 
@@ -95,57 +126,57 @@ type Col =
   | { k: "calc"; label: string; get: (l: HbwLine) => number | null; bold?: boolean };
 
 const HB_COLS: Col[] = [
-  { k: "edit", field: "order_ref", label: "HB Order #", kind: "text", width: "w-24" },
-  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "so_ref", label: "HBW SO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-32" },
-  { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-16" },
-  { k: "select", field: "source", label: "Source", width: "w-20" },
-  { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-60", list: "hbw-commodities" },
-  { k: "select", field: "rate_group", label: "Fees from", width: "w-36" },
-  { k: "edit", field: "price", label: "HBW Price", kind: "num", width: "w-20" },
-  { k: "edit", field: "product_cost", label: "Vendor Cost / Case", kind: "num", width: "w-20" },
-  { k: "edit", field: "freight_cost", label: "Freight (PUR)", kind: "num", width: "w-24" },
-  { k: "edit", field: "warehouse_cost", label: "Warehouse (PUR)", kind: "num", width: "w-24" },
-  { k: "edit", field: "customs", label: "Customs", kind: "num", width: "w-20" },
-  { k: "edit", field: "qc", label: "QC", kind: "num", width: "w-16" },
-  { k: "edit", field: "admin", label: "Admin", kind: "num", width: "w-16" },
-  { k: "edit", field: "in_out", label: "In & Out", kind: "num", width: "w-20" },
+  { k: "edit", field: "order_ref", label: "HB Order #", kind: "text", width: "w-20" },
+  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-16" },
+  { k: "edit", field: "so_ref", label: "HBW SO #", kind: "text", width: "w-20" },
+  { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-16" },
+  { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-14" },
+  { k: "select", field: "source", label: "Source", width: "w-[4.5rem]" },
+  { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-48", list: "hbw-commodities" },
+  { k: "select", field: "rate_group", label: "Fees from", width: "w-28" },
+  { k: "edit", field: "price", label: "HBW Price", kind: "num", width: "w-14" },
+  { k: "edit", field: "product_cost", label: "Vendor Cost / Case", kind: "num", width: "w-16" },
+  { k: "edit", field: "freight_cost", label: "Freight (PUR)", kind: "num", width: "w-16" },
+  { k: "edit", field: "warehouse_cost", label: "Warehouse (PUR)", kind: "num", width: "w-16" },
+  { k: "edit", field: "customs", label: "Customs", kind: "num", width: "w-14" },
+  { k: "edit", field: "qc", label: "QC", kind: "num", width: "w-12" },
+  { k: "edit", field: "admin", label: "Admin", kind: "num", width: "w-12" },
+  { k: "edit", field: "in_out", label: "In & Out", kind: "num", width: "w-14" },
   { k: "calc", label: "Total Sale", get: (l) => calcHb(l).totalSale },
   { k: "calc", label: "Gross Profit", get: (l) => calcHb(l).grossProfit },
   { k: "calc", label: "HB Cost", get: (l) => calcHb(l).hbCost },
   { k: "calc", label: "HB 40%", get: (l) => calcHb(l).hbNet },
   { k: "calc", label: "HBW 60%", get: (l) => calcHb(l).hbwNet },
   { k: "calc", label: "Invoice / Case", get: (l) => calcHb(l).invoicePerCase },
-  { k: "edit", field: "temp_recorder", label: "Temp Rec.", kind: "num", width: "w-16" },
-  { k: "edit", field: "other_expenses", label: "Other Exp.", kind: "num", width: "w-20" },
+  { k: "edit", field: "temp_recorder", label: "Temp Rec.", kind: "num", width: "w-12" },
+  { k: "edit", field: "other_expenses", label: "Other Exp.", kind: "num", width: "w-14" },
   { k: "calc", label: "Invoice Total", get: (l) => calcHb(l).invoiceTotal, bold: true },
-  { k: "edit", field: "notes", label: "Notes", kind: "text", width: "w-40" },
+  { k: "edit", field: "notes", label: "Notes", kind: "text", width: "w-28" },
 ];
 
 const HBI_COLS: Col[] = [
-  { k: "edit", field: "order_ref", label: "HBW SO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "so_ref", label: "HBI PO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "so2_ref", label: "HBI SO #", kind: "text", width: "w-24" },
-  { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-32" },
-  { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-16" },
-  { k: "select", field: "cooling_carton", label: "Cooling & Carton", width: "w-20" },
-  { k: "select", field: "source", label: "Source", width: "w-20" },
-  { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-60", list: "hbw-commodities" },
-  { k: "edit", field: "price", label: "HBI FOB Price", kind: "num", width: "w-20" },
-  { k: "edit", field: "unit_price", label: "HBW PO Price", kind: "num", width: "w-20" },
-  { k: "edit", field: "freight_cost", label: "Freight (PUR)", kind: "num", width: "w-24" },
-  { k: "edit", field: "warehouse_cost", label: "Warehouse (PUR)", kind: "num", width: "w-24" },
+  { k: "edit", field: "order_ref", label: "HBW SO #", kind: "text", width: "w-20" },
+  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-16" },
+  { k: "edit", field: "so_ref", label: "HBI PO #", kind: "text", width: "w-20" },
+  { k: "edit", field: "so2_ref", label: "HBI SO #", kind: "text", width: "w-20" },
+  { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-16" },
+  { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-14" },
+  { k: "select", field: "cooling_carton", label: "Cooling & Carton", width: "w-14" },
+  { k: "select", field: "source", label: "Source", width: "w-[4.5rem]" },
+  { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-48", list: "hbw-commodities" },
+  { k: "edit", field: "price", label: "HBI FOB Price", kind: "num", width: "w-14" },
+  { k: "edit", field: "unit_price", label: "HBW PO Price", kind: "num", width: "w-16" },
+  { k: "edit", field: "freight_cost", label: "Freight (PUR)", kind: "num", width: "w-16" },
+  { k: "edit", field: "warehouse_cost", label: "Warehouse (PUR)", kind: "num", width: "w-16" },
   { k: "calc", label: "Total Sale", get: (l) => calcHbi(l).totalSale },
   { k: "calc", label: "Acquisition", get: (l) => calcHbi(l).acquisition },
   { k: "calc", label: "HBW Cost", get: (l) => calcHbi(l).hbwCost },
   { k: "calc", label: "HBW 40%", get: (l) => calcHbi(l).hbwProfit },
   { k: "calc", label: "HBI 60%", get: (l) => calcHbi(l).hbiProfit },
   { k: "calc", label: "Final Price", get: (l) => calcHbi(l).finalPrice },
-  { k: "edit", field: "additional_charges", label: "Add'l Charges", kind: "num", width: "w-20" },
+  { k: "edit", field: "additional_charges", label: "Add'l Charges", kind: "num", width: "w-14" },
   { k: "calc", label: "Total", get: (l) => calcHbi(l).total, bold: true },
-  { k: "edit", field: "notes", label: "Notes", kind: "text", width: "w-40" },
+  { k: "edit", field: "notes", label: "Notes", kind: "text", width: "w-28" },
 ];
 
 const LEAD = { hb: 4, hbi: 5 } as const; // columns before (and including) the date
@@ -160,6 +191,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
   const [showVoid, setShowVoid] = useState(true);
   const [panel, setPanel] = useState<"" | "add" | "rates" | "import">("");
   const [error, setError] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
   const cols = ledger === "hb" ? HB_COLS : HBI_COLS;
   // A purchase-order (PUR) line must carry the cost of the product.
@@ -268,7 +300,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
     if (c.k === "calc") {
       const v = l.status === "active" ? c.get(l) : null;
       return (
-        <td key={i} className={`whitespace-nowrap px-2 py-0 min-w-[5.5rem] text-right text-[13px] tabular-nums ${c.bold ? "font-semibold" : "text-gray-700"} ${v !== null && v < 0 ? "text-red-600" : ""}`}>
+        <td key={i} className={`whitespace-nowrap px-1.5 py-0 min-w-[4.5rem] text-right text-[13px] tabular-nums ${c.bold ? "font-semibold" : "text-gray-700"} ${v !== null && v < 0 ? "text-red-600" : ""}`}>
           {money(v)}
         </td>
       );
@@ -314,22 +346,36 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
     // A purchase-order (PUR) line pays no Customs / QC / Admin - only In & Out.
     if (ledger === "hb" && l.source === "PUR" && (c.field === "customs" || c.field === "qc" || c.field === "admin")) {
       return (
-        <td key={i} className="bg-gray-100 px-2 py-0 text-right text-[11px] text-gray-400">
+        <td key={i} className="bg-gray-100 px-1 py-0 text-right text-[10px] text-gray-400">
           n/a
         </td>
       );
     }
     if ((c.field === "freight_cost" || c.field === "warehouse_cost") && l.source !== "PUR") {
       return (
-        <td key={i} className="bg-gray-100 px-2 py-0 text-right text-[11px] text-gray-400">
+        <td key={i} className="bg-gray-100 px-1 py-0 text-right text-[10px] text-gray-400">
           n/a
         </td>
       );
     }
     const alert = c.field === costField && needsCost(l);
+    const lead =
+      i === 0 ? (
+        <button
+          title="Void, freight only, re-fill fees, delete"
+          className="mr-0.5 rounded px-1 text-gray-300 hover:bg-gray-200 hover:text-gray-700"
+          onClick={(e) => {
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            setMenu({ id: l.id, x: r.left, y: r.bottom });
+          }}
+        >
+          ⋮
+        </button>
+      ) : undefined;
     return (
       <td key={i} className={alert ? "bg-red-100 px-0.5 py-0" : "px-0.5 py-0"}>
         <EditCell
+          lead={lead}
           alert={alert}
           value={value}
           kind={c.kind}
@@ -460,17 +506,16 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
           <thead className="bg-gray-50 text-xs uppercase text-gray-500">
             <tr>
               {cols.map((c, i) => (
-                <th key={i} className={`whitespace-nowrap px-2 py-1.5 ${c.k === "calc" || (c.k === "edit" && c.kind === "num") ? "text-right" : "text-left"} ${c.k === "calc" ? "bg-green-50" : ""}`}>
+                <th key={i} className={`whitespace-normal align-bottom px-1.5 py-1 text-[10px] leading-tight ${c.k === "calc" || (c.k === "edit" && c.kind === "num") ? "text-right" : "text-left"} ${c.k === "calc" ? "bg-green-50" : ""}`}>
                   {c.label}
                 </th>
               ))}
-              <th className="px-2 py-2 text-left">Line</th>
-            </tr>
+                          </tr>
           </thead>
           <tbody>
             {groups.length === 0 && (
               <tr>
-                <td colSpan={cols.length + 1} className="px-3 py-8 text-center text-gray-500">
+                <td colSpan={cols.length} className="px-3 py-8 text-center text-gray-500">
                   Nothing here yet - add a line or import the workbook.
                 </td>
               </tr>
@@ -485,28 +530,13 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
                       {l.status === "void" ? (
                         <>
                           {cols.slice(0, LEAD[ledger]).map((c, i) => renderCell(l, c, i))}
-                          <td colSpan={cols.length - LEAD[ledger]} className="px-2 py-0.5 text-xs font-semibold tracking-wide text-gray-400">
+                          <td colSpan={cols.length - LEAD[ledger]} className="px-2 py-0 text-xs font-semibold tracking-wide text-gray-400">
                             VOID
                           </td>
                         </>
                       ) : (
                         cols.map((c, i) => renderCell(l, c, i))
                       )}
-                      <td className="whitespace-nowrap px-2 py-0">
-                        <select className="rounded border border-gray-200 bg-white px-0.5 py-0 text-xs" value={l.status} onChange={(e) => void patch(l.id, { status: e.target.value as HbwStatus })}>
-                          <option value="active">Active</option>
-                          <option value="void">Void</option>
-                          <option value="freight_only">Freight only</option>
-                        </select>
-                        {ledger === "hb" && l.status === "active" && (
-                          <button title="Re-fill Customs / QC / Admin / In & Out from the Fees from rate" className="ml-1 text-gray-400 hover:text-green-700" onClick={() => refreshFees(l)}>
-                            ↻
-                          </button>
-                        )}
-                        <button title="Delete line" className="ml-1 text-gray-400 hover:text-red-600" onClick={() => void remove(l)}>
-                          ✕
-                        </button>
-                      </td>
                     </tr>
                   ))}
                   {g.ref && active.length > 1 && (
@@ -515,7 +545,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
                         Order {g.ref} - all lines
                       </td>
                       <td className="px-2 py-1 text-right font-semibold tabular-nums">{fmtMoney(orderTotal)}</td>
-                      <td colSpan={2} />
+                      <td />
                     </tr>
                   )}
                 </Fragment>
@@ -524,6 +554,51 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
           </tbody>
         </table>
       </div>
+      {menu &&
+        (() => {
+          const l = lines.find((x) => x.id === menu.id);
+          if (!l) return null;
+          const item = "block w-full px-3 py-1 text-left text-xs hover:bg-gray-100";
+          return (
+            <>
+              <div className="fixed inset-0 z-40" onClick={() => setMenu(null)} />
+              <div className="fixed z-50 w-44 overflow-hidden rounded-lg border border-gray-200 bg-white py-1 shadow-lg" style={{ left: menu.x, top: menu.y }}>
+                {(["active", "void", "freight_only"] as const).map((st) => (
+                  <button
+                    key={st}
+                    className={`${item} ${l.status === st ? "font-semibold text-green-700" : ""}`}
+                    onClick={() => {
+                      void patch(l.id, { status: st });
+                      setMenu(null);
+                    }}
+                  >
+                    {st === "active" ? "Active" : st === "void" ? "Void" : "Freight only"}
+                  </button>
+                ))}
+                {ledger === "hb" && l.status === "active" && (
+                  <button
+                    className={item}
+                    onClick={() => {
+                      refreshFees(l);
+                      setMenu(null);
+                    }}
+                  >
+                    ↻ Re-fill fees from rate
+                  </button>
+                )}
+                <button
+                  className={`${item} text-red-600`}
+                  onClick={() => {
+                    setMenu(null);
+                    void remove(l);
+                  }}
+                >
+                  ✕ Delete line
+                </button>
+              </div>
+            </>
+          );
+        })()}
     </div>
   );
 }
