@@ -573,6 +573,25 @@ export function parseVitaStatementPdfText(text: string): ParseResult {
   return { rows };
 }
 
+// U & P Transport LLC sends the "Funded Detail Aging By Days" report from its factoring company (Quickpay Funding).
+// unpdf reads one invoice per line:
+//   Invoice#  Invoice Date  Sch#  Invoice Amount  Balance  Age  {aging bucket}
+//   1773 11/3/2026 143674 85.00 85.00 30 85.00
+// The report has no customer PO, so that column stays blank. A funded invoice is on the report until it is paid, so
+// the rows are the open invoices; the client total line at the bottom starts with "*" and is not read as an invoice.
+const UP_LINE_RE = /^(\d+)\s+(\d{1,2}\/\d{1,2}\/\d{4})\s+(\d+)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+(\d+)(?:\s+[\d,]+\.\d{2})*\s*$/;
+
+export function parseUpPdfText(text: string): ParseResult {
+  const rows: ParsedInvoiceRow[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const m = raw.trim().match(UP_LINE_RE);
+    if (!m) continue;
+    rows.push({ invoice_no: m[1], invoice_date: parseUsDateToIso(m[2]), customer_po: "", amount: parseMoney(m[4]) });
+  }
+  if (rows.length === 0) return { rows: [], error: "Couldn't find any invoice rows in this U & P statement - make sure it is the Funded Detail Aging report PDF." };
+  return { rows };
+}
+
 // ---------------------------------------------------------------------------
 // Which parser goes with which carrier. Shared by the Invoicing page (Upload / Paste Statement) and the
 // Freight Statements agent, so an emailed statement is read exactly the way an uploaded one is. Keyed on the
@@ -589,6 +608,7 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
   ["JERUE", parseJeruePdfText],
   ["PGTRANS", parsePgtransPastedTable],
   ["PROFREIGHT", parseProfreightPdfText],
+  ["U&P", parseUpPdfText],
   // Matched to the broker whose name starts with "RWB" (its full name is "RWB Trucking, LLC./Wintrust Bank").
   ["RWB", parseFreightBillingPdfText],
   // Primary Freight, LLC (its broker row can be named Primary Freight or FreightUp - see carrierKeyForBrokerName).
@@ -597,7 +617,7 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
 ]);
 
 // Only these carriers send an actual PDF - Jear's is an emailed Excel table and PGTrans's is a spreadsheet export.
-export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "GRIFFITH", "JERUE", "PRIMARY FREIGHT", "PROFREIGHT", "RWB", "VITA"]);
+export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "GRIFFITH", "JERUE", "PRIMARY FREIGHT", "PROFREIGHT", "RWB", "U&P", "VITA"]);
 
 // Jear also sends a separate weekly CSV export ("Weekly SOA") with its own due-date-to-invoice-date terms.
 export const CSV_CARRIERS = new Map<string, StatementParser>([["JEAR", parseJearStatementCsv]]);
@@ -616,11 +636,16 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
   ["PRIMARY FREIGHT", /primary[\s_-]?freight|freight[\s_-]?up/i],
   ["PROFREIGHT", /pro[\s_-]?freight/i],
   ["RWB", /RWB\s+Trucking|(?<![A-Za-z])RWB(?![A-Za-z])/i],
+  // "U & P Transport LLC" - the factoring report spells it with spaces around the ampersand.
+  ["U&P", /(?<![A-Za-z])U\s?(?:&|and)\s?P(?![A-Za-z])/],
   ["VITA", /(?<![a-z])vita(?![a-z])/i],
 ];
 
 // Other names a carrier's broker row can go by in HOPS (the parser is keyed on the name above).
-const BROKER_NAME_ALIASES: [string, RegExp][] = [["PRIMARY FREIGHT", /^primary|freight[\s_-]?up/i]];
+const BROKER_NAME_ALIASES: [string, RegExp][] = [
+  ["PRIMARY FREIGHT", /^primary|freight[\s_-]?up/i],
+  ["U&P", /^u\s?(?:&|and)\s?p(?![a-z])/i],
+];
 
 // The parser key for a broker row's name: the exact key (any capitalization), a name that starts with it, or an alias.
 export function carrierKeyForBrokerName(name: string): string | null {
