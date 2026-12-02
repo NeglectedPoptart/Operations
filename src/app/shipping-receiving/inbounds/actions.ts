@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { todayISO } from "@/lib/dates";
+import { warehouseName } from "@/lib/warehouse";
 import { SR_INBOUND_TERMS, type SrInboundOrigin, type SrInboundTerms } from "@/lib/types";
 
 function revalidateAll() {
@@ -58,7 +59,7 @@ export async function createInbound(input: NewInboundInput): Promise<Result> {
       grower_id: input.origin === "mexican" ? input.growerId : null,
       reference: input.reference.trim() || null,
       expected_date: input.expectedDate || null,
-      warehouse: input.warehouse.trim() || null,
+      warehouse: warehouseName(input.warehouse),
       notes: input.notes.trim() || null,
       linked_local_inbound_id: input.origin === "local" ? input.linkedLocalInboundId : null,
       linked_mx_arrival_id: input.origin === "mexican" ? input.linkedMxArrivalId : null,
@@ -117,7 +118,7 @@ export async function receiveInbound(
     }
   }
 
-  const warehouse = (opts.warehouse ?? inbound.warehouse ?? "").trim() || null;
+  const warehouse = warehouseName(opts.warehouse ?? inbound.warehouse);
   const today = todayISO();
   let receivedAny = false;
   for (const line of lines) {

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { todayISO } from "@/lib/dates";
+import { warehouseName } from "@/lib/warehouse";
 import type { SrPoStatus } from "@/lib/types";
 
 function revalidateAll() {
@@ -91,7 +92,7 @@ export async function receivePoLine(
     qty_received: qty,
     qty_on_hand: qty,
     unit_cost: unitCost,
-    warehouse: warehouse || null,
+    warehouse: warehouseName(warehouse),
     status: "available",
   });
   if (lotError) throw new Error(lotError.message);

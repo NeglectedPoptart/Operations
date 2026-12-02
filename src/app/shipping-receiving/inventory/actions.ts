@@ -13,9 +13,18 @@ function revalidateAll() {
 
 // Items ---------------------------------------------------------------------------
 
-export async function createItem(name: string) {
+export async function createItem(fields: {
+  name: string;
+  commodity?: string | null;
+  variety?: string | null;
+  grade?: string | null;
+  label?: string | null;
+  pack_style?: string | null;
+  size?: string | null;
+  qty_per_pallet?: number | null;
+}) {
   const supabase = await createClient();
-  const { data, error } = await supabase.from("sr_items").insert({ name }).select().single();
+  const { data, error } = await supabase.from("sr_items").insert(fields).select().single();
   if (error) throw new Error(error.message);
   revalidateAll();
   return data;

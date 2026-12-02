@@ -2,6 +2,7 @@
 
 import { Fragment, useMemo, useState } from "react";
 import { addDays, todayISO } from "@/lib/dates";
+import { DEFAULT_WAREHOUSE, warehouseName } from "@/lib/warehouse";
 import type { SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine } from "@/lib/types";
 
 // The Inventory screen, laid out like the iSolve inventory grid: one block per Comm / Var / PStyle / Label with a row per
@@ -34,6 +35,8 @@ interface Row {
   label: string;
   size: string;
   grade: string;
+  itemId: string | null;
+  qtyPerPlt: number | null;
   phys: number;
   rec: number;
   inT: number;
@@ -63,6 +66,7 @@ export default function InventoryGrid({
   soLines,
   inbounds,
   inboundLines,
+  onItemSave,
 }: {
   lots: SrInventoryLot[];
   items: SrItem[];
@@ -72,6 +76,7 @@ export default function InventoryGrid({
   soLines: SrSoLine[];
   inbounds: SrInbound[];
   inboundLines: SrInboundLine[];
+  onItemSave: (id: string, patch: Partial<SrItem>) => void;
 }) {
   const [warehouse, setWarehouse] = useState("");
   const [search, setSearch] = useState("");
@@ -87,16 +92,11 @@ export default function InventoryGrid({
     const rowMap = new Map<string, Row>();
 
     // Where stock with no warehouse of its own (open orders, POs) is counted: the item's biggest warehouse.
-    const whseCount = new Map<string, number>();
-    for (const l of lots) {
-      const w = (l.warehouse ?? "").trim();
-      if (w) whseCount.set(w, (whseCount.get(w) ?? 0) + 1);
-    }
-    const defaultWhse = [...whseCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "Unassigned";
+    const defaultWhse = DEFAULT_WAREHOUSE;
     const physByItemWhse = new Map<string, Map<string, number>>();
     for (const l of lots) {
       const id = l.item_id ?? "none";
-      const w = (l.warehouse ?? "").trim() || defaultWhse;
+      const w = warehouseName(l.warehouse);
       const m = physByItemWhse.get(id) ?? new Map<string, number>();
       m.set(w, (m.get(w) ?? 0) + n(l.qty_on_hand));
       physByItemWhse.set(id, m);
@@ -118,6 +118,8 @@ export default function InventoryGrid({
           label: item?.label?.trim() ?? "",
           size: item?.size?.trim() ?? "",
           grade: item?.grade?.trim() ?? "",
+          itemId: item?.id ?? null,
+          qtyPerPlt: item?.qty_per_pallet ?? null,
           ...blank(DAYS_AHEAD),
         };
         rowMap.set(key, row);
@@ -126,7 +128,7 @@ export default function InventoryGrid({
     }
 
     for (const l of lots) {
-      const row = ensure((l.warehouse ?? "").trim() || defaultWhse, l.item_id);
+      const row = ensure(warehouseName(l.warehouse), l.item_id);
       row.phys += n(l.qty_on_hand);
       if (l.received_date === today) row.rec += n(l.qty_received);
     }
@@ -138,7 +140,7 @@ export default function InventoryGrid({
       if (!inbound || inbound.status === "received" || inbound.status === "cancelled") continue;
       const remaining = Math.max(0, n(line.qty_expected) - n(line.qty_received));
       if (remaining === 0) continue;
-      const row = ensure((inbound.warehouse ?? "").trim() || primaryWhse(line.item_id ?? "none"), line.item_id);
+      const row = ensure(inbound.warehouse ? warehouseName(inbound.warehouse) : primaryWhse(line.item_id ?? "none"), line.item_id);
       row.inT += remaining;
       const idx = inbound.expected_date ? days.indexOf(inbound.expected_date) : -1;
       if (idx >= 0) row.byDay[idx] += remaining;
@@ -184,7 +186,7 @@ export default function InventoryGrid({
     });
     const map = new Map<string, { key: string; rows: Row[]; total: Totals }>();
     for (const r of filtered) {
-      const key = [r.whse, r.comm, r.variety, r.pstyle, r.label].join("|");
+      const key = [r.whse, r.comm.trim().toLowerCase()].join("|");
       let g = map.get(key);
       if (!g) {
         g = { key, rows: [], total: blank(DAYS_AHEAD) };
@@ -202,17 +204,24 @@ export default function InventoryGrid({
       r.byDay.forEach((v, i) => (g!.total.byDay[i] += v));
     }
     return [...map.values()]
-      .map((g) => ({ ...g, rows: g.rows.sort((a, b) => a.size.localeCompare(b.size, undefined, { numeric: true }) || a.grade.localeCompare(b.grade)) }))
-      .sort((a, b) => {
-        const x = a.rows[0];
-        const y = b.rows[0];
-        return x.whse.localeCompare(y.whse) || x.comm.localeCompare(y.comm) || x.variety.localeCompare(y.variety) || x.pstyle.localeCompare(y.pstyle, undefined, { numeric: true }) || x.label.localeCompare(y.label);
-      });
+      .map((g) => ({
+        ...g,
+        // Within a commodity: Var, then PStyle, then Label, then Size.
+        rows: g.rows.sort(
+          (x, y) =>
+            x.variety.localeCompare(y.variety) ||
+            x.pstyle.localeCompare(y.pstyle, undefined, { numeric: true }) ||
+            x.label.localeCompare(y.label) ||
+            x.size.localeCompare(y.size, undefined, { numeric: true }) ||
+            x.grade.localeCompare(y.grade),
+        ),
+      }))
+      .sort((a, b) => a.rows[0].whse.localeCompare(b.rows[0].whse) || a.rows[0].comm.localeCompare(b.rows[0].comm));
   }, [rows, warehouse, search, showZero]);
 
   const cell = "border-r border-[#cfcfcf] px-1.5 py-[1px] text-[12px] leading-[17px]";
   const num = `${cell} text-right tabular-nums`;
-  const colCount = 7 + 1 + 8 + 1 + 3 + 1 + DAYS_AHEAD;
+  const colCount = 8 + 1 + 8 + 1 + 3 + 1 + DAYS_AHEAD;
 
   const dayLabel = (iso: string) => `InT ${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
   const zeroOrBlue = (v: number) => <span className={v > 0 ? "font-semibold text-blue-700" : ""}>{fmt(v)}</span>;
@@ -254,7 +263,7 @@ export default function InventoryGrid({
         <table className="w-full border-collapse whitespace-nowrap">
           <thead className="sticky top-0 z-10">
             <tr className="bg-[#ececec] text-left font-semibold">
-              {["Whse", "Comm", "Var", "PStyle", "Label", "Size", "Grade"].map((h) => (
+              {["Whse", "Comm", "Var", "PStyle", "Qty/Plt", "Label", "Size", "Grade"].map((h) => (
                 <th key={h} className={`${cell} border-b border-[#9a9a9a]`}>
                   {h}
                 </th>
@@ -281,21 +290,42 @@ export default function InventoryGrid({
           </thead>
           <tbody>
             {groups.map((g) => {
-              const first = g.rows[0];
-              const bar = barColor(first.variety);
               return (
                 <Fragment key={g.key}>
                   {g.rows.map((r, i) => {
                     const sel = selected === r.key;
+                    const bar = barColor(r.variety);
+                    const prev = i > 0 ? g.rows[i - 1] : null;
+                    // A column shows its value when it - or a column to its left - changed from the row above.
+                    const showVar = !prev || prev.variety !== r.variety;
+                    const showPstyle = showVar || prev!.pstyle !== r.pstyle;
+                    const showLabel = showPstyle || prev!.label !== r.label;
                     const q = quote[r.key] ?? { qty: "", price: "" };
                     const amount = Number(q.qty) * Number(q.price);
                     return (
                       <tr key={r.key} onClick={() => setSelected(r.key)} className={`cursor-default ${sel ? "bg-[#a9a9a9]" : "bg-white"}`}>
                         <td className={cell}>{i === 0 ? r.whse : ""}</td>
                         <td className={cell}>{i === 0 ? r.comm : ""}</td>
-                        <td className={cell}>{i === 0 ? r.variety : ""}</td>
-                        <td className={cell}>{i === 0 ? r.pstyle : ""}</td>
-                        <td className={cell}>{i === 0 ? r.label : ""}</td>
+                        <td className={cell}>{showVar ? r.variety : ""}</td>
+                        <td className={cell}>{showPstyle ? r.pstyle : ""}</td>
+                        <td className={`${cell} p-0`}>
+                          {r.itemId ? (
+                            <input
+                              key={`${r.itemId}:${r.qtyPerPlt ?? ""}`}
+                              inputMode="numeric"
+                              defaultValue={r.qtyPerPlt ?? ""}
+                              placeholder="-"
+                              title="Cases per pallet - saved on the item"
+                              onClick={(e) => e.stopPropagation()}
+                              onBlur={(e) => {
+                                const v = e.target.value.trim() === "" ? null : Number(e.target.value);
+                                if (v !== r.qtyPerPlt && (v === null || Number.isFinite(v))) onItemSave(r.itemId!, { qty_per_pallet: v });
+                              }}
+                              className="w-14 bg-transparent px-1.5 text-right text-[12px] outline-none"
+                            />
+                          ) : null}
+                        </td>
+                        <td className={cell}>{showLabel ? r.label : ""}</td>
                         <td className={cell}>{r.size}</td>
                         <td className={cell}>{r.grade || "NON"}</td>
                         <td className="w-2 border-r border-[#cfcfcf] p-0" style={{ background: bar }} />
@@ -337,7 +367,7 @@ export default function InventoryGrid({
                     );
                   })}
                   <tr className="bg-[#dcdcdc] font-bold">
-                    <td className={cell} colSpan={5} />
+                    <td className={cell} colSpan={6} />
                     <td className={`${cell} font-bold`}>Sub</td>
                     <td className={cell} />
                     <td className="w-2 border-r border-[#cfcfcf] p-0" />

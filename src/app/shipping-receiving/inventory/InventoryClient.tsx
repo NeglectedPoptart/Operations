@@ -60,17 +60,30 @@ export default function InventoryClient({
   const [addingItem, setAddingItem] = useState(false);
   const [addingVendor, setAddingVendor] = useState(false);
   const [addingLot, setAddingLot] = useState(false);
-  const [newItemName, setNewItemName] = useState("");
+  const emptyItem = { commodity: "", variety: "", pack_style: "", label: "", size: "", grade: "", qty_per_pallet: "" };
+  const [newItem, setNewItem] = useState(emptyItem);
   const [newVendorName, setNewVendorName] = useState("");
 
   async function handleAddItem() {
-    const name = newItemName.trim();
-    if (!name) return;
+    const commodity = newItem.commodity.trim();
+    if (!commodity) return;
+    const text = (v: string) => v.trim() || null;
+    // The item's name is built from its parts: Commodity Variety PStyle Label Size.
+    const name = [commodity, newItem.variety, newItem.pack_style, newItem.label, newItem.size].map((v) => v.trim()).filter(Boolean).join(" ");
     setAddingItem(true);
     try {
-      const row = (await createItem(name)) as SrItem;
+      const row = (await createItem({
+        name,
+        commodity,
+        variety: text(newItem.variety),
+        pack_style: text(newItem.pack_style),
+        label: text(newItem.label),
+        size: text(newItem.size),
+        grade: text(newItem.grade),
+        qty_per_pallet: newItem.qty_per_pallet.trim() === "" ? null : Number(newItem.qty_per_pallet),
+      })) as SrItem;
       setItems((prev) => [...prev, row].sort((a, b) => a.name.localeCompare(b.name)));
-      setNewItemName("");
+      setNewItem(emptyItem);
     } catch {
       alert(`Couldn't add "${name}" - an item with that name may already exist.`);
     } finally {
@@ -149,6 +162,7 @@ export default function InventoryClient({
         soLines={soLines}
         inbounds={inbounds}
         inboundLines={inboundLines}
+        onItemSave={handleItemSave}
       />
 
       <details className="rounded-lg border border-black/10 p-3 dark:border-white/10">
@@ -425,16 +439,45 @@ export default function InventoryClient({
             </tbody>
           </table>
         </div>
-        <div className="flex items-center gap-2">
-          <input
-            value={newItemName}
-            onChange={(e) => setNewItemName(e.target.value)}
-            placeholder="Add an item..."
-            className={`${field} max-w-xs`}
-          />
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs font-medium text-black/60 dark:text-white/60">
+            Commodity
+            <input value={newItem.commodity} onChange={(e) => setNewItem({ ...newItem, commodity: e.target.value })} placeholder="Bell Pepper" className={`${field} mt-0.5 w-36`} />
+          </label>
+          <label className="text-xs font-medium text-black/60 dark:text-white/60">
+            Variety
+            <input value={newItem.variety} onChange={(e) => setNewItem({ ...newItem, variety: e.target.value })} placeholder="Red" className={`${field} mt-0.5 w-28`} />
+          </label>
+          <label className="text-xs font-medium text-black/60 dark:text-white/60">
+            PStyle
+            <select value={newItem.pack_style} onChange={(e) => setNewItem({ ...newItem, pack_style: e.target.value })} className={`${field} mt-0.5 w-28`}>
+              <option value="">--</option>
+              {PACK_STYLES.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs font-medium text-black/60 dark:text-white/60">
+            Qty per plt
+            <input inputMode="numeric" value={newItem.qty_per_pallet} onChange={(e) => setNewItem({ ...newItem, qty_per_pallet: e.target.value.replace(/[^0-9]/g, "") })} placeholder="56" className={`${field} mt-0.5 w-20`} />
+          </label>
+          <label className="text-xs font-medium text-black/60 dark:text-white/60">
+            Label
+            <input value={newItem.label} onChange={(e) => setNewItem({ ...newItem, label: e.target.value })} placeholder="GEN" className={`${field} mt-0.5 w-20`} />
+          </label>
+          <label className="text-xs font-medium text-black/60 dark:text-white/60">
+            Size
+            <input value={newItem.size} onChange={(e) => setNewItem({ ...newItem, size: e.target.value })} placeholder="LGE" className={`${field} mt-0.5 w-20`} />
+          </label>
+          <label className="text-xs font-medium text-black/60 dark:text-white/60">
+            Grade
+            <input value={newItem.grade} onChange={(e) => setNewItem({ ...newItem, grade: e.target.value })} placeholder="NON" className={`${field} mt-0.5 w-20`} />
+          </label>
           <button
             onClick={handleAddItem}
-            disabled={addingItem || newItemName.trim() === ""}
+            disabled={addingItem || newItem.commodity.trim() === ""}
             className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60"
           >
             {addingItem ? "Adding..." : "+ Add Item"}

@@ -291,7 +291,7 @@ export default function InboundsClient({
           </div>
           <div>
             <label className={label}>Warehouse</label>
-            <input value={warehouse} onChange={(e) => setWarehouse(e.target.value)} placeholder="e.g. 01" className={field} />
+            <input value={warehouse} onChange={(e) => setWarehouse(e.target.value)} placeholder="Envision" className={field} />
           </div>
           <div className="col-span-2">
             <label className={label}>{origin === "local" ? "Already on the Local Inbounds sheet?" : "Already on the Mexico Arrivals sheet?"}</label>
