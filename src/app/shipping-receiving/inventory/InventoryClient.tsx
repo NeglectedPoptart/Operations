@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { daysSince } from "@/lib/dates";
-import type { SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrLotStatus, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrVendor } from "@/lib/types";
+import type { MxCommodity, SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrLotStatus, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrVendor } from "@/lib/types";
 import {
   addLot,
+  addToProduce,
   createItem,
   createVendor,
   deleteItem,
@@ -42,6 +43,7 @@ export default function InventoryClient({
   soLines,
   inbounds,
   inboundLines,
+  produce,
 }: {
   initialItems: SrItem[];
   initialVendors: SrVendor[];
@@ -52,6 +54,7 @@ export default function InventoryClient({
   soLines: SrSoLine[];
   inbounds: SrInbound[];
   inboundLines: SrInboundLine[];
+  produce: MxCommodity[];
 }) {
   const confirm = useConfirm();
   const [items, setItems] = useState(initialItems);
@@ -62,16 +65,48 @@ export default function InventoryClient({
   const [addingLot, setAddingLot] = useState(false);
   const emptyItem = { commodity: "", variety: "", pack_style: "", label: "", size: "", grade: "", qty_per_pallet: "" };
   const [newItem, setNewItem] = useState(emptyItem);
+  const [catalog, setCatalog] = useState(produce);
+
+  // ---- the Produce list: commodity group -> varieties
+  const lc = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
+  const groupNames = useMemo(() => [...new Set(catalog.map((c) => (c.commodity_group ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [catalog]);
+  const varietiesOf = (group: string | null | undefined) =>
+    [...new Set(catalog.filter((c) => lc(c.commodity_group) === lc(group)).map((c) => (c.variety ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const inProduce = (commodity: string | null, variety: string | null) =>
+    !commodity?.trim() || (groupNames.some((g) => lc(g) === lc(commodity)) && (!variety?.trim() || varietiesOf(commodity).some((v) => lc(v) === lc(variety))));
+  const unmatched = useMemo(() => {
+    const seen = new Map<string, { commodity: string; variety: string | null }>();
+    for (const i of items) {
+      if (!inProduce(i.commodity, i.variety)) seen.set(`${lc(i.commodity)}|${lc(i.variety)}`, { commodity: i.commodity!.trim(), variety: i.variety?.trim() || null });
+    }
+    return [...seen.values()];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, catalog]);
+
+  async function handleAddUnmatchedToProduce() {
+    try {
+      const added = (await addToProduce(unmatched)) as MxCommodity[];
+      setCatalog((prev) => [...prev, ...added]);
+    } catch {
+      alert("Couldn't add them to the Produce list.");
+    }
+  }
   const [newVendorName, setNewVendorName] = useState("");
 
   async function handleAddItem() {
     const commodity = newItem.commodity.trim();
     if (!commodity) return;
+    const varietyTrim = newItem.variety.trim();
     const text = (v: string) => v.trim() || null;
     // The item's name is built from its parts: Commodity Variety PStyle Label Size.
     const name = [commodity, newItem.variety, newItem.pack_style, newItem.label, newItem.size].map((v) => v.trim()).filter(Boolean).join(" ");
     setAddingItem(true);
     try {
+      // A commodity or variety that isn't on the Produce list yet goes onto it.
+      if (!inProduce(commodity, varietyTrim || null)) {
+        const added = (await addToProduce([{ commodity, variety: varietyTrim || null }])) as MxCommodity[];
+        setCatalog((prev) => [...prev, ...added]);
+      }
       const row = (await createItem({
         name,
         commodity,
@@ -326,6 +361,17 @@ export default function InventoryClient({
       {/* Items ------------------------------------------------------------- */}
       <section className="space-y-2">
         <h2 className="border-b-2 border-green-600 pb-1 text-lg font-bold text-green-700 dark:text-green-400">Items</h2>
+        {unmatched.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-black dark:bg-amber-900/20 dark:text-white">
+            <span>
+              <b>{unmatched.length}</b> commodity/variety combination{unmatched.length === 1 ? " isn't" : "s aren't"} on the Produce list:{" "}
+              {unmatched.map((u) => [u.commodity, u.variety].filter(Boolean).join(" ")).join(", ")}. Pick the right one on each highlighted item, or add them to Produce.
+            </span>
+            <button onClick={handleAddUnmatchedToProduce} className="rounded-md bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-700">
+              Add them to Produce
+            </button>
+          </div>
+        )}
         <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10">
           <table className="w-full text-sm">
             <thead className="bg-black/5 text-left dark:bg-white/5">
@@ -346,23 +392,35 @@ export default function InventoryClient({
             </thead>
             <tbody>
               {items.map((item) => (
-                <tr key={item.id} className="border-t border-black/10 dark:border-white/10">
+                <tr key={item.id} className={`border-t border-black/10 dark:border-white/10 ${inProduce(item.commodity, item.variety) ? "" : "bg-amber-50 dark:bg-amber-900/10"}`}>
                   <td className="min-w-[8rem] px-1 py-1">
                     <input defaultValue={item.name} onBlur={(e) => handleItemSave(item.id, { name: e.target.value })} className={field} />
                   </td>
-                  <td className="min-w-[6rem] px-1 py-1">
-                    <input
-                      defaultValue={item.commodity ?? ""}
-                      onBlur={(e) => handleItemSave(item.id, { commodity: e.target.value || null })}
+                  <td className="min-w-[8rem] px-1 py-1">
+                    <select
+                      value={item.commodity ?? ""}
+                      onChange={(e) => handleItemSave(item.id, { commodity: e.target.value || null, variety: null })}
                       className={field}
-                    />
+                    >
+                      <option value="">--</option>
+                      {item.commodity && !groupNames.some((g) => lc(g) === lc(item.commodity)) && <option value={item.commodity}>{item.commodity} (not in Produce)</option>}
+                      {groupNames.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
                   </td>
-                  <td className="min-w-[6rem] px-1 py-1">
-                    <input
-                      defaultValue={item.variety ?? ""}
-                      onBlur={(e) => handleItemSave(item.id, { variety: e.target.value || null })}
-                      className={field}
-                    />
+                  <td className="min-w-[8rem] px-1 py-1">
+                    <select value={item.variety ?? ""} onChange={(e) => handleItemSave(item.id, { variety: e.target.value || null })} className={field}>
+                      <option value="">--</option>
+                      {item.variety && !varietiesOf(item.commodity).some((v) => lc(v) === lc(item.variety)) && <option value={item.variety}>{item.variety} (not in Produce)</option>}
+                      {varietiesOf(item.commodity).map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
                   </td>
                   <td className="min-w-[5rem] px-1 py-1">
                     <input
@@ -442,11 +500,41 @@ export default function InventoryClient({
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-xs font-medium text-black/60 dark:text-white/60">
             Commodity
-            <input value={newItem.commodity} onChange={(e) => setNewItem({ ...newItem, commodity: e.target.value })} placeholder="Bell Pepper" className={`${field} mt-0.5 w-36`} />
+            <select
+              value={newItem.commodity === "" || groupNames.some((g) => g === newItem.commodity) ? newItem.commodity : "__new__"}
+              onChange={(e) => setNewItem({ ...newItem, commodity: e.target.value === "__new__" ? " " : e.target.value, variety: "" })}
+              className={`${field} mt-0.5 w-36`}
+            >
+              <option value="">--</option>
+              {groupNames.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+              <option value="__new__">+ New commodity...</option>
+            </select>
+            {newItem.commodity !== "" && !groupNames.includes(newItem.commodity) && (
+              <input value={newItem.commodity.trimStart()} onChange={(e) => setNewItem({ ...newItem, commodity: e.target.value || " " })} placeholder="Commodity name" className={`${field} mt-1 w-36`} />
+            )}
           </label>
           <label className="text-xs font-medium text-black/60 dark:text-white/60">
             Variety
-            <input value={newItem.variety} onChange={(e) => setNewItem({ ...newItem, variety: e.target.value })} placeholder="Red" className={`${field} mt-0.5 w-28`} />
+            <select
+              value={newItem.variety === "" || varietiesOf(newItem.commodity).includes(newItem.variety) ? newItem.variety : "__new__"}
+              onChange={(e) => setNewItem({ ...newItem, variety: e.target.value === "__new__" ? " " : e.target.value })}
+              className={`${field} mt-0.5 w-32`}
+            >
+              <option value="">--</option>
+              {varietiesOf(newItem.commodity).map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+              <option value="__new__">+ New variety...</option>
+            </select>
+            {newItem.variety !== "" && !varietiesOf(newItem.commodity).includes(newItem.variety) && (
+              <input value={newItem.variety.trimStart()} onChange={(e) => setNewItem({ ...newItem, variety: e.target.value || " " })} placeholder="Variety name" className={`${field} mt-1 w-32`} />
+            )}
           </label>
           <label className="text-xs font-medium text-black/60 dark:text-white/60">
             PStyle

@@ -123,3 +123,34 @@ export async function deleteLot(id: string) {
   if (error) throw new Error(error.message);
   revalidateAll();
 }
+
+// Produce list (mx_commodities) -----------------------------------------------------
+// Inventory items take their Commodity and Variety from the Produce list (Supreme > Produce). This adds any pair that
+// isn't there yet - the commodity group and/or the variety - copying the group's temperatures when it already exists.
+export async function addToProduce(pairs: { commodity: string; variety: string | null }[]) {
+  const supabase = await createClient();
+  const { data: existing, error: readError } = await supabase.from("mx_commodities").select("*");
+  if (readError) throw new Error(readError.message);
+  const rows = (existing ?? []) as { name: string; commodity_group: string | null; variety: string | null; temp_low: number | null; temp_high: number | null }[];
+  const lc = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
+  const have = new Set(rows.map((r) => lc(r.name)));
+  const toInsert: { commodity_group: string; variety: string | null; name: string; temp_low: number | null; temp_high: number | null }[] = [];
+  for (const p of pairs) {
+    const group = p.commodity.trim();
+    const variety = p.variety?.trim() || null;
+    if (!group) continue;
+    const inGroup = rows.filter((r) => lc(r.commodity_group) === lc(group));
+    const sameGroupAdded = toInsert.some((r) => lc(r.commodity_group) === lc(group) && lc(r.variety) === lc(variety));
+    if (sameGroupAdded) continue;
+    if (inGroup.length > 0 && (variety === null || inGroup.some((r) => lc(r.variety) === lc(variety)))) continue;
+    const name = [group, variety].filter(Boolean).join(" ");
+    if (have.has(lc(name))) continue;
+    toInsert.push({ commodity_group: inGroup[0]?.commodity_group ?? group, variety, name, temp_low: inGroup[0]?.temp_low ?? null, temp_high: inGroup[0]?.temp_high ?? null });
+  }
+  if (toInsert.length === 0) return [];
+  const { data, error } = await supabase.from("mx_commodities").insert(toInsert).select();
+  if (error) throw new Error(error.message);
+  revalidateAll();
+  revalidatePath("/supreme/produce");
+  return data ?? [];
+}
