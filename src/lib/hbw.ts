@@ -6,7 +6,7 @@
 //                     PUR line with the vendor cost entered: product cost = that vendor cost per case
 //   Gross Profit    = (price - product cost) x cases
 //   HB Cost         = Grower:  cases x $0.50 + Customs + QC + Admin + In&Out
-//                     PUR:     In&Out only (no per-case charge, no Customs / QC / Admin)
+//                     PUR:     Admin + In&Out only (no per-case charge, no Customs / QC)
 //   Net             = Gross Profit - HB Cost    split  40% HB / 60% HBW
 //   Invoice / case  = (Total Sale - |HBW share|) / cases     HBW is invoiced the sale less its share
 //   Invoice Total   = Invoice / case (rounded to the cent) x cases + Temp Recorder + Other Expenses
@@ -108,7 +108,7 @@ export function calcHb(l: Pick<HbwLine, "cases" | "price" | "product_cost" | "so
   const grossProfit = (price - productCostPerCase) * cases;
   const hbCost = isGrower(l.source)
     ? cases * HBW_TERMS.growerPerCase + n(l.customs) + n(l.qc) + n(l.admin) + n(l.in_out)
-    : n(l.in_out); // a purchase-order (PUR) line carries no per-case charge, only In & Out
+    : n(l.admin) + n(l.in_out); // a purchase-order (PUR) line: Admin and In & Out only
   const net = grossProfit - hbCost;
   const hbNet = net * HBW_TERMS.smallShare;
   const hbwNet = net * HBW_TERMS.bigShare;

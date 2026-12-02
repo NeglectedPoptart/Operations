@@ -291,7 +291,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
       return;
     }
     const f = feesFromRate(rate, l.cases);
-    void patch(l.id, l.source === "PUR" ? { customs: null, qc: null, admin: null, in_out: f.in_out } : f);
+    void patch(l.id, l.source === "PUR" ? { customs: null, qc: null, admin: f.admin, in_out: f.in_out } : f);
   }
 
   const money = (v: number | null) => (v === null ? "" : fmtMoney(v));
@@ -343,8 +343,8 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
       );
     }
     const value = l[c.field as keyof HbwLine] as string | number | null;
-    // A purchase-order (PUR) line pays no Customs / QC / Admin - only In & Out.
-    if (ledger === "hb" && l.source === "PUR" && (c.field === "customs" || c.field === "qc" || c.field === "admin")) {
+    // A purchase-order (PUR) line pays no Customs / QC - only Admin and In & Out.
+    if (ledger === "hb" && l.source === "PUR" && (c.field === "customs" || c.field === "qc")) {
       return (
         <td key={i} className="bg-gray-100 px-1 py-0 text-right text-[10px] text-gray-400">
           n/a
@@ -541,11 +541,11 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
                   ))}
                   {g.ref && active.length > 1 && (
                     <tr className="border-t border-gray-200 bg-gray-50 text-xs">
-                      <td colSpan={cols.length - 2} className="px-2 py-1 text-right font-medium text-gray-500">
-                        Order {g.ref} - all lines
+                      <td colSpan={cols.length} className="px-2 py-0.5">
+                        <span className="sticky left-2 inline-block font-medium text-gray-600">
+                          Order {g.ref} - all {active.length} lines: <span className="font-semibold tabular-nums text-gray-900">{fmtMoney(orderTotal)}</span>
+                        </span>
                       </td>
-                      <td className="px-2 py-1 text-right font-semibold tabular-nums">{fmtMoney(orderTotal)}</td>
-                      <td />
                     </tr>
                   )}
                 </Fragment>
@@ -656,7 +656,7 @@ function AddLinePanel({
       };
       const row =
         ledger === "hb"
-          ? await addHbwLine("hb", { ...base, rate_group: rateGroup || null, ...(f.source === "PUR" ? { customs: null, qc: null, admin: null, in_out: fees.in_out } : fees), product_cost: f.source === "PUR" ? num("cost") : null, temp_recorder: num("temp"), other_expenses: num("other") })
+          ? await addHbwLine("hb", { ...base, rate_group: rateGroup || null, ...(f.source === "PUR" ? { customs: null, qc: null, admin: fees.admin, in_out: fees.in_out } : fees), product_cost: f.source === "PUR" ? num("cost") : null, temp_recorder: num("temp"), other_expenses: num("other") })
           : await addHbwLine("hbi", {
               ...base,
               so2_ref: f.so2?.trim() || null,
@@ -768,7 +768,7 @@ function AddLinePanel({
       {ledger === "hb" && (
         <div className="text-xs text-gray-500">
           {f.source === "PUR" ? (
-            <>Fees: In &amp; Out {fmtMoney(fees.in_out) || "-"} only - no Customs, QC or Admin on a purchase-order line (editable on the line afterwards)</>
+            <>Fees: Admin {fmtMoney(fees.admin) || "-"} · In &amp; Out {fmtMoney(fees.in_out) || "-"} - no Customs or QC on a purchase-order line (editable on the line afterwards)</>
           ) : (
             <>Fees: Customs {fmtMoney(fees.customs) || "-"} · QC {fmtMoney(fees.qc) || "-"} · Admin {fmtMoney(fees.admin) || "-"} · In &amp; Out {fmtMoney(fees.in_out) || "-"} (editable on the line afterwards)</>
           )}
