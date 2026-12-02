@@ -405,13 +405,6 @@ export default async function HomePage() {
           --series-2: #eda100;
           --series-3: #e34948;
         }
-        @media (prefers-color-scheme: dark) {
-          .home-dashboard {
-            --series-1: #3987e5;
-            --series-2: #c98500;
-            --series-3: #e66767;
-          }
-        }
       `}</style>
     </div>
   );
