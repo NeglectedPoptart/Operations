@@ -3,7 +3,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { addDays, todayISO } from "@/lib/dates";
 import { DEFAULT_WAREHOUSE, warehouseName } from "@/lib/warehouse";
-import type { SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine } from "@/lib/types";
+import type { MxCommodity, SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine } from "@/lib/types";
 
 // The Inventory screen, laid out like the iSolve inventory grid: one block per Comm / Var / PStyle / Label with a row per
 // Size and Grade, a "Sub" total under each block, and a colour bar for the variety.
@@ -37,6 +37,8 @@ interface Row {
   grade: string;
   itemId: string | null;
   qtyPerPlt: number | null;
+  rawCommodity: string;
+  rawVariety: string;
   phys: number;
   rec: number;
   inT: number;
@@ -66,6 +68,7 @@ export default function InventoryGrid({
   soLines,
   inbounds,
   inboundLines,
+  produce,
   onItemSave,
 }: {
   lots: SrInventoryLot[];
@@ -76,6 +79,7 @@ export default function InventoryGrid({
   soLines: SrSoLine[];
   inbounds: SrInbound[];
   inboundLines: SrInboundLine[];
+  produce: MxCommodity[];
   onItemSave: (id: string, patch: Partial<SrItem>) => void;
 }) {
   const [warehouse, setWarehouse] = useState("");
@@ -86,6 +90,14 @@ export default function InventoryGrid({
 
   const today = todayISO();
   const days = useMemo(() => Array.from({ length: DAYS_AHEAD }, (_, i) => addDays(today, i + 1)), [today]);
+
+  // The Produce list: a Commodity or Variety that isn't on it is shown as a dropdown to pick the right one.
+  const lc = (v: string) => v.trim().toLowerCase();
+  const groupNames = useMemo(() => [...new Set(produce.map((c) => (c.commodity_group ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [produce]);
+  const varietiesOf = (group: string) =>
+    [...new Set(produce.filter((c) => lc(c.commodity_group ?? "") === lc(group)).map((c) => (c.variety ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const commodityOk = (r: Row) => !r.itemId || !r.rawCommodity || groupNames.some((g) => lc(g) === lc(r.rawCommodity));
+  const varietyOk = (r: Row) => !r.itemId || !r.rawVariety || (commodityOk(r) && varietiesOf(r.rawCommodity).some((v) => lc(v) === lc(r.rawVariety)));
 
   const { rows, warehouses } = useMemo(() => {
     const itemById = new Map(items.map((i) => [i.id, i]));
@@ -120,6 +132,8 @@ export default function InventoryGrid({
           grade: item?.grade?.trim() ?? "",
           itemId: item?.id ?? null,
           qtyPerPlt: item?.qty_per_pallet ?? null,
+          rawCommodity: item?.commodity?.trim() ?? "",
+          rawVariety: item?.variety?.trim() ?? "",
           ...blank(DAYS_AHEAD),
         };
         rowMap.set(key, row);
@@ -305,8 +319,50 @@ export default function InventoryGrid({
                     return (
                       <tr key={r.key} onClick={() => setSelected(r.key)} className={`cursor-default ${sel ? "bg-[#a9a9a9]" : "bg-white"}`}>
                         <td className={cell}>{i === 0 ? r.whse : ""}</td>
-                        <td className={cell}>{i === 0 ? r.comm : ""}</td>
-                        <td className={cell}>{showVar ? r.variety : ""}</td>
+                        <td className={`${cell} ${commodityOk(r) ? "" : "bg-amber-200 p-0"}`}>
+                          {!commodityOk(r) ? (
+                            <select
+                              value={r.rawCommodity}
+                              title="Not on the Produce list - pick the right commodity"
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => e.target.value && r.itemId && onItemSave(r.itemId, { commodity: e.target.value, variety: null })}
+                              className="w-full bg-transparent px-1 text-[12px]"
+                            >
+                              <option value={r.rawCommodity}>{r.rawCommodity} (not in Produce)</option>
+                              {groupNames.map((g) => (
+                                <option key={g} value={g}>
+                                  {g}
+                                </option>
+                              ))}
+                            </select>
+                          ) : i === 0 ? (
+                            r.comm
+                          ) : (
+                            ""
+                          )}
+                        </td>
+                        <td className={`${cell} ${varietyOk(r) ? "" : "bg-amber-200 p-0"}`}>
+                          {!varietyOk(r) ? (
+                            <select
+                              value={r.rawVariety}
+                              title="Not on the Produce list - pick the right variety"
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => r.itemId && onItemSave(r.itemId, { variety: e.target.value || null })}
+                              className="w-full bg-transparent px-1 text-[12px]"
+                            >
+                              <option value={r.rawVariety}>{r.rawVariety} (not in Produce)</option>
+                              {varietiesOf(r.rawCommodity).map((v) => (
+                                <option key={v} value={v}>
+                                  {v}
+                                </option>
+                              ))}
+                            </select>
+                          ) : showVar ? (
+                            r.variety
+                          ) : (
+                            ""
+                          )}
+                        </td>
                         <td className={cell}>{showPstyle ? r.pstyle : ""}</td>
                         <td className={`${cell} p-0`}>
                           {r.itemId ? (

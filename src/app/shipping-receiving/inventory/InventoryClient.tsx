@@ -197,6 +197,7 @@ export default function InventoryClient({
         soLines={soLines}
         inbounds={inbounds}
         inboundLines={inboundLines}
+        produce={catalog}
         onItemSave={handleItemSave}
       />
 
