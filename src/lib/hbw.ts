@@ -3,6 +3,7 @@
 // HB -> HBW ledger ("hb"): what HB sells to HBW.
 //   Total Sale      = price x cases
 //   Product Cost    = price x 90%               (so Gross Profit is 10% of the sale)
+//                     PUR line with the vendor cost entered: product cost = that vendor cost per case
 //   Gross Profit    = (price - product cost) x cases
 //   HB Cost         = Grower:  cases x $0.50 + Customs + QC + Admin + In&Out
 //                     other:   cases x $0.25 + In&Out
@@ -97,11 +98,13 @@ export interface HbCalc {
   invoiceTotal: number;
 }
 
-export function calcHb(l: Pick<HbwLine, "cases" | "price" | "source" | "customs" | "qc" | "admin" | "in_out" | "temp_recorder" | "other_expenses">): HbCalc {
+export function calcHb(l: Pick<HbwLine, "cases" | "price" | "product_cost" | "source" | "customs" | "qc" | "admin" | "in_out" | "temp_recorder" | "other_expenses">): HbCalc {
   const cases = n(l.cases);
   const price = n(l.price);
   const totalSale = price * cases;
-  const productCostPerCase = price * HBW_TERMS.productCostPct;
+  // A purchase-order (PUR) line with its real vendor cost entered: profit is price - that cost. Otherwise the sheet's rule, 90% of the price.
+  const vendorCost = !isGrower(l.source) && n(l.product_cost) > 0 ? n(l.product_cost) : null;
+  const productCostPerCase = vendorCost ?? price * HBW_TERMS.productCostPct;
   const grossProfit = (price - productCostPerCase) * cases;
   const hbCost = isGrower(l.source)
     ? cases * HBW_TERMS.growerPerCase + n(l.customs) + n(l.qc) + n(l.admin) + n(l.in_out)
