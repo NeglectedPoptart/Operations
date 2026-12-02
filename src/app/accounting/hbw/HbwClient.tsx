@@ -1,0 +1,792 @@
+"use client";
+
+import { Fragment, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  calcHb,
+  calcHbi,
+  feesFromRate,
+  fmtMoney,
+  guessRateGroup,
+  HBW_IMPORT_SHEETS,
+  type HbwLedger,
+  type HbwLine,
+  type HbwRate,
+  type HbwStatus,
+} from "@/lib/hbw";
+import {
+  addHbwLine,
+  addHbwRate,
+  deleteHbwLine,
+  deleteHbwRate,
+  importHbwWorkbook,
+  saveHbwRate,
+  updateHbwLine,
+  type HbwImportResult,
+  type HbwLinePatch,
+} from "./actions";
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthKey = (d: string | null) => (d ? d.slice(0, 7) : "none");
+const monthLabel = (k: string) => (k === "none" ? "No date" : `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`);
+const parseNum = (s: string): number | null | "bad" => {
+  const t = s.replace(/[$,\s]/g, "");
+  if (t === "") return null;
+  const x = Number(t);
+  return Number.isFinite(x) ? x : "bad";
+};
+
+const inputCls = "w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-sm hover:border-gray-300 focus:border-green-600 focus:bg-white focus:outline-none";
+const fieldCls = "rounded border border-gray-300 px-2 py-1 text-sm focus:border-green-600 focus:outline-none";
+const btn = "rounded px-3 py-1.5 text-sm font-medium";
+
+function EditCell({
+  value,
+  kind,
+  onSave,
+  width,
+  list,
+}: {
+  value: string | number | null;
+  kind: "text" | "num" | "date";
+  onSave: (v: string | number | null) => void;
+  width: string;
+  list?: string;
+}) {
+  const shown = value === null || value === undefined ? "" : String(value);
+  return (
+    <input
+      key={shown}
+      defaultValue={shown}
+      type={kind === "date" ? "date" : "text"}
+      inputMode={kind === "num" ? "decimal" : undefined}
+      list={list}
+      className={`${inputCls} ${width} ${kind === "num" ? "text-right tabular-nums" : ""}`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+      }}
+      onBlur={(e) => {
+        const raw = e.target.value.trim();
+        if (kind === "num") {
+          const p = parseNum(raw);
+          if (p === "bad") {
+            e.target.value = shown;
+            return;
+          }
+          if (p !== (value === "" ? null : value)) onSave(p);
+        } else if (raw !== shown) {
+          onSave(raw === "" ? null : raw);
+        }
+      }}
+    />
+  );
+}
+
+type Col =
+  | { k: "edit"; field: keyof HbwLinePatch; label: string; kind: "text" | "num" | "date"; width: string; list?: string }
+  | { k: "select"; field: "source" | "rate_group" | "cooling_carton"; label: string; width: string }
+  | { k: "calc"; label: string; get: (l: HbwLine) => number | null; bold?: boolean };
+
+const HB_COLS: Col[] = [
+  { k: "edit", field: "order_ref", label: "HB Order #", kind: "text", width: "w-24" },
+  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-24" },
+  { k: "edit", field: "so_ref", label: "HBW SO #", kind: "text", width: "w-24" },
+  { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-32" },
+  { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-16" },
+  { k: "select", field: "source", label: "Source", width: "w-20" },
+  { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-56", list: "hbw-commodities" },
+  { k: "select", field: "rate_group", label: "Fees from", width: "w-36" },
+  { k: "edit", field: "price", label: "HBW Price", kind: "num", width: "w-20" },
+  { k: "edit", field: "customs", label: "Customs", kind: "num", width: "w-20" },
+  { k: "edit", field: "qc", label: "QC", kind: "num", width: "w-16" },
+  { k: "edit", field: "admin", label: "Admin", kind: "num", width: "w-16" },
+  { k: "edit", field: "in_out", label: "In & Out", kind: "num", width: "w-20" },
+  { k: "calc", label: "Total Sale", get: (l) => calcHb(l).totalSale },
+  { k: "calc", label: "Gross Profit", get: (l) => calcHb(l).grossProfit },
+  { k: "calc", label: "HB Cost", get: (l) => calcHb(l).hbCost },
+  { k: "calc", label: "HB 40%", get: (l) => calcHb(l).hbNet },
+  { k: "calc", label: "HBW 60%", get: (l) => calcHb(l).hbwNet },
+  { k: "calc", label: "Invoice / Case", get: (l) => calcHb(l).invoicePerCase },
+  { k: "edit", field: "temp_recorder", label: "Temp Rec.", kind: "num", width: "w-16" },
+  { k: "edit", field: "other_expenses", label: "Other Exp.", kind: "num", width: "w-20" },
+  { k: "calc", label: "Invoice Total", get: (l) => calcHb(l).invoiceTotal, bold: true },
+  { k: "edit", field: "notes", label: "Notes", kind: "text", width: "w-44" },
+];
+
+const HBI_COLS: Col[] = [
+  { k: "edit", field: "order_ref", label: "HBW SO #", kind: "text", width: "w-24" },
+  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-24" },
+  { k: "edit", field: "so_ref", label: "HBI PO #", kind: "text", width: "w-24" },
+  { k: "edit", field: "so2_ref", label: "HBI SO #", kind: "text", width: "w-24" },
+  { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-32" },
+  { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-16" },
+  { k: "select", field: "cooling_carton", label: "Cooling & Carton", width: "w-20" },
+  { k: "select", field: "source", label: "Source", width: "w-20" },
+  { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-56", list: "hbw-commodities" },
+  { k: "edit", field: "price", label: "HBI FOB Price", kind: "num", width: "w-20" },
+  { k: "edit", field: "unit_price", label: "HBW PO Price", kind: "num", width: "w-20" },
+  { k: "calc", label: "Total Sale", get: (l) => calcHbi(l).totalSale },
+  { k: "calc", label: "Acquisition", get: (l) => calcHbi(l).acquisition },
+  { k: "calc", label: "HBW Cost", get: (l) => calcHbi(l).hbwCost },
+  { k: "calc", label: "HBW 40%", get: (l) => calcHbi(l).hbwProfit },
+  { k: "calc", label: "HBI 60%", get: (l) => calcHbi(l).hbiProfit },
+  { k: "calc", label: "Final Price", get: (l) => calcHbi(l).finalPrice },
+  { k: "edit", field: "additional_charges", label: "Add'l Charges", kind: "num", width: "w-20" },
+  { k: "calc", label: "Total", get: (l) => calcHbi(l).total, bold: true },
+  { k: "edit", field: "notes", label: "Notes", kind: "text", width: "w-44" },
+];
+
+const LEAD = { hb: 4, hbi: 5 } as const; // columns before (and including) the date
+
+export default function HbwClient({ initialLines, initialRates }: { initialLines: HbwLine[]; initialRates: HbwRate[] }) {
+  const router = useRouter();
+  const [lines, setLines] = useState(initialLines);
+  const [rates, setRates] = useState(initialRates);
+  const [ledger, setLedger] = useState<HbwLedger>("hb");
+  const [month, setMonth] = useState("all");
+  const [search, setSearch] = useState("");
+  const [showVoid, setShowVoid] = useState(true);
+  const [panel, setPanel] = useState<"" | "add" | "rates" | "import">("");
+  const [error, setError] = useState<string | null>(null);
+
+  const cols = ledger === "hb" ? HB_COLS : HBI_COLS;
+  const rateNames = rates.map((r) => r.name);
+
+  const inLedger = useMemo(() => lines.filter((l) => l.ledger === ledger), [lines, ledger]);
+  const months = useMemo(() => {
+    const set = new Set(inLedger.map((l) => monthKey(l.sale_date)));
+    return [...set].sort();
+  }, [inLedger]);
+  const commodities = useMemo(() => [...new Set(lines.map((l) => l.commodity).filter(Boolean))].sort(), [lines]);
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return inLedger.filter((l) => {
+      if (month !== "all" && monthKey(l.sale_date) !== month) return false;
+      if (!showVoid && l.status === "void") return false;
+      if (!q) return true;
+      return [l.order_ref, l.po_ref, l.so_ref, l.so2_ref, l.commodity, l.notes].some((v) => (v ?? "").toLowerCase().includes(q));
+    });
+  }, [inLedger, month, search, showVoid]);
+
+  // Lines of one order sit together, in the order the order first appears.
+  const groups = useMemo(() => {
+    const out: { key: string; ref: string | null; lines: HbwLine[] }[] = [];
+    const byRef = new Map<string, number>();
+    for (const l of visible) {
+      const ref = l.order_ref?.trim() || null;
+      if (ref && byRef.has(ref)) out[byRef.get(ref) as number].lines.push(l);
+      else {
+        if (ref) byRef.set(ref, out.length);
+        out.push({ key: ref ?? l.id, ref, lines: [l] });
+      }
+    }
+    return out;
+  }, [visible]);
+
+  const totals = useMemo(() => {
+    let cases = 0;
+    let sale = 0;
+    let a = 0;
+    let b = 0;
+    let c = 0;
+    let invoice = 0;
+    for (const l of visible) {
+      if (l.status !== "active") continue;
+      cases += l.cases ?? 0;
+      if (ledger === "hb") {
+        const x = calcHb(l);
+        sale += x.totalSale;
+        a += x.grossProfit;
+        b += x.hbNet;
+        c += x.hbwNet;
+        invoice += x.invoiceTotal;
+      } else {
+        const x = calcHbi(l);
+        sale += x.totalSale;
+        a += x.net;
+        b += x.hbwProfit;
+        c += x.hbiProfit;
+        invoice += x.total;
+      }
+    }
+    return { cases, sale, a, b, c, invoice };
+  }, [visible, ledger]);
+
+  async function patch(id: string, p: HbwLinePatch) {
+    const before = lines;
+    setLines((prev) => prev.map((l) => (l.id === id ? ({ ...l, ...p } as HbwLine) : l)));
+    setError(null);
+    try {
+      await updateHbwLine(id, p);
+    } catch (e) {
+      setLines(before);
+      setError(e instanceof Error ? e.message : "Could not save.");
+    }
+  }
+
+  async function remove(l: HbwLine) {
+    if (!confirm(`Delete this line${l.order_ref ? ` (${l.order_ref})` : ""}? This can't be undone. Use Void to keep it on the list.`)) return;
+    const before = lines;
+    setLines((prev) => prev.filter((x) => x.id !== l.id));
+    try {
+      await deleteHbwLine(l.id);
+    } catch (e) {
+      setLines(before);
+      setError(e instanceof Error ? e.message : "Could not delete.");
+    }
+  }
+
+  function refreshFees(l: HbwLine) {
+    const rate = rates.find((r) => r.name === l.rate_group);
+    if (!rate) {
+      setError("Pick a commodity in the Fees from column first.");
+      return;
+    }
+    void patch(l.id, feesFromRate(rate, l.cases));
+  }
+
+  const money = (v: number | null) => (v === null ? "" : fmtMoney(v));
+
+  function renderCell(l: HbwLine, c: Col, i: number) {
+    if (c.k === "calc") {
+      const v = l.status === "active" ? c.get(l) : null;
+      return (
+        <td key={i} className={`whitespace-nowrap px-2 py-0.5 text-right tabular-nums ${c.bold ? "font-semibold" : "text-gray-700"} ${v !== null && v < 0 ? "text-red-600" : ""}`}>
+          {money(v)}
+        </td>
+      );
+    }
+    if (c.k === "select") {
+      if (c.field === "source") {
+        return (
+          <td key={i} className="px-1 py-0.5">
+            <select className={`${inputCls} ${c.width}`} value={l.source === "PUR" ? "PUR" : "Grower"} onChange={(e) => void patch(l.id, { source: e.target.value })}>
+              <option>Grower</option>
+              <option>PUR</option>
+            </select>
+          </td>
+        );
+      }
+      if (c.field === "rate_group") {
+        return (
+          <td key={i} className="px-1 py-0.5">
+            <select className={`${inputCls} ${c.width}`} value={l.rate_group ?? ""} onChange={(e) => void patch(l.id, { rate_group: e.target.value || null })}>
+              <option value="">-</option>
+              {rateNames.map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </td>
+        );
+      }
+      return (
+        <td key={i} className="px-1 py-0.5">
+          <select
+            className={`${inputCls} ${c.width}`}
+            value={l.cooling_carton === null ? "" : l.cooling_carton ? "yes" : "no"}
+            onChange={(e) => void patch(l.id, { cooling_carton: e.target.value === "" ? null : e.target.value === "yes" })}
+          >
+            <option value="">-</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        </td>
+      );
+    }
+    const value = l[c.field as keyof HbwLine] as string | number | null;
+    return (
+      <td key={i} className="px-1 py-0.5">
+        <EditCell
+          value={value}
+          kind={c.kind}
+          width={c.width}
+          list={c.list}
+          onSave={(v) => void patch(l.id, { [c.field]: c.field === "commodity" ? (v ?? "") : v } as HbwLinePatch)}
+        />
+      </td>
+    );
+  }
+
+  const statusBadge: Record<HbwStatus, string> = {
+    active: "",
+    void: "bg-gray-100 text-gray-400",
+    freight_only: "bg-amber-50",
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">HBW</h1>
+          <p className="text-sm text-gray-500">
+            Gross profit on what we sell to HBW is split {ledger === "hb" ? "40% HB / 60% HBW" : "40% HBW / 60% HBI"}. Enter the cells; every total, split and invoice amount works itself out.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button className={`${btn} bg-green-700 text-white hover:bg-green-800`} onClick={() => setPanel(panel === "add" ? "" : "add")}>
+            + Add line
+          </button>
+          <button className={`${btn} border border-gray-300 hover:bg-gray-50`} onClick={() => setPanel(panel === "rates" ? "" : "rates")}>
+            Fee rates
+          </button>
+          <button className={`${btn} border border-gray-300 hover:bg-gray-50`} onClick={() => setPanel(panel === "import" ? "" : "import")}>
+            Import workbook
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex overflow-hidden rounded-lg border border-gray-300 text-sm">
+          {(
+            [
+              ["hb", "HB → HBW"],
+              ["hbi", "HBW → HBI"],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              onClick={() => {
+                setLedger(k);
+                setMonth("all");
+              }}
+              className={`px-4 py-1.5 font-medium ${ledger === k ? "bg-green-700 text-white" : "bg-white text-gray-700 hover:bg-gray-50"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <select className={fieldCls} value={month} onChange={(e) => setMonth(e.target.value)}>
+          <option value="all">All months</option>
+          {months.map((m) => (
+            <option key={m} value={m}>
+              {monthLabel(m)}
+            </option>
+          ))}
+        </select>
+        <input className={`${fieldCls} w-64`} placeholder="Search order #, PO #, commodity..." value={search} onChange={(e) => setSearch(e.target.value)} />
+        <label className="flex items-center gap-1.5 text-sm text-gray-600">
+          <input type="checkbox" checked={showVoid} onChange={(e) => setShowVoid(e.target.checked)} /> Show voids
+        </label>
+      </div>
+
+      {error && <div className="rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+
+      {panel === "add" && (
+        <AddLinePanel
+          ledger={ledger}
+          rates={rates}
+          commodities={commodities}
+          onAdded={(l) => {
+            setLines((prev) => [...prev, l]);
+            setPanel("");
+          }}
+          onError={setError}
+        />
+      )}
+      {panel === "rates" && (
+        <RatesPanel
+          rates={rates}
+          setRates={setRates}
+          onError={setError}
+          onChanged={() => router.refresh()}
+        />
+      )}
+      {panel === "import" && <ImportPanel onDone={() => router.refresh()} />}
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+        {[
+          ["Cases", totals.cases.toLocaleString("en-US")],
+          ["Total sale", fmtMoney(totals.sale)],
+          [ledger === "hb" ? "Gross profit" : "Net profit", fmtMoney(totals.a)],
+          [ledger === "hb" ? "HB share (40%)" : "HBW share (40%)", fmtMoney(totals.b)],
+          [ledger === "hb" ? "HBW share (60%)" : "HBI share (60%)", fmtMoney(totals.c)],
+          [ledger === "hb" ? "Invoice to HBW" : "Invoice to HBI", fmtMoney(totals.invoice)],
+        ].map(([label, v]) => (
+          <div key={label} className="rounded-lg border border-gray-200 bg-white px-3 py-2">
+            <div className="text-xs text-gray-500">{label}</div>
+            <div className="text-lg font-semibold tabular-nums text-gray-900">{v}</div>
+          </div>
+        ))}
+      </div>
+
+      <datalist id="hbw-commodities">
+        {commodities.map((c) => (
+          <option key={c} value={c} />
+        ))}
+      </datalist>
+
+      <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+        <table className="min-w-full text-sm">
+          <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+            <tr>
+              {cols.map((c, i) => (
+                <th key={i} className={`whitespace-nowrap px-2 py-2 ${c.k === "calc" || (c.k === "edit" && c.kind === "num") ? "text-right" : "text-left"} ${c.k === "calc" ? "bg-green-50" : ""}`}>
+                  {c.label}
+                </th>
+              ))}
+              <th className="px-2 py-2 text-left">Line</th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.length === 0 && (
+              <tr>
+                <td colSpan={cols.length + 1} className="px-3 py-8 text-center text-gray-500">
+                  Nothing here yet - add a line or import the workbook.
+                </td>
+              </tr>
+            )}
+            {groups.map((g) => {
+              const active = g.lines.filter((l) => l.status === "active");
+              const orderTotal = active.reduce((s, l) => s + (ledger === "hb" ? calcHb(l).invoiceTotal : calcHbi(l).total), 0);
+              return (
+                <Fragment key={g.key}>
+                  {g.lines.map((l) => (
+                    <tr key={l.id} className={`border-t border-gray-100 ${statusBadge[l.status]}`}>
+                      {l.status === "void" ? (
+                        <>
+                          {cols.slice(0, LEAD[ledger]).map((c, i) => renderCell(l, c, i))}
+                          <td colSpan={cols.length - LEAD[ledger]} className="px-2 py-0.5 text-xs font-semibold tracking-wide text-gray-400">
+                            VOID
+                          </td>
+                        </>
+                      ) : (
+                        cols.map((c, i) => renderCell(l, c, i))
+                      )}
+                      <td className="whitespace-nowrap px-2 py-0.5">
+                        <select className="rounded border border-gray-200 bg-white px-1 py-0.5 text-xs" value={l.status} onChange={(e) => void patch(l.id, { status: e.target.value as HbwStatus })}>
+                          <option value="active">Active</option>
+                          <option value="void">Void</option>
+                          <option value="freight_only">Freight only</option>
+                        </select>
+                        {ledger === "hb" && l.status === "active" && (
+                          <button title="Re-fill Customs / QC / Admin / In & Out from the Fees from rate" className="ml-1 text-gray-400 hover:text-green-700" onClick={() => refreshFees(l)}>
+                            ↻
+                          </button>
+                        )}
+                        <button title="Delete line" className="ml-1 text-gray-400 hover:text-red-600" onClick={() => void remove(l)}>
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {g.ref && active.length > 1 && (
+                    <tr className="border-t border-gray-200 bg-gray-50 text-xs">
+                      <td colSpan={cols.length - 2} className="px-2 py-1 text-right font-medium text-gray-500">
+                        Order {g.ref} - all lines
+                      </td>
+                      <td className="px-2 py-1 text-right font-semibold tabular-nums">{fmtMoney(orderTotal)}</td>
+                      <td colSpan={2} />
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+
+function AddLinePanel({
+  ledger,
+  rates,
+  commodities,
+  onAdded,
+  onError,
+}: {
+  ledger: HbwLedger;
+  rates: HbwRate[];
+  commodities: string[];
+  onAdded: (l: HbwLine) => void;
+  onError: (m: string | null) => void;
+}) {
+  const [f, setF] = useState<Record<string, string>>({ date: new Date().toISOString().slice(0, 10), source: "Grower", cooling: "" });
+  const [busy, setBusy] = useState(false);
+  const set = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const num = (k: string) => {
+    const p = parseNum(f[k] ?? "");
+    return p === "bad" ? null : p;
+  };
+  const rateGroup = f.rate ?? guessRateGroup(f.commodity ?? "", rates.map((r) => r.name)) ?? "";
+  const rate = rates.find((r) => r.name === rateGroup);
+  const fees = feesFromRate(rate, num("cases"));
+
+  async function submit() {
+    if (!f.commodity?.trim() || !num("cases")) {
+      onError("Enter the commodity and the cases.");
+      return;
+    }
+    setBusy(true);
+    onError(null);
+    try {
+      const base: HbwLinePatch = {
+        order_ref: f.order?.trim() || null,
+        po_ref: f.po?.trim() || null,
+        so_ref: f.so?.trim() || null,
+        sale_date: f.date || null,
+        cases: num("cases"),
+        commodity: f.commodity.trim(),
+        source: f.source,
+        price: num("price"),
+        notes: f.notes?.trim() || null,
+      };
+      const row =
+        ledger === "hb"
+          ? await addHbwLine("hb", { ...base, rate_group: rateGroup || null, ...fees, temp_recorder: num("temp"), other_expenses: num("other") })
+          : await addHbwLine("hbi", {
+              ...base,
+              so2_ref: f.so2?.trim() || null,
+              unit_price: num("unit"),
+              additional_charges: num("extra"),
+              cooling_carton: f.cooling === "" ? null : f.cooling === "yes",
+            });
+      const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+      const r = row as Record<string, unknown>;
+      onAdded({
+        ...(r as unknown as HbwLine),
+        cases: n(r.cases),
+        price: n(r.price),
+        customs: n(r.customs),
+        qc: n(r.qc),
+        admin: n(r.admin),
+        in_out: n(r.in_out),
+        temp_recorder: n(r.temp_recorder),
+        other_expenses: n(r.other_expenses),
+        unit_price: n(r.unit_price),
+        additional_charges: n(r.additional_charges),
+      });
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Could not add the line.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const field = (k: string, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <label className="text-xs text-gray-500">
+      {label}
+      <input className={`${fieldCls} mt-0.5 block w-full text-gray-900`} value={f[k] ?? ""} onChange={(e) => set(k, e.target.value)} {...props} />
+    </label>
+  );
+
+  return (
+    <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+      <div className="font-semibold text-gray-900">Add a line - {ledger === "hb" ? "HB → HBW" : "HBW → HBI"}</div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+        {field("order", ledger === "hb" ? "HB Order #" : "HBW SO #")}
+        {field("po", "HBW PO #")}
+        {ledger === "hb" ? field("so", "HBW SO #") : field("so", "HBI PO #")}
+        {ledger === "hbi" && field("so2", "HBI SO #")}
+        {field("date", "Date", { type: "date" })}
+        {field("cases", "Cases", { inputMode: "decimal" })}
+        <label className="text-xs text-gray-500">
+          Source
+          <select className={`${fieldCls} mt-0.5 block w-full text-gray-900`} value={f.source} onChange={(e) => set("source", e.target.value)}>
+            <option>Grower</option>
+            <option>PUR</option>
+          </select>
+        </label>
+        {field("commodity", "Commodity", { list: "hbw-add-commodities" })}
+        {field("price", ledger === "hb" ? "HBW Price" : "HBI FOB Price", { inputMode: "decimal" })}
+        {ledger === "hb" ? (
+          <>
+            <label className="text-xs text-gray-500">
+              Fees from
+              <select className={`${fieldCls} mt-0.5 block w-full text-gray-900`} value={rateGroup} onChange={(e) => set("rate", e.target.value)}>
+                <option value="">-</option>
+                {rates.map((r) => (
+                  <option key={r.id}>{r.name}</option>
+                ))}
+              </select>
+            </label>
+            {field("temp", "Temp recorder", { inputMode: "decimal" })}
+            {field("other", "Other expenses", { inputMode: "decimal" })}
+          </>
+        ) : (
+          <>
+            {field("unit", "HBW PO Price", { inputMode: "decimal" })}
+            {field("extra", "Additional charges", { inputMode: "decimal" })}
+            <label className="text-xs text-gray-500">
+              Cooling & Carton
+              <select className={`${fieldCls} mt-0.5 block w-full text-gray-900`} value={f.cooling} onChange={(e) => set("cooling", e.target.value)}>
+                <option value="">-</option>
+                <option value="yes">Yes</option>
+                <option value="no">No</option>
+              </select>
+            </label>
+          </>
+        )}
+        {field("notes", "Notes")}
+      </div>
+      <datalist id="hbw-add-commodities">
+        {commodities.map((c) => (
+          <option key={c} value={c} />
+        ))}
+      </datalist>
+      {ledger === "hb" && f.source === "Grower" && (
+        <div className="text-xs text-gray-500">
+          Fees: Customs {fmtMoney(fees.customs) || "-"} · QC {fmtMoney(fees.qc) || "-"} · Admin {fmtMoney(fees.admin) || "-"} · In &amp; Out {fmtMoney(fees.in_out) || "-"} (editable on the line afterwards)
+        </div>
+      )}
+      <button disabled={busy} className={`${btn} bg-green-700 text-white hover:bg-green-800 disabled:opacity-50`} onClick={() => void submit()}>
+        {busy ? "Adding..." : "Add line"}
+      </button>
+    </div>
+  );
+}
+
+function RatesPanel({
+  rates,
+  setRates,
+  onError,
+  onChanged,
+}: {
+  rates: HbwRate[];
+  setRates: React.Dispatch<React.SetStateAction<HbwRate[]>>;
+  onError: (m: string | null) => void;
+  onChanged: () => void;
+}) {
+  const [name, setName] = useState("");
+
+  async function save(r: HbwRate, field: "customs" | "qc" | "admin" | "in_out", v: string) {
+    const p = parseNum(v);
+    if (p === "bad" || p === null) return;
+    setRates((prev) => prev.map((x) => (x.id === r.id ? { ...x, [field]: p } : x)));
+    try {
+      await saveHbwRate(r.id, { [field]: p });
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Could not save.");
+    }
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+      <div>
+        <div className="font-semibold text-gray-900">Fee rates (per case)</div>
+        <div className="text-xs text-gray-500">Pre-fill Customs, QC, Admin and In &amp; Out on a new HB → HBW line (Grower source). Changing a rate doesn&apos;t touch lines already entered.</div>
+      </div>
+      <table className="text-sm">
+        <thead className="text-xs uppercase text-gray-500">
+          <tr>
+            <th className="px-2 py-1 text-left">Commodity</th>
+            <th className="px-2 py-1 text-right">Customs</th>
+            <th className="px-2 py-1 text-right">QC</th>
+            <th className="px-2 py-1 text-right">Admin</th>
+            <th className="px-2 py-1 text-right">In &amp; Out</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rates.map((r) => (
+            <tr key={r.id} className="border-t border-gray-100">
+              <td className="px-2 py-0.5">{r.name}</td>
+              {(["customs", "qc", "admin", "in_out"] as const).map((k) => (
+                <td key={k} className="px-1 py-0.5">
+                  <input key={r[k]} defaultValue={r[k]} inputMode="decimal" className={`${inputCls} w-20 text-right tabular-nums`} onBlur={(e) => void save(r, k, e.target.value)} />
+                </td>
+              ))}
+              <td className="px-2">
+                <button
+                  className="text-gray-400 hover:text-red-600"
+                  title="Remove"
+                  onClick={async () => {
+                    if (!confirm(`Remove the ${r.name} rate? Lines already entered keep their fees.`)) return;
+                    try {
+                      await deleteHbwRate(r.id);
+                      setRates((prev) => prev.filter((x) => x.id !== r.id));
+                      onChanged();
+                    } catch (e) {
+                      onError(e instanceof Error ? e.message : "Could not remove.");
+                    }
+                  }}
+                >
+                  ✕
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="flex gap-2">
+        <input className={`${fieldCls} w-56`} placeholder="New commodity (e.g. Cabbage)" value={name} onChange={(e) => setName(e.target.value)} />
+        <button
+          className={`${btn} border border-gray-300 hover:bg-gray-50`}
+          onClick={async () => {
+            try {
+              await addHbwRate(name);
+              setName("");
+              onChanged();
+            } catch (e) {
+              onError(e instanceof Error ? e.message : "Could not add.");
+            }
+          }}
+        >
+          Add rate
+        </button>
+      </div>
+      <div className="text-xs text-gray-400">New commodities appear here after the page refreshes (set their rates then).</div>
+    </div>
+  );
+}
+
+function ImportPanel({ onDone }: { onDone: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [sheets, setSheets] = useState<string[]>(HBW_IMPORT_SHEETS.filter((s) => s !== "October"));
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<HbwImportResult | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function run() {
+    if (!file) return;
+    setBusy(true);
+    setErr(null);
+    setResult(null);
+    try {
+      const fd = new FormData();
+      fd.set("file", file);
+      for (const s of sheets) fd.append("sheet", s);
+      const r = await importHbwWorkbook(fd);
+      setResult(r);
+      onDone();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Import failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+      <div>
+        <div className="font-semibold text-gray-900">Import the HB-HBW workbook</div>
+        <div className="text-xs text-gray-500">
+          Reads the entered values from each ticked tab (the January-September tabs go to HB → HBW, &quot;HBW-HBI&quot; to HBW → HBI). Totals and splits are worked out by HOPS, not read from the sheet. Anything already imported is skipped, so it is safe to run twice.
+        </div>
+      </div>
+      <input type="file" accept=".xlsx" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-sm" />
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {HBW_IMPORT_SHEETS.map((s) => (
+          <label key={s} className="flex items-center gap-1.5 text-sm text-gray-700">
+            <input type="checkbox" checked={sheets.includes(s)} onChange={(e) => setSheets((p) => (e.target.checked ? [...p, s] : p.filter((x) => x !== s)))} />
+            {s}
+          </label>
+        ))}
+      </div>
+      <button disabled={!file || busy || sheets.length === 0} className={`${btn} bg-green-700 text-white hover:bg-green-800 disabled:opacity-50`} onClick={() => void run()}>
+        {busy ? "Importing..." : "Import"}
+      </button>
+      {err && <div className="text-sm text-red-600">{err}</div>}
+      {result && (
+        <div className="text-sm text-green-700">
+          Imported {result.inserted} line{result.inserted === 1 ? "" : "s"}
+          {result.skipped > 0 ? `, skipped ${result.skipped} already there` : ""}.
+          {result.notes.length > 0 && <span className="text-amber-700"> {result.notes.join("; ")}</span>}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -150,6 +150,7 @@ export const NAV: NavCategory[] = [
     tab: "submanagement",
     items: [
       { href: "/submanagement/agents", label: "Agents" },
+      { href: "/submanagement/whatsapp", label: "WhatsApp Groups" },
       { href: "/submanagement/activity-log", label: "Activity Log" },
     ],
   },
@@ -171,12 +172,16 @@ export const NAV: NavCategory[] = [
       { href: "/accounting/ap", label: "Accounts Payable" },
       { href: "/accounting/pay-lists", label: "Pay Lists" },
       { href: "/accounting/logistics-invoicing", label: "Logistics Invoicing" },
+      { href: "/accounting/hbw", label: "HBW" },
     ],
   },
   {
     label: "Marketing",
     tab: "marketing",
-    items: [{ href: "/marketing/assets", label: "Brand Assets" }],
+    items: [
+      { href: "/marketing/assets", label: "Brand Assets" },
+      { href: "/marketing/email", label: "Email Campaigns" },
+    ],
   },
   {
     label: "Meetings",
