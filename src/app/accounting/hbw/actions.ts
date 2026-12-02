@@ -31,6 +31,8 @@ export interface HbwLinePatch {
   other_expenses?: number | null;
   unit_price?: number | null;
   product_cost?: number | null;
+  freight_cost?: number | null;
+  warehouse_cost?: number | null;
   additional_charges?: number | null;
   cooling_carton?: boolean | null;
   notes?: string | null;

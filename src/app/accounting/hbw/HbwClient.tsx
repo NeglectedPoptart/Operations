@@ -105,6 +105,8 @@ const HB_COLS: Col[] = [
   { k: "select", field: "rate_group", label: "Fees from", width: "w-48" },
   { k: "edit", field: "price", label: "HBW Price", kind: "num", width: "w-28" },
   { k: "edit", field: "product_cost", label: "Vendor Cost / Case (what HBI paid)", kind: "num", width: "w-32" },
+  { k: "edit", field: "freight_cost", label: "Freight Cost (PUR)", kind: "num", width: "w-32" },
+  { k: "edit", field: "warehouse_cost", label: "Warehouse Cost (PUR)", kind: "num", width: "w-32" },
   { k: "edit", field: "customs", label: "Customs", kind: "num", width: "w-28" },
   { k: "edit", field: "qc", label: "QC", kind: "num", width: "w-24" },
   { k: "edit", field: "admin", label: "Admin", kind: "num", width: "w-24" },
@@ -133,6 +135,8 @@ const HBI_COLS: Col[] = [
   { k: "edit", field: "commodity", label: "Commodity", kind: "text", width: "w-72", list: "hbw-commodities" },
   { k: "edit", field: "price", label: "HBI FOB Price", kind: "num", width: "w-28" },
   { k: "edit", field: "unit_price", label: "HBW PO Price", kind: "num", width: "w-28" },
+  { k: "edit", field: "freight_cost", label: "Freight Cost (PUR)", kind: "num", width: "w-32" },
+  { k: "edit", field: "warehouse_cost", label: "Warehouse Cost (PUR)", kind: "num", width: "w-32" },
   { k: "calc", label: "Total Sale", get: (l) => calcHbi(l).totalSale },
   { k: "calc", label: "Acquisition", get: (l) => calcHbi(l).acquisition },
   { k: "calc", label: "HBW Cost", get: (l) => calcHbi(l).hbwCost },
@@ -309,6 +313,13 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
     const value = l[c.field as keyof HbwLine] as string | number | null;
     // A purchase-order (PUR) line pays no Customs / QC / Admin - only In & Out.
     if (ledger === "hb" && l.source === "PUR" && (c.field === "customs" || c.field === "qc" || c.field === "admin")) {
+      return (
+        <td key={i} className="bg-gray-100 px-3 py-0.5 text-right text-xs text-gray-400">
+          n/a
+        </td>
+      );
+    }
+    if ((c.field === "freight_cost" || c.field === "warehouse_cost") && l.source !== "PUR") {
       return (
         <td key={i} className="bg-gray-100 px-3 py-0.5 text-right text-xs text-gray-400">
           n/a
@@ -565,6 +576,8 @@ function AddLinePanel({
         source: f.source,
         price: num("price"),
         notes: f.notes?.trim() || null,
+        freight_cost: f.source === "PUR" ? num("freight") : null,
+        warehouse_cost: f.source === "PUR" ? num("whse") : null,
       };
       const row =
         ledger === "hb"
@@ -589,6 +602,8 @@ function AddLinePanel({
         temp_recorder: n(r.temp_recorder),
         other_expenses: n(r.other_expenses),
         product_cost: n(r.product_cost),
+        freight_cost: n(r.freight_cost),
+        warehouse_cost: n(r.warehouse_cost),
         unit_price: n(r.unit_price),
         additional_charges: n(r.additional_charges),
       });
@@ -666,6 +681,8 @@ function AddLinePanel({
             </label>
           </>
         )}
+        {f.source === "PUR" && field("freight", "Freight cost $ (optional)", { inputMode: "decimal" })}
+        {f.source === "PUR" && field("whse", "Warehouse cost $ (optional)", { inputMode: "decimal" })}
         {field("notes", "Notes")}
       </div>
       <datalist id="hbw-add-commodities">

@@ -47,6 +47,9 @@ export interface HbwLine {
   unit_price: number | null;
   // hb ledger, PUR lines: what the product cost per case (required on a purchase-order line)
   product_cost?: number | null;
+  // PUR lines (either ledger), optional: freight and warehouse cost, $ for the line
+  freight_cost?: number | null;
+  warehouse_cost?: number | null;
   additional_charges: number | null;
   cooling_carton: boolean | null;
   notes: string | null;
