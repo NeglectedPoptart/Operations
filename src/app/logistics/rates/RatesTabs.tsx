@@ -6,6 +6,7 @@ export default function RatesTabs({
   routeAverages,
   brokerTracker,
   summaryOnly,
+  headerExtra,
 }: {
   routeAverages: ReactNode;
   brokerTracker?: ReactNode;
@@ -13,6 +14,8 @@ export default function RatesTabs({
   // only, not the editable Broker Tracker grid - see roles.ts. The tab bar
   // itself is skipped entirely rather than shown-but-blocked.
   summaryOnly?: boolean;
+  // Sits beside the page title (the Brokers-with-orders pop-out).
+  headerExtra?: ReactNode;
 }) {
   const [tab, setTab] = useState<"routes" | "tracker">("routes");
 
@@ -34,7 +37,10 @@ export default function RatesTabs({
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Freight Rates</h1>
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-2xl font-bold">Freight Rates</h1>
+        {headerExtra}
+      </div>
       <div className="flex gap-2 border-b border-black/10 pb-3 dark:border-white/10">
         <button onClick={() => setTab("routes")} className={tabClass(tab === "routes")}>
           Rate Summary

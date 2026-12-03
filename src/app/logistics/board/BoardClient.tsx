@@ -13,6 +13,7 @@ import {
 } from "@/lib/types";
 import type { Submissions } from "@/lib/brokerPortal/staffReview";
 import BrokerSubmissions from "./BrokerSubmissions";
+import BrokerOrdersPopout from "../BrokerOrdersPopout";
 import LoadCard from "./LoadCard";
 import LoadModal from "./LoadModal";
 import PendingOrdersCheck from "./PendingOrdersCheck";
@@ -87,6 +88,7 @@ export default function BoardClient({
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center gap-2">
+        <BrokerOrdersPopout loads={loads} />
         {/* The check opens by itself the first time each day; this button opens it any time. */}
         <PendingOrdersCheck
           loads={loads}

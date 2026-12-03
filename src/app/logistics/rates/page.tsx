@@ -6,6 +6,7 @@ import type { Broker, BrokerRateEntry, Lane, RateSubmission } from "@/lib/types"
 import RatesTabs from "./RatesTabs";
 import RouteAveragesTable from "./RouteAveragesTable";
 import BrokerTrackerClient from "./BrokerTrackerClient";
+import BrokerOrdersPopout, { type BrokerOrderLoad } from "../BrokerOrdersPopout";
 
 export const dynamic = "force-dynamic";
 // Requesting rates emails every chosen carrier from a server action.
@@ -25,6 +26,7 @@ export default async function RatesPage() {
     entriesRes,
     submissionsRes,
     loadsRes,
+    openLoadsRes,
   ] = await Promise.all([
     supabase.auth.getUser(),
     supabase.from("lanes").select("*").order("from_hub").order("destination"),
@@ -37,6 +39,12 @@ export default async function RatesPage() {
       .gte("loading_date", currWeek)
       .lte("loading_date", currWeekEnd)
       .not("rate", "is", null),
+    // Orders brokers have right now (Pending to Load + On the Road) for the pop-out.
+    supabase
+      .from("loads")
+      .select("id, status, loading_date, rate, broker_id, brokers(name), load_stops(order_number, client_name, position)")
+      .in("status", ["pending_to_load", "on_the_road"])
+      .not("broker_id", "is", null),
   ]);
 
   // Logistics Oversight (Sales/Buyer-Sales/Executive) gets Rate Summary
@@ -84,6 +92,7 @@ export default async function RatesPage() {
   return (
     <RatesTabs
       summaryOnly={summaryOnly}
+      headerExtra={summaryOnly ? undefined : <BrokerOrdersPopout loads={(openLoadsRes.data ?? []) as unknown as BrokerOrderLoad[]} />}
       routeAverages={
         <RouteAveragesTable
           lanes={lanes}
