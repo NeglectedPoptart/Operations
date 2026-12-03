@@ -7,7 +7,7 @@ import {
   CARRIER_NAME_HINTS,
   CARRIER_PARSERS,
   carrierKeyForBrokerName,
-  isFreightBillingStatement,
+  isCarrierStatementPdf,
   isVitaColdStorage,
   PDF_CARRIERS,
   parseJearPastedTable,
@@ -38,10 +38,10 @@ const INVOICE_WORDS = /invoice/i;
 // the notices HOPS sends a carrier (new load booked, order added, charge or credit added).
 const OWN_MAIL = /\[HOPS-[0-9A-F]{6}\]|^\s*(re|fw|fwd)\s*:\s*(new load booked|order added|charge added|credit added)/i;
 // Carriers whose PDF is a single invoice, not a statement of many. It adds a line, and doesn't count as a statement check.
-const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "RWB"]);
+const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "RWB"]);
 // A scanned proof-of-delivery file sent along with an invoice ("POD_Invoice_AF271B.pdf"): no text to read, not a statement.
 const POD_FILE = /(^|[^a-z])pod([^a-z]|$)/i;
-const SUPPORTED = "AFNIN (invoices), ALIMAT, AMP, DSV, Griffith, Jear, Jerue, PGTrans, Primary Freight, Profreight, RWB and Vita Transport";
+const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Griffith, Jear, Jerue, PGTrans, Primary Freight, Profreight, RWB and Vita Transport";
 
 // ---- reading the files -----------------------------------------------------------------------------
 
@@ -312,7 +312,7 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
       touched.add(carrier);
       // A statement that arrived by email counts as checking that carrier's statement, same as running the
       // Statement Checker - even when every invoice on it was already on the list. (A single invoice isn't a statement.)
-      const isStatement = !SINGLE_INVOICE_CARRIERS.has(carrier) || (source.kind === "pdf" && isFreightBillingStatement(source.text));
+      const isStatement = !SINGLE_INVOICE_CARRIERS.has(carrier) || (source.kind === "pdf" && isCarrierStatementPdf(carrier, source.text));
       if (isStatement) statementCarriers.add(carrier);
       if (isStatement) {
         await db.from("brokers").update({ last_statement_checked_at: new Date().toISOString() }).eq("id", String(broker.id));

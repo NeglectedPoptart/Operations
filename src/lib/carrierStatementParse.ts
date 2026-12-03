@@ -445,14 +445,40 @@ function parseAlimatLine(rawLine: string): ParsedInvoiceRow | null {
   };
 }
 
+// Ali-Mat's own INVOICE PDF (one invoice per file, forwarded to HOPS as "New payment request from Ali-Mat Logistics LLC -
+// invoice NNNN"). unpdf reads it as one labelled field per line:
+//   Invoice no.: 2505 / Terms: Due on receipt / Invoice date: 10/01/2026 / Due date: 10/01/2026 / ... / Total $50.00
+// Total (the invoiced amount) is read. The line item only carries a reference number and a description, not a customer
+// PO, so Customer PO is left blank (the statement has no PO column either).
+export function isAlimatInvoiceText(text: string): boolean {
+  return /Invoice details/i.test(text) && /Invoice\s*no\.?\s*:\s*\d+/i.test(text);
+}
+
+export function parseAlimatInvoicePdfText(text: string): ParseResult {
+  if (!/ali[\s_-]?mat/i.test(text)) return { rows: [], error: "This isn't an Ali-Mat invoice." };
+  const invoiceNo = text.match(/Invoice\s*no\.?\s*:\s*(\d+)/i)?.[1];
+  const invoiceDate = text.match(/Invoice date\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4})/i)?.[1];
+  const amount = text.match(/(?<![A-Za-z])Total\s+\$?\s*([\d,]+\.\d{2})/i)?.[1];
+  if (!invoiceNo || amount === undefined) return { rows: [], error: "Couldn't find an invoice number and Total in this Ali-Mat invoice." };
+  return { rows: [{ invoice_no: invoiceNo, invoice_date: invoiceDate ? parseUsDateToIso(invoiceDate) : null, customer_po: "", amount: parseMoney(amount) }] };
+}
+
+// Whether a PDF from a carrier that sends single invoices is a STATEMENT (many invoices, counts as checking the carrier)
+// rather than one invoice.
+export function isCarrierStatementPdf(carrier: string, text: string): boolean {
+  return carrier === "ALIMAT" ? !isAlimatInvoiceText(text) : isFreightBillingStatement(text);
+}
+
 export function parseAlimatPdfText(text: string): ParseResult {
+  // A single invoice rather than the statement.
+  if (isAlimatInvoiceText(text)) return parseAlimatInvoicePdfText(text);
   const rows = text
     .split(/\r?\n/)
     .map(parseAlimatLine)
     .filter((r): r is ParsedInvoiceRow => r !== null);
 
   if (rows.length === 0) {
-    return { rows: [], error: "Couldn't find any invoice rows in this Ali-Mat statement - make sure it is the carrier's statement PDF." };
+    return { rows: [], error: "Couldn't find any invoice rows in this Ali-Mat statement or invoice - make sure it is the carrier's statement or invoice PDF." };
   }
   return { rows };
 }
@@ -643,6 +669,8 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
 
 // Other names a carrier's broker row can go by in HOPS (the parser is keyed on the name above).
 const BROKER_NAME_ALIASES: [string, RegExp][] = [
+  // Ali-Mat Logistics LLC, however the broker row spells it (Ali-Mat, Ali Mat, AliMat).
+  ["ALIMAT", /^ali[s_-]?mat/i],
   ["PRIMARY FREIGHT", /^primary|freight[\s_-]?up/i],
   ["U&P", /^u\s?(?:&|and)\s?p(?![a-z])/i],
 ];
