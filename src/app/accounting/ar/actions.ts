@@ -12,6 +12,7 @@ import { AR_UPLOAD_DENIED, canUploadAr } from "@/lib/arUpload";
 import { personName } from "@/lib/displayName";
 import { createClient } from "@/lib/supabase/server";
 import type { ParsedArInvoice } from "@/lib/arReportParse";
+import { addDaysIso, arInvoiceNoForOrder, pendingCustomerCode, pendingCustomerName, planArSync, termsDaysByCustomer, type PendingInvoicingRow } from "@/lib/arPending";
 import type { ArCustomer, ArInvoice, ArSummarySnapshot } from "@/lib/types";
 
 function revalidateAll() {
@@ -53,13 +54,24 @@ export async function extractPdfText(formData: FormData): Promise<{ text: string
 // refreshed, but keeps whatever collections follow-up (last_contact/notes/
 // highlight) was already on it. One missing from the new import (paid off
 // or closed) is deleted. A new one is inserted.
+//
+// `invoicing` is the Pending to Invoice report's Invoicing rows, loaded together with the AR report: an invoice that is
+// not on the AR report but is Invoicing there is kept (notes and all) instead of deleted, and one that was never on the
+// list is added. Null = no Pending to Invoice report was loaded (nothing is protected from removal).
 export async function importArReport(
   rows: ParsedArInvoice[],
   // What the PDF says about itself - saved so the next upload can be compared with this one.
   meta: { reportAt: string | null; asOf: string | null; runBy: string | null; fileName: string | null } | null = null,
+  invoicing: PendingInvoicingRow[] | null = null,
 ): Promise<{ customers: ArCustomer[]; invoices: ArInvoice[] }> {
   await requireArUploader();
   const supabase = await createClient();
+
+  // Checked before anything is changed, so a missing migration can't leave the list half-synced.
+  if (invoicing) {
+    const { error: columnError } = await supabase.from("ar_invoices").select("pending_invoicing").limit(1);
+    if (columnError) throw new Error("Run supabase/migration_191_ar_pending_invoicing.sql in the Supabase SQL editor first, then upload again.");
+  }
 
   const customerByCode = new Map<
     string,
@@ -86,10 +98,11 @@ export async function importArReport(
   if (existingError) throw new Error(existingError.message);
 
   const existingByInvoiceNo = new Map((existing ?? []).map((r) => [r.invoice_no, r]));
-  const importedInvoiceNos = new Set(rows.map((r) => r.invoiceNo));
 
-  // Anything open before that isn't in this pull has been paid off/closed.
-  const toRemove = (existing ?? []).filter((r) => !importedInvoiceNos.has(r.invoice_no)).map((r) => r.id);
+  // Anything open before that isn't in this pull has been paid off/closed - unless it is still Invoicing on the
+  // Pending to Invoice report, in which case it stays.
+  const plan = planArSync(existing ?? [], rows.map((r) => r.invoiceNo), invoicing ?? []);
+  const toRemove = plan.remove.map((r) => r.id);
   // Chunked so a large one-time removal doesn't build an .in() filter long
   // enough to blow past request URL length limits.
   const REMOVE_CHUNK_SIZE = 200;
@@ -123,11 +136,62 @@ export async function importArReport(
       credits_total: row.creditsTotal,
       payments_total: row.paymentsTotal,
       trouble_status: row.troubleStatus,
+      // It is on the AR report now, so it is no longer waiting on Invoicing.
+      ...(invoicing ? { pending_invoicing: false } : {}),
     };
     if (existingRow) {
       updateRows.push({ id: existingRow.id, ...base });
     } else {
       newRows.push({ ...base, position: nextPosition++ });
+    }
+  }
+
+  // Kept because they are Invoicing: flagged so the list shows why they are not on the AR report yet.
+  const keptIds = plan.keep.map((r) => r.id);
+  for (let i = 0; i < keptIds.length; i += REMOVE_CHUNK_SIZE) {
+    const { error } = await supabase.from("ar_invoices").update({ pending_invoicing: true }).in("id", keptIds.slice(i, i + REMOVE_CHUNK_SIZE));
+    if (error) throw new Error(error.message);
+  }
+
+  // Invoicing orders that were never on the list: added like any other invoice. Their customer is looked up by code
+  // (made if it is new), the due date comes from that customer's usual terms on this AR report.
+  if (plan.addFromPending.length > 0) {
+    const codeKey = (c: string) => c.toLowerCase();
+    let customerIdByLowerCode = new Map((customers ?? []).map((c) => [codeKey(c.customer_code as string), c.id as string]));
+    const missing = new Map<string, { customer_code: string; customer_name: string; credit_limit: null; bb_rating: null }>();
+    for (const p of plan.addFromPending) {
+      const code = pendingCustomerCode(p.customer);
+      if (code && !customerIdByLowerCode.has(codeKey(code))) missing.set(codeKey(code), { customer_code: code, customer_name: pendingCustomerName(p.customer), credit_limit: null, bb_rating: null });
+    }
+    if (missing.size > 0) {
+      const { error: newCustomerError } = await supabase.from("ar_customers").upsert([...missing.values()], { onConflict: "customer_code" });
+      if (newCustomerError) throw new Error(newCustomerError.message);
+      const { data: refreshed, error: refreshError } = await supabase.from("ar_customers").select("*");
+      if (refreshError) throw new Error(refreshError.message);
+      customerIdByLowerCode = new Map((refreshed ?? []).map((c) => [codeKey(c.customer_code as string), c.id as string]));
+    }
+    const terms = termsDaysByCustomer(rows);
+    for (const p of plan.addFromPending) {
+      const code = pendingCustomerCode(p.customer);
+      const customerId = customerIdByLowerCode.get(codeKey(code));
+      if (!customerId) continue;
+      const invoiceDate = p.ship_date ?? p.order_date;
+      const termDays = terms.get(codeKey(code));
+      newRows.push({
+        customer_id: customerId,
+        invoice_no: arInvoiceNoForOrder(p.order_no),
+        po: p.po.trim() || null,
+        invoice_date: invoiceDate,
+        due_date: invoiceDate && termDays !== undefined ? addDaysIso(invoiceDate, termDays) : null,
+        doc_amount: p.fob_amt,
+        balance: p.fob_amt ?? 0,
+        has_partial_credit: false,
+        credits_total: null,
+        payments_total: null,
+        trouble_status: "none",
+        pending_invoicing: true,
+        position: nextPosition++,
+      });
     }
   }
 
@@ -181,8 +245,8 @@ export async function importArReport(
 
   await logActivity(
     "ar_upload",
-    `Uploaded AR report: ${rows.length} invoices (${newRows.length} new, ${updateRows.length} updated, ${toRemove.length} removed)`,
-    { invoices: rows.length, added: newRows.length, updated: updateRows.length, removed: toRemove.length },
+    `Uploaded AR report: ${rows.length} invoices (${newRows.length} new, ${updateRows.length} updated, ${toRemove.length} removed${invoicing ? `, ${plan.keep.length} kept as Invoicing, ${plan.addFromPending.length} added from Pending to Invoice` : ""})`,
+    { invoices: rows.length, added: newRows.length, updated: updateRows.length, removed: toRemove.length, keptInvoicing: plan.keep.length, addedFromPending: plan.addFromPending.length },
   );
 
   revalidateAll();

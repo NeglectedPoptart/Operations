@@ -24,6 +24,8 @@ export interface AddedInvoice {
   invoiceDate: string | null;
   dueDate: string | null;
   balance: number;
+  // Added from the Pending to Invoice report (Invoicing), not from the AR report.
+  fromInvoicing?: boolean;
 }
 
 export interface PreviewSummary {
@@ -32,6 +34,15 @@ export interface PreviewSummary {
   removed: number;
   removedInvoices: RemovedInvoice[];
   addedInvoices: AddedInvoice[];
+  // On the page, not on the AR report, but Invoicing on Pending to Invoice: they stay.
+  keptInvoices: RemovedInvoice[];
+}
+
+// What the Pending to Invoice file loaded alongside the AR report holds.
+export interface PendingInfo {
+  fileName: string | null;
+  orders: number;
+  invoicing: number;
 }
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -47,6 +58,7 @@ export default function ArUploadPreview({
   existingCount,
   lastReport,
   highlightWarning,
+  pendingInfo,
 }: {
   fileName: string | null;
   meta: ArReportMeta;
@@ -56,6 +68,7 @@ export default function ArUploadPreview({
   lastReport: LastReport | null;
   // Colours the report date red/amber instead of yellow when it needs a closer look.
   highlightWarning?: boolean;
+  pendingInfo?: PendingInfo | null;
 }) {
   const customers = useMemo(() => {
     const map = new Map<string, { name: string; count: number; balance: number }>();
@@ -73,9 +86,11 @@ export default function ArUploadPreview({
   const bigRemoval = summary.removed > 0 && (summary.removed >= 10 || summary.removed >= existingCount * 0.25);
   const [showRemoved, setShowRemoved] = useState(false);
   const [showAdded, setShowAdded] = useState(false);
+  const [showKept, setShowKept] = useState(false);
   const addedTotal = summary.addedInvoices.reduce((s, i) => s + i.balance, 0);
   const removedTotal = summary.removedInvoices.reduce((s, i) => s + i.balance, 0);
   const withNotes = summary.removedInvoices.filter((i) => i.hasNotes).length;
+  const keptTotal = summary.keptInvoices.reduce((s, i) => s + i.balance, 0);
 
   return (
     <div className="space-y-3 text-sm">
@@ -101,11 +116,56 @@ export default function ArUploadPreview({
         <Stat label="Total balance" value={money(total)} />
         <Stat label="On the page now" value={`${existingCount} invoices`} />
       </div>
+      {pendingInfo && (
+        <p className="rounded border border-sky-300 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+          <b>Pending to Invoice</b> loaded too{pendingInfo.fileName ? ` (${pendingInfo.fileName})` : ""}: {pendingInfo.orders} orders, <b>{pendingInfo.invoicing} Invoicing</b>. An invoice that is not on the AR report but is Invoicing there stays on the list with its notes; one on neither is treated as paid and removed.
+        </p>
+      )}
 
       <p className="font-medium">
         {summary.added} new · {summary.updated} updated ·{" "}
-        <span className={summary.removed > 0 ? "font-bold text-red-600" : ""}>{summary.removed} will be removed</span> (no longer on the report)
+        {summary.keptInvoices.length > 0 && <span className="font-bold text-sky-700">{summary.keptInvoices.length} kept (Invoicing) · </span>}
+        <span className={summary.removed > 0 ? "font-bold text-red-600" : ""}>{summary.removed} will be removed</span> (on neither report)
       </p>
+      {summary.keptInvoices.length > 0 && (
+        <div className="rounded border border-sky-300">
+          <button
+            type="button"
+            onClick={() => setShowKept((v) => !v)}
+            aria-expanded={showKept}
+            className="flex w-full items-center justify-between gap-2 bg-sky-50 px-3 py-2 text-left text-sm font-bold text-sky-800 hover:bg-sky-100"
+          >
+            <span>
+              {showKept ? "▾" : "▸"} {summary.keptInvoices.length} invoice{summary.keptInvoices.length === 1 ? "" : "s"} stay - not on the AR report yet, but Invoicing on Pending to Invoice
+            </span>
+            <span className="text-xs font-semibold">{money(keptTotal)}</span>
+          </button>
+          {showKept && (
+            <div className="max-h-64 overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead className="sticky top-0 bg-gray-100 text-left text-black">
+                  <tr>
+                    <th className="px-2 py-1">Customer</th>
+                    <th className="px-2 py-1">Invoice</th>
+                    <th className="px-2 py-1">PO</th>
+                    <th className="px-2 py-1 text-right">Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.keptInvoices.map((i) => (
+                    <tr key={`${i.customer}-${i.invoiceNo}`} className="border-t border-black/10">
+                      <td className="px-2 py-1">{i.customer}</td>
+                      <td className="px-2 py-1 font-medium">{i.invoiceNo}</td>
+                      <td className="px-2 py-1">{i.po ?? ""}</td>
+                      <td className="px-2 py-1 text-right">{money(i.balance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
       {summary.added > 0 && (
         <div className="rounded border border-green-300">
           <button
@@ -136,7 +196,10 @@ export default function ArUploadPreview({
                   {summary.addedInvoices.map((i) => (
                     <tr key={`${i.customer}-${i.invoiceNo}`} className="border-t border-black/10">
                       <td className="px-2 py-1">{i.customer}</td>
-                      <td className="px-2 py-1 font-medium">{i.invoiceNo}</td>
+                      <td className="px-2 py-1 font-medium">
+                        {i.invoiceNo}
+                        {i.fromInvoicing && <span className="ml-1 rounded bg-sky-200 px-1 text-[10px] font-bold text-sky-900">Invoicing</span>}
+                      </td>
                       <td className="px-2 py-1">{i.po ?? ""}</td>
                       <td className="px-2 py-1">{i.invoiceDate ?? ""}</td>
                       <td className="px-2 py-1">{i.dueDate ?? ""}</td>

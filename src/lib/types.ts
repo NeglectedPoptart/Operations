@@ -945,6 +945,8 @@ export interface ArInvoice {
   credits_total: number | null;
   payments_total: number | null;
   trouble_status: ArTroubleStatus;
+  // Still Invoicing on the Pending to Invoice report - not on the AR report yet (migration 191).
+  pending_invoicing?: boolean;
   last_contact: string | null;
   notes: string | null;
   highlight: ArHighlight;

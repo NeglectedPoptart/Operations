@@ -22,13 +22,15 @@ import {
   type CustomerGroup,
 } from "@/lib/arShared";
 import { parseArReportMeta, parsePdfArReport, type ArReportMeta, type ParsedArInvoice } from "@/lib/arReportParse";
+import { isArReportText, isPendingToInvoiceText, pendingCustomerCode, pendingCustomerName, pendingInvoicingFrom, planArSync, type PendingInvoicingRow } from "@/lib/arPending";
+import { parsePdfPasFiles } from "@/lib/pasFilesParse";
 import { formatDate, formatElapsed, formatTimestamp } from "@/lib/dates";
 import { copyOrDownloadPng, renderPriceSheetPng, type CanvasBlock } from "@/lib/fobPricing";
 import { AR_HIGHLIGHTS, type ArCustomer, type ArHighlight, type ArInvoice, type ArSummarySnapshot } from "@/lib/types";
 import { AR_UPLOADER_NAME } from "@/lib/arUpload";
 import { deleteArInvoiceRow, extractPdfText, importArReport, logArOpened, saveArBaseline, updateArInvoiceRow } from "./actions";
 import ArUploadConfirmModal from "./ArUploadConfirmModal";
-import ArUploadPreview from "./ArUploadPreview";
+import ArUploadPreview, { type PendingInfo } from "./ArUploadPreview";
 import { checkReportDate, warningText, type LastReport } from "./uploadCheck";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
@@ -220,6 +222,9 @@ export default function ArClient({
   // What the chosen PDF says about itself, the last report on record, and which check pop-up is showing.
   const [previewMeta, setPreviewMeta] = useState<ArReportMeta | null>(null);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
+  // The Pending to Invoice PDF chosen together with the AR report: its Invoicing rows (protected from removal) and a summary.
+  const [previewPending, setPreviewPending] = useState<PendingInvoicingRow[] | null>(null);
+  const [pendingInfo, setPendingInfo] = useState<PendingInfo | null>(null);
   const [lastReport, setLastReport] = useState<LastReport | null>(initialLastReport);
   const [confirmStep, setConfirmStep] = useState<"double" | "triple" | null>(null);
   const [uploadingPdf, setUploadingPdf] = useState(false);
@@ -318,29 +323,57 @@ export default function ArClient({
       : filtered;
   }, [customers, invoices, search, filterTrouble, filter21, highlightFilterActive, filterRed, filterYellow, discrepancyFilterActive, filterShort, filterOver, sortAlpha]);
 
+  // Both PDFs are chosen together: the AR Aging report and the Pending to Invoice report. Which is which is read
+  // from the text of each file, so the order they are picked in doesn't matter.
   async function handlePdfUpload(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files ?? []);
     e.target.value = "";
-    if (!file) return;
+    if (files.length === 0) return;
     setUploadingPdf(true);
     setParseError(null);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const result = await extractPdfText(formData);
-      if ("error" in result) {
-        setParseError(`Couldn't read that PDF (${result.error}). It may be password protected or corrupted - try again.`);
+      let arFile: { name: string; text: string } | null = null;
+      let ptiFile: { name: string; text: string } | null = null;
+      for (const file of files) {
+        const formData = new FormData();
+        formData.append("file", file);
+        const result = await extractPdfText(formData);
+        if ("error" in result) {
+          setParseError(`Couldn't read ${file.name} (${result.error}). It may be password protected or corrupted - try again.`);
+          return;
+        }
+        if (isArReportText(result.text)) arFile = { name: file.name, text: result.text };
+        else if (isPendingToInvoiceText(result.text)) ptiFile = { name: file.name, text: result.text };
+      }
+      if (!arFile || !ptiFile) {
+        setParseError(
+          !arFile && !ptiFile
+            ? "Neither file looks like the AR Aging Detail or the Orders Pending to Invoice report. Choose both PDFs together."
+            : !arFile
+              ? "The AR Aging Detail PDF is missing - choose it together with the Pending to Invoice PDF."
+              : "The Orders Pending to Invoice PDF is missing - choose it together with the AR Aging PDF, so invoices still in Invoicing aren't removed.",
+        );
+        setPreviewInvoices(null);
         return;
       }
-      const parsed = parsePdfArReport(result.text);
+      const parsed = parsePdfArReport(arFile.text);
       if (parsed.error) {
         setParseError(parsed.error);
         setPreviewInvoices(null);
         return;
       }
+      const pti = parsePdfPasFiles(ptiFile.text);
+      if (pti.error) {
+        setParseError(pti.error);
+        setPreviewInvoices(null);
+        return;
+      }
+      const invoicingRows = pendingInvoicingFrom(pti.rows);
       setPreviewInvoices(parsed.invoices);
-      setPreviewMeta(parseArReportMeta(result.text));
-      setPreviewFile(file.name);
+      setPreviewMeta(parseArReportMeta(arFile.text));
+      setPreviewFile(arFile.name);
+      setPreviewPending(invoicingRows);
+      setPendingInfo({ fileName: ptiFile.name, orders: pti.rows.length, invoicing: invoicingRows.length });
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       setParseError(`Couldn't read that PDF (${detail}). It may be password protected or corrupted - try again.`);
@@ -352,12 +385,21 @@ export default function ArClient({
   const existingInvoiceNos = useMemo(() => new Set(invoices.map((i) => i.invoice_no)), [invoices]);
   const previewSummary = useMemo(() => {
     if (!previewInvoices) return null;
-    const parsedNos = new Set(previewInvoices.map((r) => r.invoiceNo));
     const addedRows = previewInvoices.filter((r) => !existingInvoiceNos.has(r.invoiceNo));
-    const added = addedRows.length;
-    const updated = previewInvoices.length - added;
-    const gone = invoices.filter((i) => !parsedNos.has(i.invoice_no));
+    const updated = previewInvoices.length - addedRows.length;
+    // The same plan the server follows: on neither report = removed; Invoicing on Pending to Invoice = kept / added.
+    const plan = planArSync(invoices, previewInvoices.map((r) => r.invoiceNo), previewPending ?? []);
+    const gone = plan.remove;
     const nameOf = new Map(customers.map((c) => [c.id, c.customer_name || c.customer_code]));
+    const toRow = (i: ArInvoice) => ({
+      invoiceNo: i.invoice_no,
+      customer: nameOf.get(i.customer_id) ?? "Unknown customer",
+      po: i.po,
+      dueDate: i.due_date,
+      balance: i.balance,
+      hasNotes: Boolean((i.notes ?? "").trim() || i.last_contact || (i.highlight && i.highlight !== "none")),
+    });
+    const keptInvoices = plan.keep.map(toRow).sort((a, b) => a.customer.localeCompare(b.customer) || a.invoiceNo.localeCompare(b.invoiceNo));
     const removedInvoices = gone
       .map((i) => ({
         invoiceNo: i.invoice_no,
@@ -378,14 +420,24 @@ export default function ArClient({
         balance: r.balance,
       }))
       .sort((a, b) => a.customer.localeCompare(b.customer) || a.invoiceNo.localeCompare(b.invoiceNo));
-    return { added, updated, removed: gone.length, removedInvoices, addedInvoices };
-  }, [previewInvoices, existingInvoiceNos, invoices, customers]);
+    const fromPending = plan.addFromPending.map((p) => ({
+      invoiceNo: p.order_no,
+      customer: pendingCustomerName(p.customer) || pendingCustomerCode(p.customer),
+      po: p.po || null,
+      invoiceDate: p.ship_date ?? p.order_date,
+      dueDate: null,
+      balance: p.fob_amt ?? 0,
+      fromInvoicing: true,
+    }));
+    const allAdded = [...addedInvoices, ...fromPending].sort((a, b) => a.customer.localeCompare(b.customer) || a.invoiceNo.localeCompare(b.invoiceNo));
+    return { added: allAdded.length, updated, removed: gone.length, removedInvoices, addedInvoices: allAdded, keptInvoices };
+  }, [previewInvoices, previewPending, existingInvoiceNos, invoices, customers]);
 
   async function handleConfirmImport() {
     if (!previewInvoices) return;
     setImporting(true);
     try {
-      const { customers: newCustomers, invoices: newInvoices } = await importArReport(previewInvoices, previewMeta ? { ...previewMeta, fileName: previewFile } : null);
+      const { customers: newCustomers, invoices: newInvoices } = await importArReport(previewInvoices, previewMeta ? { ...previewMeta, fileName: previewFile } : null, previewPending);
       setCustomers(newCustomers);
       setInvoices(newInvoices);
       if (previewMeta) {
@@ -394,6 +446,8 @@ export default function ArClient({
       setPreviewInvoices(null);
       setPreviewMeta(null);
       setPreviewFile(null);
+      setPreviewPending(null);
+      setPendingInfo(null);
       setConfirmStep(null);
       setShowUpload(false);
     } catch (err) {
@@ -426,6 +480,8 @@ export default function ArClient({
     setPreviewInvoices(null);
     setPreviewMeta(null);
     setPreviewFile(null);
+    setPreviewPending(null);
+    setPendingInfo(null);
     setConfirmStep(null);
     setParseError(null);
   }
@@ -568,6 +624,7 @@ export default function ArClient({
         existingCount={invoices.length}
         lastReport={lastReport}
         highlightWarning={!!dateWarning || missingDate}
+        pendingInfo={pendingInfo}
       />
     ) : null;
   const confirmWarnings = [
@@ -698,15 +755,16 @@ export default function ArClient({
         {canUpload && showUpload && (
           <div className="space-y-3 rounded-lg border border-black/10 p-4 dark:border-white/10">
             <p className="text-sm text-black/60 dark:text-white/60">
-              Upload the whole &quot;AR Aging Detail by Customer&quot; PDF export - this syncs the list: balances/dates
-              refresh, invoices no longer in the export are removed (paid off), and any Last Contact/Notes/Highlight
-              you&apos;ve already logged on a still-open invoice is kept.
+              Choose <b>both</b> PDFs together: the whole &quot;AR Aging Detail by Customer&quot; export and the &quot;Orders
+              Pending to Invoice&quot; report. This syncs the list: balances/dates refresh, an invoice that&apos;s on neither
+              report is removed (paid off), one still <b>Invoicing</b> on Pending to Invoice stays with its notes (and is
+              added if it&apos;s new), and any Last Contact/Notes/Highlight on a still-open invoice is kept.
             </p>
             {parseError && <p className="text-sm text-red-600">{parseError}</p>}
             {!previewInvoices && (
               <label className="inline-block cursor-pointer rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">
-                {uploadingPdf ? "Reading PDF..." : "Choose PDF"}
-                <input type="file" accept="application/pdf" onChange={handlePdfUpload} disabled={uploadingPdf} className="hidden" />
+                {uploadingPdf ? "Reading PDFs..." : "Choose both PDFs (AR + Pending to Invoice)"}
+                <input type="file" accept="application/pdf" multiple onChange={handlePdfUpload} disabled={uploadingPdf} className="hidden" />
               </label>
             )}
             {previewInvoices && previewSummary && previewMeta && (
@@ -873,6 +931,11 @@ export default function ArClient({
                             {discrepancy?.kind === "short" && <ShortPayBadge amount={discrepancy.amount} />}
                             {inv.trouble_status === "pending" && <TroubleBadge />}
                             {inv.trouble_status === "posted" && <ResolvedBadge />}
+                            {inv.pending_invoicing && (
+                              <span title="Invoicing on the Pending to Invoice report - not on the AR report yet" className="mt-0.5 inline-flex rounded bg-sky-600 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+                                Invoicing
+                              </span>
+                            )}
                           </td>
                           <td className="px-2 py-1.5">{inv.po ?? ""}</td>
                           <td className="px-2 py-1.5">{formatDate(inv.invoice_date)}</td>
