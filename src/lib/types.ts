@@ -20,6 +20,8 @@ export interface Broker {
   id: string;
   name: string;
   request_statement: boolean;
+  // Where this carrier's emails go (Submanagement > Agents > Carrier emails); several addresses are comma separated.
+  followup_email?: string | null;
   // "Someone should review this carrier" - flagged from the Invoicing home page (migration 177).
   needs_review?: boolean;
   needs_review_at?: string | null;

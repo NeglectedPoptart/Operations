@@ -2,7 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import type { BrokerCategory } from "@/lib/types";
+import { sendEmail } from "@/lib/agents/graph";
+import { buildLaneRateEmail } from "@/lib/carrierRates/laneEmail";
+import { appBaseUrl } from "@/lib/carrierRates/token";
+import { compareLanes } from "@/lib/laneSort";
+import type { BrokerCategory, Lane } from "@/lib/types";
 
 export async function upsertRateEntry(
   laneId: string,
@@ -154,4 +158,96 @@ export async function unlockWeek(weekStartDate: string) {
   if (error) throw new Error(error.message);
   revalidatePath("/logistics/rates");
   revalidatePath("/");
+}
+
+// Request updated rates --------------------------------------------------------------------------
+
+export interface LaneRateRequestResult {
+  sent: string[];
+  failed: { name: string; error: string }[];
+  skipped: string[];
+}
+
+const splitEmails = (value: string | null | undefined): string[] =>
+  [...new Set((value ?? "").split(/[;,\s]+/).map((e) => e.trim().toLowerCase()).filter((e) => e.includes("@")))];
+
+// Picks lanes on Freight Rates and emails each chosen carrier separately (one message per carrier, not a group
+// email) asking for its current rate on those lanes. Replies go to whoever pressed Send; the carrier can also enter
+// rates in the portal. The carrier's most recent rate on file is shown next to each lane.
+export async function requestLaneRates(laneIds: string[], brokerIds: string[], note: string): Promise<LaneRateRequestResult> {
+  if (laneIds.length === 0) throw new Error("Pick at least one lane.");
+  if (brokerIds.length === 0) throw new Error("Pick at least one carrier.");
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("You need to be signed in.");
+
+  const [lanesRes, brokersRes] = await Promise.all([
+    supabase.from("lanes").select("*").in("id", laneIds),
+    supabase.from("brokers").select("id, name, followup_email, active, category").in("id", brokerIds),
+  ]);
+  if (lanesRes.error) throw new Error(lanesRes.error.message);
+  if (brokersRes.error) throw new Error(brokersRes.error.message);
+  const lanes = ((lanesRes.data ?? []) as Lane[]).sort(compareLanes);
+  if (lanes.length === 0) throw new Error("Those lanes no longer exist.");
+
+  // Each carrier's most recent rate on these lanes (last ~10 weeks), newest first.
+  const since = new Date(Date.now() - 70 * 86_400_000).toISOString().slice(0, 10);
+  const latest = new Map<string, { rate: number; week: string }>();
+  for (let from = 0; from < 20_000; from += 1000) {
+    const { data, error } = await supabase
+      .from("broker_rate_entries")
+      .select("lane_id, broker_id, rate, week_start_date")
+      .in("lane_id", lanes.map((l) => l.id))
+      .in("broker_id", brokerIds)
+      .gte("week_start_date", since)
+      .not("rate", "is", null)
+      .order("week_start_date", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, from + 999);
+    if (error) throw new Error(error.message);
+    for (const r of (data ?? []) as { lane_id: string; broker_id: string; rate: number; week_start_date: string }[]) {
+      const k = `${r.broker_id}|${r.lane_id}`;
+      if (!latest.has(k)) latest.set(k, { rate: Number(r.rate), week: r.week_start_date });
+    }
+    if ((data ?? []).length < 1000) break;
+  }
+
+  const result: LaneRateRequestResult = { sent: [], failed: [], skipped: [] };
+  const queue = ((brokersRes.data ?? []) as { id: string; name: string; followup_email: string | null; active: boolean; category: string }[]).filter((b) => {
+    const emails = splitEmails(b.followup_email);
+    if (!b.active || b.category !== "otr" || emails.length === 0) {
+      result.skipped.push(b.name);
+      return false;
+    }
+    return true;
+  });
+
+  const portalUrl = `${appBaseUrl()}/logistics/broker-rate-entry`;
+  const replyTo = user.email ? [user.email] : undefined;
+  let next = 0;
+  async function worker() {
+    while (next < queue.length) {
+      const b = queue[next++];
+      try {
+        const email = buildLaneRateEmail({
+          carrier: b.name,
+          portalUrl,
+          note,
+          lanes: lanes.map((l) => {
+            const last = latest.get(`${b.id}|${l.id}`);
+            return { label: `${l.from_hub} → ${l.destination}`, lastRate: last?.rate ?? null, lastWeek: last?.week ?? null };
+          }),
+        });
+        await sendEmail({ to: splitEmails(b.followup_email), replyTo, subject: email.subject, body: "", html: email.html });
+        result.sent.push(b.name);
+      } catch (err) {
+        result.failed.push({ name: b.name, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  result.sent.sort();
+  return result;
 }

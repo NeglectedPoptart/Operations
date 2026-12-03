@@ -14,12 +14,14 @@ import {
   deleteBroker,
   renameBroker,
   deleteLane,
+  requestLaneRates,
   setLanePriority,
   submitWeek,
   unlockWeek,
   updateBrokerCategory,
   updateLane,
   upsertRateEntry,
+  type LaneRateRequestResult,
 } from "./actions";
 
 function money(n: number | null): string {
@@ -222,6 +224,9 @@ export default function BrokerTrackerClient({
   const [editDestination, setEditDestination] = useState("");
   const [, startTransition] = useTransition();
   const [submitting, setSubmitting] = useState(false);
+  // Lanes ticked for "Request updated rates" (emails every carrier separately).
+  const [pickedLanes, setPickedLanes] = useState<Set<string>>(new Set());
+  const [showRequest, setShowRequest] = useState(false);
 
   // Caches keyed by week_start_date, so navigating back to an already-visited
   // week (including the server-rendered initial week) is just a lookup.
@@ -687,11 +692,45 @@ export default function BrokerTrackerClient({
         </div>
       )}
 
+      {pickedLanes.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-green-300 bg-green-50 px-3 py-2 text-sm text-green-900">
+          <span>
+            <b>{pickedLanes.size}</b> lane{pickedLanes.size === 1 ? "" : "s"} selected
+          </span>
+          <span className="flex items-center gap-3">
+            <button onClick={() => setPickedLanes(new Set())} className="text-green-700 hover:underline">
+              Clear
+            </button>
+            <button onClick={() => setShowRequest(true)} className="rounded-md bg-green-600 px-3 py-1.5 font-semibold text-white hover:bg-green-700">
+              ✉ Request updated rates
+            </button>
+          </span>
+        </div>
+      )}
+
+      {showRequest && (
+        <RequestRatesModal
+          lanes={sortedLanes.filter((l) => pickedLanes.has(l.id))}
+          carriers={otrBrokers.filter((b) => b.active)}
+          onClose={() => setShowRequest(false)}
+          onSent={() => setPickedLanes(new Set())}
+        />
+      )}
+
       <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10">
         <table className="w-full text-xs">
           <thead className="bg-black/5 text-left dark:bg-white/5">
             <tr>
-              <th className="sticky left-0 z-10 bg-black/5 px-2 py-2 dark:bg-neutral-900">Lane</th>
+              <th className="sticky left-0 z-10 bg-black/5 px-2 py-2 dark:bg-neutral-900">
+                <input
+                  type="checkbox"
+                  title="Select every lane, to request rates on all of them"
+                  checked={sortedLanes.length > 0 && pickedLanes.size === sortedLanes.length}
+                  onChange={(e) => setPickedLanes(e.target.checked ? new Set(sortedLanes.map((l) => l.id)) : new Set())}
+                  className="mr-2 align-middle"
+                />
+                Lane
+              </th>
               {otrBrokers.map((b) => (
                 <th key={b.id} className="px-1 py-2">
                   {b.name}
@@ -716,6 +755,20 @@ export default function BrokerTrackerClient({
                   <td
                     className={`sticky left-0 z-10 whitespace-nowrap px-2 py-1.5 font-medium ${lane.priority ? "bg-amber-100 dark:bg-amber-900/40" : "bg-white dark:bg-neutral-950"}`}
                   >
+                    <input
+                      type="checkbox"
+                      title="Pick this lane to request updated rates from the carriers"
+                      checked={pickedLanes.has(lane.id)}
+                      onChange={(e) =>
+                        setPickedLanes((prev) => {
+                          const next = new Set(prev);
+                          if (e.target.checked) next.add(lane.id);
+                          else next.delete(lane.id);
+                          return next;
+                        })
+                      }
+                      className="mr-2 align-middle"
+                    />
                     <button
                       type="button"
                       onClick={() => void handleTogglePriority(lane)}
@@ -825,6 +878,161 @@ export default function BrokerTrackerClient({
             )}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+// "Request updated rates": the lanes ticked in the grid, the carriers to ask (everyone with an email by default),
+// an optional note, and one separate email per carrier.
+function RequestRatesModal({
+  lanes,
+  carriers,
+  onClose,
+  onSent,
+}: {
+  lanes: Lane[];
+  carriers: Broker[];
+  onClose: () => void;
+  onSent: () => void;
+}) {
+  const hasEmail = (b: Broker) => (b.followup_email ?? "").includes("@");
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(carriers.filter(hasEmail).map((b) => b.id)));
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<LaneRateRequestResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function send() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await requestLaneRates(
+        lanes.map((l) => l.id),
+        [...chosen],
+        note,
+      );
+      setResult(r);
+      if (r.sent.length > 0) onSent();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send the requests.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={busy ? undefined : onClose}>
+      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-5 text-gray-900 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between">
+          <h2 className="text-lg font-bold">Request updated rates</h2>
+          <button onClick={onClose} disabled={busy} className="text-xl leading-none text-gray-400 hover:text-gray-700">
+            ×
+          </button>
+        </div>
+
+        {result ? (
+          <div className="mt-3 space-y-3 text-sm">
+            {result.sent.length > 0 && (
+              <p className="rounded-md bg-green-50 px-3 py-2 text-green-800">
+                Sent a separate email to <b>{result.sent.length}</b> carrier{result.sent.length === 1 ? "" : "s"}: {result.sent.join(", ")}. Replies come to your inbox.
+              </p>
+            )}
+            {result.failed.length > 0 && (
+              <div className="rounded-md bg-red-50 px-3 py-2 text-red-800">
+                Didn&apos;t send to:
+                <ul className="ml-4 list-disc">
+                  {result.failed.map((f) => (
+                    <li key={f.name}>
+                      {f.name} - {f.error}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {result.skipped.length > 0 && <p className="text-gray-500">Skipped (no email on file): {result.skipped.join(", ")}.</p>}
+            <div className="text-right">
+              <button onClick={onClose} className="rounded-md bg-green-600 px-4 py-1.5 font-semibold text-white hover:bg-green-700">
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-3 space-y-4 text-sm">
+            <div>
+              <div className="mb-1 text-xs font-semibold uppercase text-gray-500">
+                {lanes.length} lane{lanes.length === 1 ? "" : "s"}
+              </div>
+              <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                {lanes.map((l) => (
+                  <span key={l.id} className="rounded-full bg-gray-100 px-2 py-1 text-xs">
+                    {l.from_hub} → {l.destination}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold uppercase text-gray-500">
+                <span>Carriers - each gets its own email</span>
+                <span className="flex gap-3 normal-case">
+                  <button onClick={() => setChosen(new Set(carriers.filter(hasEmail).map((b) => b.id)))} className="font-medium text-green-700 hover:underline">
+                    All
+                  </button>
+                  <button onClick={() => setChosen(new Set())} className="font-medium text-green-700 hover:underline">
+                    None
+                  </button>
+                </span>
+              </div>
+              <div className="max-h-52 divide-y divide-gray-100 overflow-y-auto rounded-md border border-gray-200">
+                {carriers.map((b) => (
+                  <label key={b.id} className={`flex items-center gap-2 px-3 py-1.5 ${hasEmail(b) ? "" : "text-gray-400"}`}>
+                    <input
+                      type="checkbox"
+                      disabled={!hasEmail(b)}
+                      checked={chosen.has(b.id)}
+                      onChange={(e) =>
+                        setChosen((prev) => {
+                          const next = new Set(prev);
+                          if (e.target.checked) next.add(b.id);
+                          else next.delete(b.id);
+                          return next;
+                        })
+                      }
+                    />
+                    <span className="flex-1">{b.name}</span>
+                    <span className="text-xs">{hasEmail(b) ? (b.followup_email ?? "").split(/[;,\s]+/).filter((e) => e.includes("@")).join(", ") : "no email - add it under Agents > Carrier emails"}</span>
+                  </label>
+                ))}
+                {carriers.length === 0 && <p className="px-3 py-3 text-gray-400">No active carriers.</p>}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold uppercase text-gray-500">Note to carriers (optional)</label>
+              <textarea
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                rows={3}
+                placeholder="e.g. Need these back by end of day Thursday."
+                className="w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm text-gray-900"
+              />
+            </div>
+
+            {error && <p className="rounded-md bg-red-50 px-3 py-2 text-red-700">{error}</p>}
+
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-gray-500">Replies go to your own email. Each email shows the carrier&apos;s last rate on file for the lane.</span>
+              <button
+                onClick={() => void send()}
+                disabled={busy || chosen.size === 0}
+                className="rounded-md bg-green-600 px-4 py-1.5 font-semibold text-white hover:bg-green-700 disabled:opacity-50"
+              >
+                {busy ? "Sending..." : `Send ${chosen.size} email${chosen.size === 1 ? "" : "s"}`}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

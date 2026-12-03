@@ -8,6 +8,8 @@ import RouteAveragesTable from "./RouteAveragesTable";
 import BrokerTrackerClient from "./BrokerTrackerClient";
 
 export const dynamic = "force-dynamic";
+// Requesting rates emails every chosen carrier from a server action.
+export const maxDuration = 60;
 
 export default async function RatesPage() {
   const supabase = await createClient();
