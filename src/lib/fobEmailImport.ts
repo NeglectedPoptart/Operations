@@ -55,6 +55,13 @@ export async function applyFobEmailText(
     if (error) throw new Error(error.message);
   }
 
+  // The pricing email is what confirms FOB Pharr (and the Delivered pages that mirror it) for everyone - there is no
+  // "Mark as Up to Date" button to click. Not marked by anyone in particular, so the banner says it came from the email.
+  const now = new Date().toISOString();
+  const statusRow = { page_key: "fob-pharr", marked_at: now, marked_by: null };
+  await db.from("page_status").upsert([statusRow], { onConflict: "page_key" });
+  await db.from("page_status_log").insert([statusRow]);
+
   return {
     pricesFound: parsed.length,
     itemsUpdated: priceByItem.size,

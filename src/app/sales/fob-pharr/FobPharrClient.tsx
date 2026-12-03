@@ -3,6 +3,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import UpdateStatusButton from "@/components/UpdateStatusButton";
+import { markPageUpToDate } from "@/app/actions";
 import { APP_TIMEZONE, addDays, formatDate, todayISO } from "@/lib/dates";
 import { categoryForFobRow, gradeForFobRow, vendorAverageKeyForFobRow, type VendorAverage } from "@/lib/fobVendorCompare";
 import { createClient } from "@/lib/supabase/client";
@@ -222,6 +223,8 @@ function PriceEmailPanel({
       }
     }
     setApplied(true);
+    // Pasting the pricing email counts the same as the email arriving: everyone sees the page as updated.
+    void markPageUpToDate(["fob-pharr"]).catch(() => {});
   }
 
   function handleCancel() {
@@ -670,14 +673,12 @@ export default function FobPharrClient({
   initialFreightRates,
   vendorAverages,
   emailImports,
-  isAdmin,
 }: {
   initialDate: string;
   initialItems: FobItem[];
   initialFreightRates: FobFreightRate[];
   vendorAverages: Record<string, VendorAverage>;
   emailImports: FobEmailImport[];
-  isAdmin: boolean;
 }) {
   const confirm = useConfirm();
   // Each calendar day is its own full set of fob_items rows (see
@@ -863,7 +864,8 @@ export default function FobPharrClient({
           </p>
         )}
 
-        {isToday && <UpdateStatusButton pageKey="fob-pharr" canEdit={isAdmin} />}
+        {/* No button: the page is marked up to date when the pricing email is applied (or pasted). */}
+        {isToday && <UpdateStatusButton pageKey="fob-pharr" readOnly />}
 
         {isToday && <AvailabilityEmailBanner imports={emailImports} />}
 

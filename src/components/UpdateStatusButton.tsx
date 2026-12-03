@@ -86,7 +86,7 @@ export default function UpdateStatusButton({
       <div className={sharedClass}>
         {isUpToDateToday ? (
           <>
-            ✓ FOB Pharr Confirmed{markedByEmail ? ` — ${markedByEmail}` : ""} · {formatTimestamp(markedAt)}
+            ✓ FOB Pharr Confirmed — {markedByEmail ?? "from the pricing email"} · {formatTimestamp(markedAt)}
           </>
         ) : (
           <>⚠ FOB Pharr Not Yet Confirmed</>
