@@ -15,6 +15,19 @@ export async function listActiveContracts(): Promise<LoadContract[]> {
   return (data ?? []) as LoadContract[];
 }
 
+// A contract added from the load form ("+ New contract"): name, price and details in one go.
+export async function createContract(input: { name: string; rate: number; details: string | null }): Promise<LoadContract> {
+  const supabase = await createClient();
+  const { data: last } = await supabase.from("load_contracts").select("position").order("position", { ascending: false }).limit(1).maybeSingle();
+  const { data, error } = await supabase
+    .from("load_contracts")
+    .insert({ name: input.name.trim(), rate: input.rate, details: input.details?.trim() || null, position: (last?.position ?? 0) + 1 })
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return data as LoadContract;
+}
+
 export async function addContractRow(nextPosition: number): Promise<LoadContract> {
   const supabase = await createClient();
   const { data, error } = await supabase.from("load_contracts").insert({ position: nextPosition }).select().single();

@@ -21,6 +21,7 @@ import {
 import { splitDestinationLabel, validateCityStateLabel } from "@/lib/destination";
 import { LOAD_STATUSES, type Broker, type Load, type LoadContract, type LoadStatus } from "@/lib/types";
 import { listActiveContracts } from "../contracts/actions";
+import NewContractForm from "../contracts/NewContractForm";
 import LockedCombobox from "@/components/LockedCombobox";
 import { StopPodControls } from "./LoadExtras";
 import PickupsEditor, { type PickupFormState } from "./PickupsEditor";
@@ -375,7 +376,13 @@ export default function LoadModal({
                   ))}
                   {load?.contract_id && !contracts.some((c) => c.id === load.contract_id) && <option value={load.contract_id}>{load.contract_name ?? "Contract"}</option>}
                 </select>
-                {contracts.length === 0 && <p className="text-xs text-black/60 dark:text-white/60">No contracts yet - add them on Logistics &gt; Contracts.</p>}
+                <NewContractForm
+                  onCreated={(c) => {
+                    setContracts((prev) => [...prev, c].sort((a, b) => a.name.localeCompare(b.name)));
+                    setContractId(c.id);
+                    if (c.rate !== null) setRateValue(String(c.rate));
+                  }}
+                />
                 {chosenContract?.details && <p className="whitespace-pre-wrap text-xs text-blue-900 dark:text-blue-200">{chosenContract.details}</p>}
                 {chosenContract && chosenContract.rate === null && <p className="text-xs font-semibold text-red-600">This contract has no price set yet - add it on Logistics &gt; Contracts.</p>}
               </>

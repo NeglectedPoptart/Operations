@@ -7,6 +7,7 @@ import LockedCombobox from "@/components/LockedCombobox";
 import { formatMilitaryInput } from "@/lib/dates";
 import { LOAD_STATUSES, type Broker, type LoadContract, type LoadStatus } from "@/lib/types";
 import { listActiveContracts } from "../contracts/actions";
+import NewContractForm from "../contracts/NewContractForm";
 import PickupsEditor, { type PickupFormState } from "./PickupsEditor";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -652,7 +653,12 @@ export default function RateConfirmationImport({
                             </option>
                           ))}
                         </select>
-                        {contracts.length === 0 && <p className="text-xs text-black/60 dark:text-white/60">No contracts yet - add them on Logistics &gt; Contracts.</p>}
+                        <NewContractForm
+                          onCreated={(c) => {
+                            setContracts((prev) => [...prev, c].sort((a, b) => a.name.localeCompare(b.name)));
+                            updateDraft(draft.id, { contractId: c.id, ...(c.rate !== null ? { rate: String(c.rate) } : {}) });
+                          }}
+                        />
                         {contracts.find((c) => c.id === draft.contractId)?.details && (
                           <p className="whitespace-pre-wrap text-xs text-blue-900 dark:text-blue-200">{contracts.find((c) => c.id === draft.contractId)?.details}</p>
                         )}
