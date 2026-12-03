@@ -276,9 +276,12 @@ export async function listStatementAttachments(messageId: string): Promise<MailA
 
   const out: MailAttachment[] = [];
   for (const a of json.value) {
-    if (out.length >= 6) break;
+    // A carrier often sends each invoice with its own scanned POD (10 files for 5 invoices, interleaved): the PODs are
+    // never read, so they are skipped here and don't use up the limit.
+    if (out.length >= 15) break;
     const name = a.name ?? "";
     if (a["@odata.type"] !== "#microsoft.graph.fileAttachment" || a.isInline) continue;
+    if (/(^|[^a-z])pod([^a-z]|$)|camscanner/i.test(name)) continue;
     if ((a.size ?? 0) > MAX_ATTACHMENT_BYTES || (a.size ?? 0) < 200) continue;
     if (!/\.(pdf|xlsx|xls|csv|txt)$/i.test(name) && !/pdf/i.test(a.contentType ?? "")) continue;
     const fileRes = await graph(`/users/${mailbox}/messages/${messageId}/attachments/${a.id}/$value`, {
