@@ -29,7 +29,10 @@ export default async function InvoicingHomePage() {
   const doneCounts: Record<string, number> = {};
   const flaggedCounts: Record<string, number> = {};
   const overdueCounts: Record<string, number> = {};
+  // When the newest invoice was added to each carrier's list (by anyone - upload, paste, or the HOP@ email reader).
+  const lastAddedAt: Record<string, string> = {};
   for (const r of rows) {
+    if (r.created_at && (!lastAddedAt[r.broker_id] || r.created_at > lastAddedAt[r.broker_id])) lastAddedAt[r.broker_id] = r.created_at;
     if (r.status === "done") {
       doneCounts[r.broker_id] = (doneCounts[r.broker_id] ?? 0) + 1;
     } else {
@@ -67,6 +70,7 @@ export default async function InvoicingHomePage() {
         doneCounts={doneCounts}
         flaggedCounts={flaggedCounts}
         overdueCounts={overdueCounts}
+        lastAddedAt={lastAddedAt}
       />
     </div>
   );

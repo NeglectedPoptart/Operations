@@ -42,12 +42,14 @@ export default function BrokerListClient({
   doneCounts,
   flaggedCounts,
   overdueCounts,
+  lastAddedAt,
 }: {
   brokers: Broker[];
   pendingCounts: Record<string, number>;
   doneCounts: Record<string, number>;
   flaggedCounts: Record<string, number>;
   overdueCounts: Record<string, number>;
+  lastAddedAt: Record<string, string>;
 }) {
   // Active brokers stay in their own drag-orderable list (unchanged from
   // before); inactive ones move to a separate, non-reorderable list sorted
@@ -201,6 +203,9 @@ export default function BrokerListClient({
             }`}
           >
             Last Statement Update: {formatTimestampSlash(b.last_statement_checked_at) || "—"}
+          </p>
+          <p className="text-xs text-black/40 dark:text-white/40">
+            Last Invoice Added: {formatTimestampSlash(lastAddedAt[b.id] ?? null) || "—"}
           </p>
           <p className="text-xs text-black/40 dark:text-white/40">
             Recent changes: {formatTimestampSlash(b.last_activity_at) || "—"}
@@ -380,6 +385,9 @@ export default function BrokerListClient({
                       }`}
                     >
                       Last Statement Update: {formatTimestampSlash(b.last_statement_checked_at) || "—"}
+                    </p>
+                    <p className="text-xs text-black/40 dark:text-white/40">
+                      Last Invoice Added: {formatTimestampSlash(lastAddedAt[b.id] ?? null) || "—"}
                     </p>
                     <p className="text-xs text-black/40 dark:text-white/40">
                       Recent changes: {formatTimestampSlash(b.last_activity_at) || "—"}
