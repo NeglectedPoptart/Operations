@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { parseRateConfirmationText } from "@/lib/rateConfirmationParse";
 import { splitDestinationLabel, validateCityStateLabel } from "@/lib/destination";
 import LockedCombobox from "@/components/LockedCombobox";
 import { formatMilitaryInput } from "@/lib/dates";
-import { LOAD_STATUSES, type Broker, type LoadStatus } from "@/lib/types";
+import { LOAD_STATUSES, type Broker, type LoadContract, type LoadStatus } from "@/lib/types";
+import { listActiveContracts } from "../contracts/actions";
 import PickupsEditor, { type PickupFormState } from "./PickupsEditor";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -16,6 +17,7 @@ import {
   createLoad,
   extractRateConfirmationText,
   lookupZipCityState,
+  recordLoadDeliveryBol,
   recordLoadRateCon,
   updateLoadRateConSent,
 } from "./actions";
@@ -72,6 +74,14 @@ interface LoadDraft {
   status: LoadStatus;
   vendorBuy: boolean;
   pickups: PickupFormState[];
+  // The rest of the Edit Load options: ready / ETAs, contract truck, delivery ETA note and the Delivery BOL.
+  ready: boolean;
+  readyEta: string;
+  pickupEta: string;
+  etaNote: string;
+  isContract: boolean;
+  contractId: string;
+  bolFiles: File[];
   brokerChoice: BrokerChoice;
   warnings: string[];
   stops: StopDraft[];
@@ -102,6 +112,10 @@ export default function RateConfirmationImport({
   const [hubOptions, setHubOptions] = useState(initialHubOptions);
   const [cityOptions, setCityOptions] = useState(initialCityOptions);
   const [savingAll, setSavingAll] = useState(false);
+  const [contracts, setContracts] = useState<LoadContract[]>([]);
+  useEffect(() => {
+    listActiveContracts().then(setContracts).catch(() => {});
+  }, []);
   // Active brokers first, then ones marked "not actively using" - those are still real brokers (with logins, history),
   // so a rate con from one must match it instead of offering to create a duplicate.
   const activeBrokers = [...brokers.filter((b) => b.active), ...brokers.filter((b) => !b.active)];
@@ -167,6 +181,13 @@ export default function RateConfirmationImport({
       status: "pending_to_load",
       vendorBuy: false,
       pickups: [],
+      ready: false,
+      readyEta: "",
+      pickupEta: "",
+      etaNote: "",
+      isContract: false,
+      contractId: "",
+      bolFiles: [],
       brokerChoice: guessedBrokerId
         ? { mode: "existing", brokerId: guessedBrokerId }
         : { mode: "new", newName: parsed.brokerName ?? "" },
@@ -274,7 +295,7 @@ export default function RateConfirmationImport({
       const stop = source?.stops.find((s) => s.id === stopId);
       if (!source || !stop || source.stops.length <= 1) return prev;
       const rest = source.stops.filter((s) => s.id !== stopId);
-      const newDraft: LoadDraft = { ...source, id: crypto.randomUUID(), stops: [stop], error: null };
+      const newDraft: LoadDraft = { ...source, id: crypto.randomUUID(), stops: [stop], bolFiles: [], error: null };
       return prev.map((d) => (d.id === draftId ? { ...d, stops: rest } : d)).concat(newDraft);
     });
   }
@@ -350,6 +371,15 @@ export default function RateConfirmationImport({
     formData.set("rate", draft.rate);
     formData.set("broker_id", brokerId);
     formData.set("notes", draft.notes);
+    formData.set("eta_note", draft.etaNote);
+    // Same boxes as the Edit Load form: ready / ready ETA / carrier ETA to the pickup, and the contract (which sets the price).
+    formData.set("ready_present", "1");
+    if (draft.ready) formData.set("ready_to_load", "1");
+    formData.set("ready_eta", draft.readyEta);
+    formData.set("pickup_eta", draft.pickupEta);
+    formData.set("contract_present", "1");
+    formData.set("contract_on", draft.isContract ? "1" : "0");
+    if (draft.isContract) formData.set("contract_id", draft.contractId);
     formData.set("stops_json", JSON.stringify(stopsPayload));
 
     const loadId = await createLoad(formData);
@@ -360,6 +390,22 @@ export default function RateConfirmationImport({
     // Keep a scan of each rate confirmation on the load (the carrier signs it on their Broker Pending
     // List). The load is already saved, so a failure here only warns.
     await attachRateCons(loadId, draft);
+
+    // Optional Delivery BOL(s), kept on the load for the carrier. The load is already saved, so a failure only warns.
+    const bolFailed: string[] = [];
+    for (const f of draft.bolFiles) {
+      try {
+        const ext = f.name.includes(".") ? f.name.slice(f.name.lastIndexOf(".")) : "";
+        const storagePath = `bols/${loadId}/${crypto.randomUUID()}${ext}`;
+        const { error: uploadError } = await createClient().storage.from("load-documents").upload(storagePath, f, { contentType: f.type || undefined });
+        if (uploadError) throw new Error(uploadError.message);
+        const r = await recordLoadDeliveryBol({ loadId, fileName: f.name, storagePath, contentType: f.type || null, sizeBytes: f.size });
+        if ("error" in r) throw new Error(r.error);
+      } catch {
+        bolFailed.push(f.name);
+      }
+    }
+    if (bolFailed.length > 0) alert(`The load was saved, but the Delivery BOL could not be attached (${bolFailed.join(", ")}). Open the load and attach it there.`);
   }
 
   async function handleConfirmAll() {
@@ -368,6 +414,11 @@ export default function RateConfirmationImport({
     );
     if (missingBrokerIndex !== -1) {
       alert(`Enter a broker name for "${draftLabel(drafts[missingBrokerIndex], missingBrokerIndex)}", or pick an existing one.`);
+      return;
+    }
+    const noContractIndex = drafts.findIndex((d) => !d.existingLoadId && d.isContract && !d.contractId);
+    if (noContractIndex !== -1) {
+      alert(`Pick which contract "${draftLabel(drafts[noContractIndex], noContractIndex)}" is on (or uncheck Contract truck).`);
       return;
     }
     setSavingAll(true);
@@ -516,8 +567,10 @@ export default function RateConfirmationImport({
                     step="0.01"
                     value={draft.rate}
                     onChange={(e) => updateDraft(draft.id, { rate: e.target.value })}
-                    className={field}
+                    readOnly={draft.isContract && draft.contractId !== ""}
+                    className={`${field} ${draft.isContract && draft.contractId !== "" ? "bg-blue-50 font-semibold text-blue-900" : ""}`}
                   />
+                  {draft.isContract && draft.contractId !== "" && <p className="mt-0.5 text-[11px] text-blue-700">🔒 Set by the contract</p>}
                 </div>
                 <div className="col-span-2 sm:col-span-1">
                   <label className={label}>Broker</label>
@@ -571,6 +624,60 @@ export default function RateConfirmationImport({
                     <input type="checkbox" checked={draft.vendorBuy} onChange={(e) => updateDraft(draft.id, { vendorBuy: e.target.checked })} className="mt-0.5 h-4 w-4" />
                     <span>Buying from vendors - the Source City is only the lane, not a pickup. The tile counts just the pickups below.</span>
                   </label>
+                  <div className="space-y-2 rounded-md border border-blue-300 bg-blue-50/50 p-3 dark:border-blue-800 dark:bg-blue-900/10">
+                    <label className="flex items-center gap-2 text-sm font-medium">
+                      <input
+                        type="checkbox"
+                        checked={draft.isContract}
+                        onChange={(e) => updateDraft(draft.id, e.target.checked ? { isContract: true } : { isContract: false, contractId: "" })}
+                        className="h-4 w-4"
+                      />
+                      Contract truck
+                    </label>
+                    {draft.isContract && (
+                      <>
+                        <select
+                          value={draft.contractId}
+                          onChange={(e) => {
+                            const c = contracts.find((x) => x.id === e.target.value);
+                            updateDraft(draft.id, { contractId: e.target.value, ...(c && c.rate !== null ? { rate: String(c.rate) } : {}) });
+                          }}
+                          className={`${field} bg-white text-black`}
+                        >
+                          <option value="">-- Select the contract --</option>
+                          {contracts.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name || "(unnamed)"}
+                              {c.rate !== null ? ` - $${Number(c.rate).toLocaleString()}` : " - no price set"}
+                            </option>
+                          ))}
+                        </select>
+                        {contracts.length === 0 && <p className="text-xs text-black/60 dark:text-white/60">No contracts yet - add them on Logistics &gt; Contracts.</p>}
+                        {contracts.find((c) => c.id === draft.contractId)?.details && (
+                          <p className="whitespace-pre-wrap text-xs text-blue-900 dark:text-blue-200">{contracts.find((c) => c.id === draft.contractId)?.details}</p>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  <div className="grid gap-2 rounded-md border border-black/10 p-3 dark:border-white/10 sm:grid-cols-3">
+                    <label className="flex items-center gap-2 text-sm font-medium">
+                      <input
+                        type="checkbox"
+                        checked={draft.ready}
+                        onChange={(e) => updateDraft(draft.id, e.target.checked ? { ready: true, readyEta: "" } : { ready: false })}
+                        className="h-4 w-4"
+                      />
+                      Ready to load
+                    </label>
+                    <div>
+                      <label className={label}>Ready ETA (if not ready yet)</label>
+                      <input value={draft.readyEta} onChange={(e) => updateDraft(draft.id, { readyEta: e.target.value })} placeholder="e.g. Thu 2pm" className={field} />
+                    </div>
+                    <div>
+                      <label className={label}>Carrier ETA to the pickup</label>
+                      <input value={draft.pickupEta} onChange={(e) => updateDraft(draft.id, { pickupEta: e.target.value })} placeholder="The carrier can enter this themselves" className={field} />
+                    </div>
+                  </div>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <PickupsEditor pickups={draft.pickups} onChange={(pickups) => updateDraft(draft.id, { pickups })} />
                   </div>
@@ -685,6 +792,36 @@ export default function RateConfirmationImport({
                   className={field}
                 />
               </div>
+              )}
+
+              {!draft.existingLoadId && (
+                <>
+                  <div>
+                    <label className={label}>Delivery ETA / Location Update (once on the road)</label>
+                    <textarea value={draft.etaNote} onChange={(e) => updateDraft(draft.id, { etaNote: e.target.value })} rows={2} className={field} />
+                  </div>
+                  <div className="space-y-1 rounded-md border border-black/10 p-3 text-sm dark:border-white/10">
+                    <p className="text-xs font-semibold text-black/70 dark:text-white/70">Delivery BOL (optional - the carrier can download it from their Broker Pending List)</p>
+                    <input
+                      type="file"
+                      multiple
+                      onChange={(e) => {
+                        const picked = Array.from(e.target.files ?? []);
+                        e.target.value = "";
+                        if (picked.length > 0) updateDraft(draft.id, { bolFiles: [...draft.bolFiles, ...picked] });
+                      }}
+                      className="block text-xs"
+                    />
+                    {draft.bolFiles.map((f, i) => (
+                      <p key={`${f.name}-${i}`} className="flex items-center gap-2 text-xs">
+                        📎 {f.name}
+                        <button type="button" onClick={() => updateDraft(draft.id, { bolFiles: draft.bolFiles.filter((_, j) => j !== i) })} className="text-red-600 hover:underline">
+                          Remove
+                        </button>
+                      </p>
+                    ))}
+                  </div>
+                </>
               )}
 
             </div>
