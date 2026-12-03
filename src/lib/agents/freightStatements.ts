@@ -57,6 +57,8 @@ interface Source {
   error?: string;
   // Read, and it is not an invoice (a scanned BOL, say): left out of the reply instead of reported as a problem.
   quiet?: boolean;
+  // A scanned invoice Claude could not read: always reported, even when the email only might have held an invoice.
+  scanFailed?: boolean;
 }
 
 function cellText(cell: ExcelJS.Cell): string {
@@ -106,7 +108,7 @@ async function readFile(file: { fileName: string; contentType: string; data: Buf
       // A scan (a picture, no text) that isn't a signed POD: Claude reads the invoice's first page.
       if (text.replace(/s/g, "").length < 40 && !POD_FILE.test(name)) {
         const scanned = await readScannedInvoice(file.data);
-        if ("error" in scanned) return { label: name, kind: "pdf", ...blank, error: scanned.error, quiet: scanned.notInvoice };
+        if ("error" in scanned) return { label: name, kind: "pdf", ...blank, error: scanned.error, quiet: scanned.notInvoice, scanFailed: !scanned.notInvoice };
         return { label: name, kind: "pdf", ...blank, text: scannedInvoiceAsText(scanned) };
       }
       return { label: name, kind: "pdf", ...blank, text };
@@ -218,6 +220,7 @@ interface Outcome {
   error?: string;
   // Read and deliberately not used (not an error).
   skipped?: string;
+  scanFailed?: boolean;
 }
 
 function outcomeLine(o: Outcome): string {
@@ -279,7 +282,7 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
     if (!isBody && POD_FILE.test(source.label)) continue;
     if (source.quiet) continue;
     if (source.error) {
-      outcomes.push({ label: source.label, error: source.error });
+      outcomes.push({ label: source.label, error: source.error, scanFailed: source.scanFailed });
       continue;
     }
     const carrier = pickCarrier(source, context, sources.length === 1 || (isBody && fileSources === 0));
@@ -335,13 +338,14 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
 
   if (maybeInvoice) {
     // Nothing that reads as a carrier invoice: not ours - leave the email to the other readers, with no reply.
-    if (touched.size === 0) {
+    // (A scan that couldn't be read is the exception: it may well be a carrier's invoice, so the sender is told.)
+    if (touched.size === 0 && !outcomes.some((o) => o.scanFailed)) {
       await remember("not_statement");
       return false;
     }
     await remember("handled");
     // A real invoice came in; ignore any other file in the email that wasn't one.
-    for (let i = outcomes.length - 1; i >= 0; i--) if (outcomes[i].error) outcomes.splice(i, 1);
+    for (let i = outcomes.length - 1; i >= 0; i--) if (outcomes[i].error && !outcomes[i].scanFailed) outcomes.splice(i, 1);
   }
 
   if (outcomes.length === 0) {

@@ -198,7 +198,8 @@ export interface MailAttachment {
 // into the body of an email (phones do this) arrive as "inline" attachments,
 // so those are kept too - but only when big enough to be a photo, not a
 // signature logo.
-const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+// Scanned invoices with their PODs behind them run past 15 MB (Ro-Ca's invoice 1509 is 33 pages).
+const MAX_ATTACHMENT_BYTES = 30 * 1024 * 1024;
 const MAX_ATTACHMENTS = 5;
 const MIN_INLINE_BYTES = 40_000;
 
