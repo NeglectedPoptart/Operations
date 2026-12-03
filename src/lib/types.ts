@@ -153,6 +153,9 @@ export interface Load {
   eta_updated_at?: string | null;
   eta_updated_by?: string | null;
   // Before the truck is On the Road (migration 192): when the load will be ready, and when the carrier's truck gets to the pickup.
+  // Contract truck (migration 193): the contract's price is the load's price and can't be changed on the load.
+  contract_id?: string | null;
+  contract_name?: string | null;
   ready_eta?: string | null;
   pickup_eta?: string | null;
   pickup_eta_updated_at?: string | null;
@@ -163,6 +166,16 @@ export interface Load {
   updated_at: string;
   load_stops: LoadStop[];
   load_pickups: LoadPickup[];
+}
+
+// A freight contract (Logistics > Contracts): a name, a flat price per load, and details.
+export interface LoadContract {
+  id: string;
+  name: string;
+  rate: number | null;
+  details: string | null;
+  active: boolean;
+  position: number;
 }
 
 export interface LoadDocument {

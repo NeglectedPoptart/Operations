@@ -88,6 +88,14 @@ export default function LoadSummary({
                 {totalPicks} picks
               </span>
             )}
+            {load.contract_id && (
+              <span
+                className="ml-1 rounded bg-blue-600 px-1.5 py-0.5 text-xs font-bold text-white"
+                title={`Contract truck - the price is set by the contract${load.contract_name ? `: ${load.contract_name}` : ""}`}
+              >
+                📄 Contract{load.contract_name ? `: ${load.contract_name}` : ""}
+              </span>
+            )}
           </p>
           <p className="text-sm text-black/70 dark:text-white/70">
             {load.source || "?"} → {firstStop?.destination_city || "?"}

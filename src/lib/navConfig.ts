@@ -71,6 +71,7 @@ export const NAV: NavCategory[] = [
         excludeRoles: LOGISTICS_OVERSIGHT_ONLY_ROLES,
       },
       { href: "/logistics/customer-lumpers", label: "Customer Lumpers" },
+      { href: "/logistics/contracts", label: "Contracts" },
     ],
   },
   {

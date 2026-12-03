@@ -19,7 +19,8 @@ import {
   updateLoad,
 } from "./actions";
 import { splitDestinationLabel, validateCityStateLabel } from "@/lib/destination";
-import { LOAD_STATUSES, type Broker, type Load, type LoadStatus } from "@/lib/types";
+import { LOAD_STATUSES, type Broker, type Load, type LoadContract, type LoadStatus } from "@/lib/types";
+import { listActiveContracts } from "../contracts/actions";
 import LockedCombobox from "@/components/LockedCombobox";
 import { StopPodControls } from "./LoadExtras";
 import PickupsEditor, { type PickupFormState } from "./PickupsEditor";
@@ -71,6 +72,16 @@ export default function LoadModal({
   const [stops, setStops] = useState<StopFormState[]>(() => stopsFromLoad(load));
   const [pickups, setPickups] = useState<PickupFormState[]>(() => pickupsFromLoad(load));
   const [source, setSource] = useState(load?.source ?? "");
+  // Contract truck: picking a contract fills the price and locks it.
+  const [contracts, setContracts] = useState<LoadContract[]>([]);
+  const [isContract, setIsContract] = useState(Boolean(load?.contract_id));
+  const [contractId, setContractId] = useState(load?.contract_id ?? "");
+  const [rateValue, setRateValue] = useState(load?.rate !== null && load?.rate !== undefined ? String(load.rate) : "");
+  useEffect(() => {
+    listActiveContracts().then(setContracts).catch(() => {});
+  }, []);
+  const chosenContract = contracts.find((c) => c.id === contractId) ?? null;
+  const rateLocked = isContract && contractId !== "";
   const [hubOptions, setHubOptions] = useState(initialHubOptions);
   const [cityOptions, setCityOptions] = useState(initialCityOptions);
 
@@ -206,6 +217,10 @@ export default function LoadModal({
 
   function handleSubmit(formData: FormData) {
     setError(null);
+    if (isContract && !contractId) {
+      setError("Pick which contract this load is on (or uncheck Contract truck).");
+      return;
+    }
     const stopsForSave = stops.map(({ destination, ...rest }) => {
       const { city, state } = splitDestinationLabel(destination);
       return { ...rest, destination_city: city, destination_state: state };
@@ -282,7 +297,17 @@ export default function LoadModal({
           </div>
           <div className="col-span-1">
             <label className={label}>Rate (total)</label>
-            <input type="number" step="0.01" name="rate" defaultValue={load?.rate ?? ""} className={field} />
+            <input
+              type="number"
+              step="0.01"
+              name="rate"
+              value={rateValue}
+              onChange={(e) => setRateValue(e.target.value)}
+              readOnly={rateLocked}
+              title={rateLocked ? "Set by the contract" : undefined}
+              className={`${field} ${rateLocked ? "bg-blue-50 font-semibold text-blue-900" : ""}`}
+            />
+            {rateLocked && <p className="mt-0.5 text-[11px] text-blue-700">🔒 Set by the contract</p>}
           </div>
 
           <div className="col-span-2 sm:col-span-2">
@@ -313,6 +338,49 @@ export default function LoadModal({
               (PU # = the vendor&apos;s pickup number, separate from the order #).
             </span>
           </label>
+
+          <div className="col-span-2 space-y-2 rounded-md border border-blue-300 bg-blue-50/50 p-3 dark:border-blue-800 dark:bg-blue-900/10 sm:col-span-4">
+            <input type="hidden" name="contract_present" value="1" />
+            <input type="hidden" name="contract_on" value={isContract ? "1" : "0"} />
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={isContract}
+                onChange={(e) => {
+                  setIsContract(e.target.checked);
+                  if (!e.target.checked) setContractId("");
+                }}
+                className="h-4 w-4"
+              />
+              Contract truck
+            </label>
+            {isContract && (
+              <>
+                <select
+                  name="contract_id"
+                  value={contractId}
+                  onChange={(e) => {
+                    setContractId(e.target.value);
+                    const c = contracts.find((x) => x.id === e.target.value);
+                    if (c && c.rate !== null) setRateValue(String(c.rate));
+                  }}
+                  className={selectField}
+                >
+                  <option value="">-- Select the contract --</option>
+                  {contracts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name || "(unnamed)"}
+                      {c.rate !== null ? ` - $${Number(c.rate).toLocaleString()}` : " - no price set"}
+                    </option>
+                  ))}
+                  {load?.contract_id && !contracts.some((c) => c.id === load.contract_id) && <option value={load.contract_id}>{load.contract_name ?? "Contract"}</option>}
+                </select>
+                {contracts.length === 0 && <p className="text-xs text-black/60 dark:text-white/60">No contracts yet - add them on Logistics &gt; Contracts.</p>}
+                {chosenContract?.details && <p className="whitespace-pre-wrap text-xs text-blue-900 dark:text-blue-200">{chosenContract.details}</p>}
+                {chosenContract && chosenContract.rate === null && <p className="text-xs font-semibold text-red-600">This contract has no price set yet - add it on Logistics &gt; Contracts.</p>}
+              </>
+            )}
+          </div>
 
           <div className="col-span-2 grid gap-2 rounded-md border border-black/10 p-3 dark:border-white/10 sm:col-span-4 sm:grid-cols-3">
             <input type="hidden" name="ready_present" value="1" />

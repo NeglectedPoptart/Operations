@@ -252,7 +252,15 @@ function CheckCard({ load, kind, charges, onFullEdit }: { load: Load; kind: "pen
           </label>
           <label className="text-xs font-medium">
             Freight rate $
-            <input type="number" step="0.01" value={edit.rate} onChange={(e) => setEdit({ ...edit, rate: e.target.value })} className={`${inputClass} mt-0.5 block w-full`} />
+            <input
+              type="number"
+              step="0.01"
+              value={edit.rate}
+              onChange={(e) => setEdit({ ...edit, rate: e.target.value })}
+              readOnly={Boolean(load.contract_id)}
+              title={load.contract_id ? "Contract load - the price is set by the contract" : undefined}
+              className={`${inputClass} mt-0.5 block w-full ${load.contract_id ? "bg-blue-50 font-semibold text-blue-900" : ""}`}
+            />
           </label>
           <label className="col-span-2 text-xs font-medium">
             Carrier ETA
@@ -269,7 +277,8 @@ function CheckCard({ load, kind, charges, onFullEdit }: { load: Load; kind: "pen
                 void run(() =>
                   updateLoadQuick(load.id, {
                     loading_date: edit.loading_date || null,
-                    rate: edit.rate === "" ? null : Number(edit.rate),
+                    // A contract load's price is the contract's, so it isn't sent.
+                    ...(load.contract_id ? {} : { rate: edit.rate === "" ? null : Number(edit.rate) }),
                     notes: edit.notes,
                     eta_note: edit.eta_note,
                   }),

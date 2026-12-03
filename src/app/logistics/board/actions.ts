@@ -103,6 +103,25 @@ async function saveReadyInfo(supabase: SupabaseClient, id: string, formData: For
   if (error && (readyEta || pickupChanged)) throw new Error("The load was saved, but the ETAs need migration 192 run first.");
 }
 
+// Contract truck: the form's "Contract truck" box + the chosen contract. The load takes the contract's price (the form's
+// price box is locked, and this overrides it anyway). Only touched when the form carries the box (the rate-confirmation
+// import doesn't), and the columns are new (migration 193), so saving a load never depends on them.
+async function saveContractInfo(supabase: SupabaseClient, id: string, formData: FormData): Promise<void> {
+  if (formData.get("contract_present") !== "1") return;
+  const contractId = formData.get("contract_on") === "1" ? str(formData, "contract_id") : null;
+  if (!contractId) {
+    const { error } = await supabase.from("loads").update({ contract_id: null, contract_name: null }).eq("id", id);
+    if (error && formData.get("contract_on") === "1") throw new Error("The load was saved, but contracts need migration 193 run first.");
+    return;
+  }
+  const { data: contract, error: contractError } = await supabase.from("load_contracts").select("name, rate").eq("id", contractId).maybeSingle();
+  if (contractError || !contract) throw new Error("The load was saved, but that contract couldn't be found (migration 193 run?).");
+  const patch: Record<string, unknown> = { contract_id: contractId, contract_name: contract.name?.trim() || "Contract" };
+  if (contract.rate !== null && contract.rate !== undefined) patch.rate = Number(contract.rate);
+  const { error } = await supabase.from("loads").update(patch).eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
 function cleanStr(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const s = v.trim();
@@ -271,6 +290,7 @@ export async function createLoad(formData: FormData): Promise<string> {
   revalidateAll();
   if (formData.get("source_is_pickup") === "1") await saveSourceIsPickup(supabase, data.id, formData);
   await saveReadyInfo(supabase, data.id, formData);
+  await saveContractInfo(supabase, data.id, formData);
   return data.id;
 }
 
@@ -296,6 +316,7 @@ export async function updateLoad(id: string, formData: FormData) {
   revalidateAll();
   await saveSourceIsPickup(supabase, id, formData);
   await saveReadyInfo(supabase, id, formData);
+  await saveContractInfo(supabase, id, formData);
 }
 
 export async function updateLoadStatus(id: string, status: LoadStatus) {
@@ -699,6 +720,11 @@ export async function updateLoadQuick(
 ): Promise<{ ok: true } | { error: string }> {
   const supabase = await createClient();
   const clean: Record<string, unknown> = {};
+  // A contract load's price is the contract's - it can't be changed here (the column is missing before migration 193; then nothing is locked).
+  if ("rate" in patch) {
+    const { data: current } = await supabase.from("loads").select("contract_id").eq("id", id).maybeSingle();
+    if (current?.contract_id) return { error: "This is a contract load - the price is set by the contract." };
+  }
   if ("loading_date" in patch) clean.loading_date = patch.loading_date || null;
   if ("rate" in patch) clean.rate = patch.rate === null || patch.rate === undefined || !Number.isFinite(patch.rate) ? null : patch.rate;
   if ("notes" in patch) clean.notes = patch.notes?.trim() ? patch.notes.trim() : null;
