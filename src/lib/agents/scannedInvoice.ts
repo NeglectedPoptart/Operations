@@ -3,7 +3,8 @@ import { getDocumentProxy, renderPageAsImage } from "unpdf";
 import { claudeConfigured } from "./parseReply";
 
 // A carrier's invoice that is a SCAN (a picture inside a PDF, no text to read - Ro-Ca's 1501 and 1509 are). The first
-// page is drawn as a picture and Claude reads the carrier's name, the invoice number, the date, the total and every
+// pages are drawn as pictures (a long invoice runs onto page 2, with its TOTAL DUE there - 1509 does; the scanned PODs
+// follow the invoice, and are ignored) and Claude reads the carrier's name, the invoice number, the date, the total and every
 // line's price. To be trusted, the line prices must add up to the total it read - a long invoice (1501 has 18 lines)
 // is easy to drop a line from, so a read that doesn't add up is tried again with a stronger model before giving up.
 // When neither adds up, nothing is added and the sender is told to check it by hand.
@@ -34,6 +35,8 @@ const SCHEMA = {
 } as const;
 
 // The reading is tried with the fast model first, then a stronger one.
+// How many pages from the front are shown to Claude.
+const PAGES = 2;
 const MODELS = ["claude-haiku-4-5", "claude-sonnet-5-5"];
 
 export interface ScannedInvoice {
@@ -51,20 +54,20 @@ interface Reading {
   lines: { date: string | null; price: number }[];
 }
 
-async function readOnce(png: Buffer, model: string): Promise<Reading> {
+async function readOnce(pngs: Buffer[], model: string): Promise<Reading> {
   const client = new Anthropic();
   const response = await client.messages.create({
     model,
     max_tokens: 4000,
     output_config: { format: { type: "json_schema", schema: SCHEMA } },
     system:
-      "You read the first page of a freight carrier's invoice to Harvest Best Inc. Copy the figures exactly as printed. Go through the items table row by row from the first row to the last and list every single row. Never guess: if something is unreadable, return null for it.",
+      "You read a freight carrier's invoice to Harvest Best Inc. You get its first pages as pictures. A long invoice continues on the next page and ends at the TOTAL DUE line; pages after that are scanned proof-of-delivery paperwork - ignore them. Copy the figures exactly as printed. Go through the items table row by row from the first row to the last and list every single row. Never guess: if something is unreadable, return null for it.",
     messages: [
       {
         role: "user",
         content: [
-          { type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } },
-          { type: "text", text: "Read this invoice: the carrier's name, the invoice number, the invoice date, the TOTAL DUE, and every row of the table with its date and price." },
+          ...pngs.map((png) => ({ type: "image" as const, source: { type: "base64" as const, media_type: "image/png" as const, data: png.toString("base64") } })),
+          { type: "text" as const, text: "Read this invoice: the carrier's name, the invoice number, the invoice date, the TOTAL DUE (it may be on page 2), and every row of the table - across all of the invoice's pages - with its date and price." },
         ],
       },
     ],
@@ -76,17 +79,19 @@ async function readOnce(png: Buffer, model: string): Promise<Reading> {
 
 export async function readScannedInvoice(data: Buffer): Promise<ScannedInvoice | { error: string; notInvoice?: boolean }> {
   if (!claudeConfigured()) return { error: "it is a scan (a picture) and Claude isn't set up to read it" };
-  let png: Buffer;
+  const pngs: Buffer[] = [];
   try {
     const pdf = await getDocumentProxy(new Uint8Array(data));
-    png = Buffer.from(await renderPageAsImage(pdf, 1, { canvasImport: () => import("@napi-rs/canvas"), scale: 2 }));
+    for (let p = 1; p <= Math.min(PAGES, pdf.numPages); p++) {
+      pngs.push(Buffer.from(await renderPageAsImage(pdf, p, { canvasImport: () => import("@napi-rs/canvas"), scale: 1.8 })));
+    }
   } catch (err) {
     return { error: `couldn't open the scan (${err instanceof Error ? err.message : String(err)})` };
   }
   let lastError = "couldn't read the scan";
   for (const model of MODELS) {
     try {
-      const out = await readOnce(png, model);
+      const out = await readOnce(pngs, model);
       if (!out.invoice_no || out.total_due === null) return { error: "it is a scan without an invoice number and total", notInvoice: true };
       const sum = out.lines.reduce((s, l) => s + l.price, 0);
       if (out.lines.length === 0 || Math.abs(sum - out.total_due) > 0.01) {
