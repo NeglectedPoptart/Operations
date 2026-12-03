@@ -34,15 +34,16 @@ export interface StatementDeps {
 
 const STATEMENT_WORDS = /statement|aging|\bsoa\b|open invoices?|outstanding|a\/r\b/i;
 // A forwarded freight INVOICE (rather than a statement) - one carrier's own invoice PDF per file.
-const INVOICE_WORDS = /invoice/i;
+// ("Inv 10406", "PAYMENT REQUEST" and "payment status" are how carriers title them too.)
+const INVOICE_WORDS = /invoice|inv|payment|remittance/i;
 // Subjects of mail that is part of normal work, not a statement: a reply carrying the HOPS tag, or a reply to one of
 // the notices HOPS sends a carrier (new load booked, order added, charge or credit added).
 const OWN_MAIL = /\[HOPS-[0-9A-F]{6}\]|^\s*(re|fw|fwd)\s*:\s*(new load booked|order added|charge added|credit added)/i;
 // Carriers whose PDF is a single invoice, not a statement of many. It adds a line, and doesn't count as a statement check.
-const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "ROCA", "RWB"]);
+const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "RAPIDO", "ROCA", "RWB"]);
 // A scanned proof-of-delivery file sent along with an invoice ("POD_Invoice_AF271B.pdf"): no text to read, not a statement.
-const POD_FILE = /(^|[^a-z])pod([^a-z]|$)/i;
-const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Griffith, Jear, Jerue, PGTrans, Primary Freight, Profreight, Ro-Ca (invoices, typed or scanned), RWB and Vita Transport";
+const POD_FILE = /(^|[^a-z])pod([^a-z]|$)|camscanner/i;
+const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Griffith, Jear, Jerue, PGTrans, Primary Freight, Profreight, Rapido y Furioso (statements and invoices), Ro-Ca (invoices, typed or scanned), RWB and Vita Transport";
 
 // ---- reading the files -----------------------------------------------------------------------------
 
@@ -54,6 +55,8 @@ interface Source {
   csv: string;
   tsv: string;
   error?: string;
+  // Read, and it is not an invoice (a scanned BOL, say): left out of the reply instead of reported as a problem.
+  quiet?: boolean;
 }
 
 function cellText(cell: ExcelJS.Cell): string {
@@ -103,7 +106,7 @@ async function readFile(file: { fileName: string; contentType: string; data: Buf
       // A scan (a picture, no text) that isn't a signed POD: Claude reads the invoice's first page.
       if (text.replace(/s/g, "").length < 40 && !POD_FILE.test(name)) {
         const scanned = await readScannedInvoice(file.data);
-        if ("error" in scanned) return { label: name, kind: "pdf", ...blank, error: scanned.error };
+        if ("error" in scanned) return { label: name, kind: "pdf", ...blank, error: scanned.error, quiet: scanned.notInvoice };
         return { label: name, kind: "pdf", ...blank, text: scannedInvoiceAsText(scanned) };
       }
       return { label: name, kind: "pdf", ...blank, text };
@@ -274,6 +277,7 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
   for (const source of sources) {
     const isBody = source.kind === "body";
     if (!isBody && POD_FILE.test(source.label)) continue;
+    if (source.quiet) continue;
     if (source.error) {
       outcomes.push({ label: source.label, error: source.error });
       continue;

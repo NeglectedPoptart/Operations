@@ -466,6 +466,7 @@ export function parseAlimatInvoicePdfText(text: string): ParseResult {
 // Whether a PDF from a carrier that sends single invoices is a STATEMENT (many invoices, counts as checking the carrier)
 // rather than one invoice.
 export function isCarrierStatementPdf(carrier: string, text: string): boolean {
+  if (carrier === "RAPIDO") return isRapidoStatementText(text);
   return carrier === "ALIMAT" ? !isAlimatInvoiceText(text) : isFreightBillingStatement(text);
 }
 
@@ -572,6 +573,41 @@ export function parseRocaInvoicePdfText(text: string): ParseResult {
   return { rows: [{ invoice_no: invoiceNo, invoice_date: invoiceDate ? parseUsDateToIso(invoiceDate) : null, customer_po: "", amount: parseMoney(amount) }] };
 }
 
+// Rapido & Furioso Logistics LLC (QuickBooks-made PDFs). Its invoices can come several to a file (one per page - "harvest.pdf"
+// is invoices 9245, 9256 and 10122 together) or one to a file, and its STATEMENT lists every open invoice:
+//   Invoice:   Invoice details / Invoice no.: 9245 / Invoice date: 06/01/2026 / 1. Delivery ponce to fast&fresh #13633 1 $275.00 $275.00 / Total $275.00
+//   Statement: STATEMENT NO. 9803 / DATE 10/30/2026 / TOTAL DUE $740.00 / 06/01/2026 Invoice #9245: Due 06/08/2026. 275.00 275.00
+// The emails come from the carrier's accounts-payable address ("F&F AP"), so only the PDF's own text names the carrier.
+// Customer PO holds the order numbers written on the delivery lines (#13633). Amount is the invoiced amount, not the open amount.
+export const RAPIDO_NAME = /rapido\s*(?:&|and|y)?\s*furioso/i;
+export function isRapidoStatementText(text: string): boolean {
+  return /STATEMENT\s*NO\.?\s*\d+/i.test(text);
+}
+export function parseRapidoPdfText(text: string): ParseResult {
+  if (!RAPIDO_NAME.test(text)) return { rows: [], error: "This isn't a Rapido & Furioso invoice or statement." };
+  const rows: ParsedInvoiceRow[] = [];
+  if (isRapidoStatementText(text)) {
+    for (const raw of text.split(/\r?\n/)) {
+      const m = raw.trim().match(/^(\d{1,2}\/\d{1,2}\/\d{4})\s+Invoice\s*#\s*(\d+)\s*:.*?\s([\d,]+\.\d{2})\s+[\d,]+\.\d{2}$/i);
+      if (m) rows.push({ invoice_no: m[2], invoice_date: parseUsDateToIso(m[1]), customer_po: "", amount: parseMoney(m[3]) });
+    }
+    if (rows.length === 0) return { rows: [], error: "Couldn't find any invoice rows in this Rapido & Furioso statement." };
+    return { rows };
+  }
+  const seen = new Set<string>();
+  for (const part of text.split(/Invoice details/i).slice(1)) {
+    const invoiceNo = part.match(/Invoice\s*no\.?\s*:\s*(\d+)/i)?.[1];
+    const invoiceDate = part.match(/Invoice date\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4})/i)?.[1];
+    const amount = part.match(/(?<![A-Za-z])Total\s+\$?\s*([\d,]+\.\d{2})/i)?.[1];
+    if (!invoiceNo || amount === undefined || seen.has(invoiceNo)) continue;
+    seen.add(invoiceNo);
+    const refs = [...new Set([...part.matchAll(/#\s*([A-Z0-9-]*\d[A-Z0-9-]*)/gi)].map((r) => r[1]))];
+    rows.push({ invoice_no: invoiceNo, invoice_date: invoiceDate ? parseUsDateToIso(invoiceDate) : null, customer_po: refs.join(", "), amount: parseMoney(amount) });
+  }
+  if (rows.length === 0) return { rows: [], error: "Couldn't find an invoice number and Total in this Rapido & Furioso invoice." };
+  return { rows };
+}
+
 // Vita's Statement PDF. Vita sends TWO statements with the same layout: "Vita Express Transport, LLC" (the freight
 // invoices - this is the carrier called Vita in HOPS) and "Vita Cold Storage LLC" (warehouse charges, which are not
 // carrier invoices). Only the Transport one is read; the Cold Storage one is reported as not this carrier's.
@@ -649,6 +685,7 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
   ["JERUE", parseJeruePdfText],
   ["PGTRANS", parsePgtransPastedTable],
   ["PROFREIGHT", parseProfreightPdfText],
+  ["RAPIDO", parseRapidoPdfText],
   ["ROCA", parseRocaInvoicePdfText],
   ["U&P", parseUpPdfText],
   // Matched to the broker whose name starts with "RWB" (its full name is "RWB Trucking, LLC./Wintrust Bank").
@@ -659,7 +696,7 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
 ]);
 
 // Only these carriers send an actual PDF - Jear's is an emailed Excel table and PGTrans's is a spreadsheet export.
-export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "GRIFFITH", "JERUE", "PRIMARY FREIGHT", "PROFREIGHT", "ROCA", "RWB", "U&P", "VITA"]);
+export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "GRIFFITH", "JERUE", "PRIMARY FREIGHT", "PROFREIGHT", "RAPIDO", "ROCA", "RWB", "U&P", "VITA"]);
 
 // Jear also sends a separate weekly CSV export ("Weekly SOA") with its own due-date-to-invoice-date terms.
 export const CSV_CARRIERS = new Map<string, StatementParser>([["JEAR", parseJearStatementCsv]]);
@@ -677,6 +714,7 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
   ["PGTRANS", /pg[\s_-]?trans/i],
   ["PRIMARY FREIGHT", /primary[\s_-]?freight|freight[\s_-]?up/i],
   ["PROFREIGHT", /pro[\s_-]?freight/i],
+  ["RAPIDO", /rapido/i],
   ["ROCA", ROCA_NAME],
   ["RWB", /RWB\s+Trucking|(?<![A-Za-z])RWB(?![A-Za-z])/i],
   // "U & P Transport LLC" - the factoring report spells it with spaces around the ampersand.
@@ -688,6 +726,7 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
 const BROKER_NAME_ALIASES: [string, RegExp][] = [
   // Ali-Mat Logistics LLC, however the broker row spells it (Ali-Mat, Ali Mat, AliMat).
   ["ALIMAT", /^ali[s_-]?mat/i],
+  ["RAPIDO", /^rapido/i],
   ["ROCA", /^ro[\s._-]?ca(?![a-z])/i],
   ["PRIMARY FREIGHT", /^primary|freight[\s_-]?up/i],
   ["U&P", /^u\s?(?:&|and)\s?p(?![a-z])/i],

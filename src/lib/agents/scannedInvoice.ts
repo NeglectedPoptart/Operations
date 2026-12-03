@@ -31,7 +31,7 @@ export function canReadScans(): boolean {
   return claudeConfigured();
 }
 
-export async function readScannedInvoice(data: Buffer): Promise<ScannedInvoice | { error: string }> {
+export async function readScannedInvoice(data: Buffer): Promise<ScannedInvoice | { error: string; notInvoice?: boolean }> {
   if (!claudeConfigured()) return { error: "it is a scan (a picture) and Claude isn't set up to read it" };
   let png: Buffer;
   try {
@@ -61,7 +61,7 @@ export async function readScannedInvoice(data: Buffer): Promise<ScannedInvoice |
     const text = response.content.find((b) => b.type === "text");
     if (response.stop_reason === "refusal" || !text || text.type !== "text") return { error: "Claude couldn't read the scan" };
     const out = JSON.parse(text.text) as { carrier_name: string; invoice_no: string | null; invoice_date: string | null; total_due: number | null; line_prices: number[] };
-    if (!out.invoice_no || out.total_due === null) return { error: "couldn't read the invoice number and total from the scan - add it by hand" };
+    if (!out.invoice_no || out.total_due === null) return { error: "it is a scan without an invoice number and total", notInvoice: true };
     const sum = out.line_prices.reduce((s, n) => s + n, 0);
     if (out.line_prices.length === 0 || Math.abs(sum - out.total_due) > 0.01) {
       return { error: `read the scan but its lines add up to $${sum.toFixed(2)} and the total reads $${out.total_due.toFixed(2)}, so I didn't trust it - add invoice ${out.invoice_no} by hand` };
