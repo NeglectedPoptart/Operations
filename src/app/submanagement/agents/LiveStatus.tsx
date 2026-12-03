@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { AgentEvent } from "@/lib/agents/types";
 import { TICK_STATUS_KEY, type TickStatus } from "@/lib/agents/status";
@@ -69,6 +69,9 @@ export default function LiveStatus({ initialEvents, agentName }: { initialEvents
   const [now, setNow] = useState(() => Date.now());
   const [forcing, startForce] = useTransition();
   const [forceMsg, setForceMsg] = useState<string | null>(null);
+  // The destination circle that was clicked: the feed below then lists only what landed there.
+  const [picked, setPicked] = useState<string | null>(null);
+  const feedRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let alive = true;
@@ -135,7 +138,9 @@ export default function LiveStatus({ initialEvents, agentName }: { initialEvents
   const peak = Math.max(1, ...hours);
   const total24 = hours.reduce((a, b) => a + b, 0);
   const errors24 = events.filter((e) => e.kind === "error").length;
-  const feed = events.slice(0, 10);
+  const pickedLane = picked ? (LANES.find((l) => l.key === picked) ?? null) : null;
+  // Every event from the last 24 hours (the feed scrolls), or just the clicked circle's.
+  const feed = pickedLane ? events.filter((e) => laneOf(e.agent_id ? (agentName[e.agent_id] ?? "") : "", e.message)?.key === pickedLane.key) : events;
 
   let accent = "#34d399";
   let headline = "All quiet - waiting for the next check";
@@ -322,7 +327,26 @@ export default function LiveStatus({ initialEvents, agentName }: { initialEvents
           const s = laneStats.get(l.key)!;
           const y = laneY(i);
           return (
-            <g key={l.key}>
+            <g
+              key={l.key}
+              role="button"
+              tabIndex={0}
+              aria-label={`Show what is counted in ${l.label}`}
+              aria-pressed={picked === l.key}
+              style={{ cursor: "pointer", outline: "none" }}
+              onClick={() => {
+                setPicked((p) => (p === l.key ? null : l.key));
+                setTimeout(() => feedRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 50);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setPicked((p) => (p === l.key ? null : l.key));
+                }
+              }}
+            >
+              <rect x={LANE_X - 30} y={y - 30} width="250" height="60" fill="transparent" />
+              {picked === l.key && <circle cx={LANE_X} cy={y} r="33" fill="none" stroke={l.color} strokeWidth="2" strokeDasharray="4 4" />}
               {s.fresh && <circle cx={LANE_X} cy={y} r="26" fill="none" stroke={l.color} strokeWidth="2" className="hops-ping" />}
               <circle cx={LANE_X} cy={y} r="26" fill="#0f1b33" stroke={s.fresh ? l.color : s.count > 0 ? `${l.color}99` : "#334155"} strokeWidth={s.fresh ? 3 : 2} filter={s.fresh ? "url(#hops-glow)" : undefined} />
               <text x={LANE_X} y={y + 5} textAnchor="middle" fontSize="15" fontWeight="800" fill={s.count > 0 ? l.color : "#64748b"}>
@@ -370,12 +394,29 @@ export default function LiveStatus({ initialEvents, agentName }: { initialEvents
       </div>
 
       {/* live feed */}
-      <div className="mt-3">
-        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Live feed</p>
+      <div className="mt-3" ref={feedRef}>
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            {pickedLane ? (
+              <>
+                <span style={{ color: pickedLane.color }}>{pickedLane.label}</span> · {feed.length} in the last 24h
+              </>
+            ) : (
+              <>Live feed · last 24h ({feed.length})</>
+            )}
+          </p>
+          {pickedLane ? (
+            <button type="button" onClick={() => setPicked(null)} className="rounded border border-white/20 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-white/10">
+              Show everything
+            </button>
+          ) : (
+            <span className="text-[11px] text-slate-500">Click a circle above to see what is counted in it</span>
+          )}
+        </div>
         {feed.length === 0 ? (
-          <p className="text-xs text-slate-500">Nothing yet.</p>
+          <p className="text-xs text-slate-500">{pickedLane ? `Nothing in ${pickedLane.label} in the last 24 hours.` : "Nothing yet."}</p>
         ) : (
-          <ul className="space-y-1 text-xs">
+          <ul className="max-h-80 space-y-1 overflow-y-auto pr-2 text-xs">
             {feed.map((e) => {
               const agent = e.agent_id ? (agentName[e.agent_id] ?? "Agent") : "";
               const lane = laneOf(agent, e.message);

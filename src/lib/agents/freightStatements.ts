@@ -19,6 +19,7 @@ import { mergeInvoices } from "@/lib/invoiceImport";
 import type { ParsedInvoiceRow, ParseResult } from "@/lib/invoicingParse";
 import { SUPREME_EMAIL } from "@/lib/roles";
 import { agentMailbox, listInboxSince, listStatementAttachments, markRead, sendEmail, type InboxMessage } from "./graph";
+import { readScannedInvoice, scannedInvoiceAsText } from "./scannedInvoice";
 import type { Agent } from "./types";
 
 // The Freight Statements agent. A carrier's statement (PDF, Excel, CSV, or Jear's table pasted in the email)
@@ -38,10 +39,10 @@ const INVOICE_WORDS = /invoice/i;
 // the notices HOPS sends a carrier (new load booked, order added, charge or credit added).
 const OWN_MAIL = /\[HOPS-[0-9A-F]{6}\]|^\s*(re|fw|fwd)\s*:\s*(new load booked|order added|charge added|credit added)/i;
 // Carriers whose PDF is a single invoice, not a statement of many. It adds a line, and doesn't count as a statement check.
-const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "RWB"]);
+const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "ROCA", "RWB"]);
 // A scanned proof-of-delivery file sent along with an invoice ("POD_Invoice_AF271B.pdf"): no text to read, not a statement.
 const POD_FILE = /(^|[^a-z])pod([^a-z]|$)/i;
-const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Griffith, Jear, Jerue, PGTrans, Primary Freight, Profreight, RWB and Vita Transport";
+const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Griffith, Jear, Jerue, PGTrans, Primary Freight, Profreight, Ro-Ca (invoices, typed or scanned), RWB and Vita Transport";
 
 // ---- reading the files -----------------------------------------------------------------------------
 
@@ -99,6 +100,12 @@ async function readFile(file: { fileName: string; contentType: string; data: Buf
     if (/\.pdf$/i.test(name) || /pdf/i.test(file.contentType)) {
       const pdf = await getDocumentProxy(new Uint8Array(file.data));
       const { text } = await extractText(pdf, { mergePages: true });
+      // A scan (a picture, no text) that isn't a signed POD: Claude reads the invoice's first page.
+      if (text.replace(/s/g, "").length < 40 && !POD_FILE.test(name)) {
+        const scanned = await readScannedInvoice(file.data);
+        if ("error" in scanned) return { label: name, kind: "pdf", ...blank, error: scanned.error };
+        return { label: name, kind: "pdf", ...blank, text: scannedInvoiceAsText(scanned) };
+      }
       return { label: name, kind: "pdf", ...blank, text };
     }
     if (/\.xlsx$/i.test(name)) {

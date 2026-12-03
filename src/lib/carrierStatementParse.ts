@@ -557,6 +557,21 @@ export function parseAfninInvoicePdfText(text: string): ParseResult {
   };
 }
 
+// Ro-Ca Carriers, LLC's own invoice PDF (one invoice per file; the same invoice is sometimes a scan with the signed
+// PODs behind it - the Freight Statements agent turns a scan into this same labelled text first). unpdf reads a typed one as:
+//   INVOICE # 1484 / address, Roca.carriers21@gmail.com / BILL TO: HARVEST BEST INC / ... DATE: PRICE rows /
+//   TOTAL DUE $1,265.00 / ... Date : 10/5/2026
+// Only a Ro-Ca invoice: this parser also gets tried on files that name no carrier.
+export const ROCA_NAME = /ro[\s._-]?ca[\s._-]?carriers/i;
+export function parseRocaInvoicePdfText(text: string): ParseResult {
+  if (!ROCA_NAME.test(text)) return { rows: [], error: "This isn't a Ro-Ca invoice." };
+  const invoiceNo = text.match(/INVOICE\s*#\s*:?\s*(\d+)/i)?.[1];
+  const invoiceDate = text.match(/(?<![A-Za-z])Date\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4})/i)?.[1];
+  const amount = text.match(/TOTAL\s*DUE\s*:?\s*\$?\s*([\d,]+(?:\.\d{2})?)/i)?.[1];
+  if (!invoiceNo || amount === undefined) return { rows: [], error: "Couldn't find an invoice number and TOTAL DUE in this Ro-Ca invoice." };
+  return { rows: [{ invoice_no: invoiceNo, invoice_date: invoiceDate ? parseUsDateToIso(invoiceDate) : null, customer_po: "", amount: parseMoney(amount) }] };
+}
+
 // Vita's Statement PDF. Vita sends TWO statements with the same layout: "Vita Express Transport, LLC" (the freight
 // invoices - this is the carrier called Vita in HOPS) and "Vita Cold Storage LLC" (warehouse charges, which are not
 // carrier invoices). Only the Transport one is read; the Cold Storage one is reported as not this carrier's.
@@ -634,6 +649,7 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
   ["JERUE", parseJeruePdfText],
   ["PGTRANS", parsePgtransPastedTable],
   ["PROFREIGHT", parseProfreightPdfText],
+  ["ROCA", parseRocaInvoicePdfText],
   ["U&P", parseUpPdfText],
   // Matched to the broker whose name starts with "RWB" (its full name is "RWB Trucking, LLC./Wintrust Bank").
   ["RWB", parseFreightBillingPdfText],
@@ -643,7 +659,7 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
 ]);
 
 // Only these carriers send an actual PDF - Jear's is an emailed Excel table and PGTrans's is a spreadsheet export.
-export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "GRIFFITH", "JERUE", "PRIMARY FREIGHT", "PROFREIGHT", "RWB", "U&P", "VITA"]);
+export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "GRIFFITH", "JERUE", "PRIMARY FREIGHT", "PROFREIGHT", "ROCA", "RWB", "U&P", "VITA"]);
 
 // Jear also sends a separate weekly CSV export ("Weekly SOA") with its own due-date-to-invoice-date terms.
 export const CSV_CARRIERS = new Map<string, StatementParser>([["JEAR", parseJearStatementCsv]]);
@@ -661,6 +677,7 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
   ["PGTRANS", /pg[\s_-]?trans/i],
   ["PRIMARY FREIGHT", /primary[\s_-]?freight|freight[\s_-]?up/i],
   ["PROFREIGHT", /pro[\s_-]?freight/i],
+  ["ROCA", ROCA_NAME],
   ["RWB", /RWB\s+Trucking|(?<![A-Za-z])RWB(?![A-Za-z])/i],
   // "U & P Transport LLC" - the factoring report spells it with spaces around the ampersand.
   ["U&P", /(?<![A-Za-z])U\s?(?:&|and)\s?P(?![A-Za-z])/],
@@ -671,6 +688,7 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
 const BROKER_NAME_ALIASES: [string, RegExp][] = [
   // Ali-Mat Logistics LLC, however the broker row spells it (Ali-Mat, Ali Mat, AliMat).
   ["ALIMAT", /^ali[s_-]?mat/i],
+  ["ROCA", /^ro[\s._-]?ca(?![a-z])/i],
   ["PRIMARY FREIGHT", /^primary|freight[\s_-]?up/i],
   ["U&P", /^u\s?(?:&|and)\s?p(?![a-z])/i],
 ];
