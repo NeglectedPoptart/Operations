@@ -81,6 +81,28 @@ async function saveSourceIsPickup(supabase: SupabaseClient, id: string, formData
   if (error && vendorBuy) throw new Error("The load was saved, but 'Buying from vendors' needs migration 176 run first.");
 }
 
+// The load form's "Ready to load" box, the "ready ETA" (when it will be ready, if it isn't) and the carrier's ETA to the
+// pickup. Only touched when the form carries the ready box (the rate-confirmation import doesn't). The ETAs are new
+// columns (migration 192), so saving a load never depends on them: they are only written - and only complain - when used.
+async function saveReadyInfo(supabase: SupabaseClient, id: string, formData: FormData): Promise<void> {
+  if (formData.get("ready_present") !== "1") return;
+  const ready = formData.get("ready_to_load") === "1";
+  const { error: readyError } = await supabase.from("loads").update({ ready_to_load: ready }).eq("id", id);
+  if (readyError) throw new Error(readyError.message);
+  const readyEta = ready ? null : str(formData, "ready_eta");
+  const pickupEta = str(formData, "pickup_eta");
+  const { data: current } = await supabase.from("loads").select("pickup_eta").eq("id", id).maybeSingle();
+  const pickupChanged = (current?.pickup_eta ?? null) !== pickupEta;
+  const patch: Record<string, unknown> = { ready_eta: readyEta };
+  if (pickupChanged) {
+    patch.pickup_eta = pickupEta;
+    patch.pickup_eta_updated_at = pickupEta ? new Date().toISOString() : null;
+    patch.pickup_eta_updated_by = pickupEta ? "Harvest Best" : null;
+  }
+  const { error } = await supabase.from("loads").update(patch).eq("id", id);
+  if (error && (readyEta || pickupChanged)) throw new Error("The load was saved, but the ETAs need migration 192 run first.");
+}
+
 function cleanStr(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const s = v.trim();
@@ -248,6 +270,7 @@ export async function createLoad(formData: FormData): Promise<string> {
   if (fields.broker_id) after(() => notifyCarrierNewLoad(data.id));
   revalidateAll();
   if (formData.get("source_is_pickup") === "1") await saveSourceIsPickup(supabase, data.id, formData);
+  await saveReadyInfo(supabase, data.id, formData);
   return data.id;
 }
 
@@ -272,6 +295,7 @@ export async function updateLoad(id: string, formData: FormData) {
   if (fields.broker_id && fields.broker_id !== (before?.broker_id ?? null)) after(() => notifyCarrierNewLoad(id));
   revalidateAll();
   await saveSourceIsPickup(supabase, id, formData);
+  await saveReadyInfo(supabase, id, formData);
 }
 
 export async function updateLoadStatus(id: string, status: LoadStatus) {
@@ -574,6 +598,8 @@ export async function updateLoadReady(id: string, readyToLoad: boolean) {
   const supabase = await createClient();
   const { error } = await supabase.from("loads").update({ ready_to_load: readyToLoad }).eq("id", id);
   if (error) throw new Error(error.message);
+  // Ready now: the "ready ETA" no longer applies (ignored if migration 192 isn't run yet).
+  if (readyToLoad) await supabase.from("loads").update({ ready_eta: null }).eq("id", id);
   revalidateAll();
 }
 

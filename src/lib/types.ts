@@ -152,6 +152,11 @@ export interface Load {
   rate_confirmed_amount?: number | null;
   eta_updated_at?: string | null;
   eta_updated_by?: string | null;
+  // Before the truck is On the Road (migration 192): when the load will be ready, and when the carrier's truck gets to the pickup.
+  ready_eta?: string | null;
+  pickup_eta?: string | null;
+  pickup_eta_updated_at?: string | null;
+  pickup_eta_updated_by?: string | null;
   pod_submitted_at?: string | null;
   pod_rejected_note?: string | null;
   created_at: string;

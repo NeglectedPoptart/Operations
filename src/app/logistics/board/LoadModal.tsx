@@ -314,6 +314,22 @@ export default function LoadModal({
             </span>
           </label>
 
+          <div className="col-span-2 grid gap-2 rounded-md border border-black/10 p-3 dark:border-white/10 sm:col-span-4 sm:grid-cols-3">
+            <input type="hidden" name="ready_present" value="1" />
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="checkbox" name="ready_to_load" value="1" defaultChecked={load?.ready_to_load ?? false} className="h-4 w-4" />
+              Ready to load
+            </label>
+            <div>
+              <label className={label}>Ready ETA (if not ready yet)</label>
+              <input name="ready_eta" defaultValue={load?.ready_eta ?? ""} placeholder="e.g. Thu 2pm" className={field} />
+            </div>
+            <div>
+              <label className={label}>Carrier ETA to the pickup</label>
+              <input name="pickup_eta" defaultValue={load?.pickup_eta ?? ""} placeholder="The carrier can enter this themselves" className={field} />
+            </div>
+          </div>
+
           <PickupsEditor pickups={pickups} onChange={setPickups} />
 
           <StopsEditor
@@ -328,7 +344,7 @@ export default function LoadModal({
             <textarea name="notes" defaultValue={load?.notes ?? ""} rows={2} className={field} />
           </div>
           <div className="col-span-2 sm:col-span-4">
-            <label className={label}>ETA / Location Update</label>
+            <label className={label}>Delivery ETA / Location Update (once on the road)</label>
             <textarea name="eta_note" defaultValue={load?.eta_note ?? ""} rows={2} className={field} />
           </div>
 

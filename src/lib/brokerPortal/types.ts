@@ -55,6 +55,11 @@ export interface PortalLoad {
   etaNote: string | null;
   etaUpdatedAt: string | null;
   etaUpdatedBy: string | null;
+  // Before pickup: when Harvest Best says the load will be ready, and the carrier's own ETA to the pickup.
+  readyEta: string | null;
+  pickupEta: string | null;
+  pickupEtaUpdatedAt: string | null;
+  pickupEtaUpdatedBy: string | null;
   signedAt: string | null;
   signedBy: string | null;
   rateConfirmedAt: string | null;

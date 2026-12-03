@@ -16,6 +16,59 @@ import { RejectionBanner } from "./RejectionPanel";
 import { LOAD_STATUSES, type Load, type LoadStatus } from "@/lib/types";
 import LoadSummary from "@/components/LoadSummary";
 
+// The ETA tiles on a load: before pickup, when it will be ready (if it isn't) and the carrier's ETA to the pickup; once
+// the load is On the Road the same spot becomes the Delivery ETA.
+function EtaTiles({ load, compact }: { load: Load; compact?: boolean }) {
+  const size = compact ? "px-2 py-0.5 text-xs" : "px-2.5 py-2 text-sm";
+  const set = compact ? "bg-blue-100 font-semibold text-blue-950 dark:bg-blue-900/40 dark:text-blue-100" : "border-l-4 border-blue-600 bg-blue-100 text-base font-semibold text-blue-950 dark:bg-blue-900/40 dark:text-blue-100";
+  const missing = "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300";
+  const tag = "text-xs font-bold uppercase text-blue-700 dark:text-blue-300";
+  const tiles: React.ReactNode[] = [];
+  if (load.status === "pending_to_load") {
+    if (!load.ready_to_load) {
+      tiles.push(
+        load.ready_eta?.trim() ? (
+          <p key="ready" className={`rounded ${size} bg-amber-100 font-semibold text-amber-900 dark:bg-amber-900/40 dark:text-amber-200`}>
+            <span className="text-xs font-bold uppercase">🕐 Ready ETA</span> {load.ready_eta}
+          </p>
+        ) : (
+          <p key="ready" className={`rounded ${size} ${missing}`}>
+            <b>⚠ Not ready - no ready ETA yet</b>
+          </p>
+        ),
+      );
+    }
+    if (load.broker_id) {
+      tiles.push(
+        load.pickup_eta?.trim() ? (
+          <p key="pickup" className={`rounded ${size} ${set}`}>
+            <span className={tag}>🚛 Carrier ETA to load</span> {load.pickup_eta}
+            {load.pickup_eta_updated_by ? <span className="ml-1 text-xs font-normal opacity-70">· {load.pickup_eta_updated_by}</span> : null}
+          </p>
+        ) : (
+          <p key="pickup" className={`rounded ${size} bg-black/5 text-black/60 dark:bg-white/10 dark:text-white/60`}>
+            No carrier ETA to load yet
+          </p>
+        ),
+      );
+    }
+  } else if (load.status === "on_the_road") {
+    tiles.push(
+      load.eta_note?.trim() ? (
+        <p key="delivery" className={`rounded ${size} ${set}`}>
+          <span className={tag}>🚚 Delivery ETA</span> {load.eta_note}
+        </p>
+      ) : (
+        <p key="delivery" className={`rounded ${size} ${missing}`}>
+          <b>⚠ No delivery ETA yet</b>
+        </p>
+      ),
+    );
+  }
+  if (tiles.length === 0) return null;
+  return <div className={`flex flex-wrap gap-1.5 ${compact ? "mt-1" : "mt-2"}`}>{tiles}</div>;
+}
+
 export default function LoadCard({
   load,
   onEdit,
@@ -127,6 +180,7 @@ export default function LoadCard({
               </div>
             ))}
             <LoadSummary load={load} dateFirst={dateFirst} compact chargeTotal={chargeTotal} />
+            <EtaTiles load={load} compact />
             {unsignedWhenDelivered && (
               <p className="mt-1 inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800" title="Delivered, but the carrier hasn't signed the rate confirmation yet - it stays on their Broker Pending List until they do">
                 ⚠ Delivered - rate con not signed yet
@@ -176,23 +230,7 @@ export default function LoadCard({
       ))}
       <LoadSummary load={load} dateFirst={dateFirst} chargeTotal={chargeTotal} stopActions={(stop) => <StopPodControls stop={stop} loadId={load.id} />} />
 
-      {load.status === "on_the_road" && (
-        <p
-          className={`mt-2 rounded px-2.5 py-2 ${
-            load.eta_note?.trim()
-              ? "border-l-4 border-blue-600 bg-blue-100 text-base font-semibold text-blue-950 dark:bg-blue-900/40 dark:text-blue-100"
-              : "bg-red-50 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-300"
-          }`}
-        >
-          {load.eta_note?.trim() ? (
-            <>
-              <span className="text-xs font-bold uppercase text-blue-700 dark:text-blue-300">🚚 Carrier ETA</span> {load.eta_note}
-            </>
-          ) : (
-            <b>⚠ No carrier ETA yet</b>
-          )}
-        </p>
-      )}
+      <EtaTiles load={load} />
 
       <div className="mt-2">
         <LoadClaimCharges

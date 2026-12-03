@@ -36,7 +36,8 @@ function openTasks(l: PortalLoad): string[] {
   if (l.rateConSent && !l.signedAt && l.rateCons.length > 0) tasks.push("Sign the rate confirmation");
   if (l.rate !== null && !rateIsConfirmed(l)) tasks.push(l.rateConfirmedAt ? "Confirm the new rate" : "Confirm the rate");
   if (l.status === "complete") return tasks;
-  if (l.status === "on_the_road" && !(l.etaNote ?? "").trim()) tasks.push("Add an ETA");
+  if (l.status === "on_the_road" && !(l.etaNote ?? "").trim()) tasks.push("Add the delivery ETA");
+  if (l.status === "pending_to_load" && l.rateConSent && !(l.pickupEta ?? "").trim()) tasks.push("Add your ETA to the pickup");
   if (l.podRejectedNote) tasks.push("Upload the POD again");
   return tasks;
 }
@@ -419,24 +420,32 @@ function LoadTile({ load: l, readOnly, onSign, onMessage }: { load: PortalLoad; 
         </Check>
 
         {/* ETA */}
-        {l.status !== "complete" && (
-          <Check done={Boolean((l.etaNote ?? "").trim())}>
-            <p className="font-semibold">ETA</p>
-            {(l.etaNote ?? "").trim() ? (
-              <p className="text-black/70 dark:text-white/70">
-                {l.etaNote}
-                {l.etaUpdatedBy ? ` · entered by ${l.etaUpdatedBy} ${when(l.etaUpdatedAt)}` : ""}
-              </p>
-            ) : (
-              <p className="text-black/60 dark:text-white/60">{l.status === "on_the_road" ? "No ETA yet." : "Add an ETA once the truck is on the road."}</p>
-            )}
-            {l.status === "on_the_road" && (
+        {l.status !== "complete" && (() => {
+          // Before the truck is on the road this is the ETA to the pickup; once it is On the Road it becomes the delivery ETA.
+          const pickupPhase = l.status === "pending_to_load";
+          const etaText = (pickupPhase ? l.pickupEta : l.etaNote) ?? "";
+          const etaBy = pickupPhase ? l.pickupEtaUpdatedBy : l.etaUpdatedBy;
+          const etaAt = pickupPhase ? l.pickupEtaUpdatedAt : l.etaUpdatedAt;
+          return (
+            <Check done={Boolean(etaText.trim())}>
+              <p className="font-semibold">{pickupPhase ? "ETA to the pickup" : "Delivery ETA"}</p>
+              {pickupPhase && !l.ready && l.readyEta?.trim() && (
+                <p className="text-amber-700 dark:text-amber-300">Harvest Best says the load will be ready: {l.readyEta}</p>
+              )}
+              {etaText.trim() ? (
+                <p className="text-black/70 dark:text-white/70">
+                  {etaText}
+                  {etaBy ? ` · entered by ${etaBy} ${when(etaAt)}` : ""}
+                </p>
+              ) : (
+                <p className="text-black/60 dark:text-white/60">{pickupPhase ? "No ETA to the pickup yet." : "No delivery ETA yet."}</p>
+              )}
               <button className={`${btnLight} mt-1.5`} disabled={readOnly} onClick={() => setPanel(panel === "eta" ? null : "eta")}>
-                {(l.etaNote ?? "").trim() ? "Update ETA" : "Add ETA"}
+                {etaText.trim() ? "Update ETA" : pickupPhase ? "Add ETA to the pickup" : "Add delivery ETA"}
               </button>
-            )}
-          </Check>
-        )}
+            </Check>
+          );
+        })()}
 
         {/* POD */}
         <Check done={l.status === "complete"}>
@@ -471,7 +480,7 @@ function LoadTile({ load: l, readOnly, onSign, onMessage }: { load: PortalLoad; 
 
       {readOnly && <StaffActions load={l} onMessage={onMessage} />}
 
-      {panel === "eta" && <EtaForm loadId={l.id} onClose={() => setPanel(null)} run={run} busy={busy} />}
+      {panel === "eta" && <EtaForm loadId={l.id} pickup={l.status === "pending_to_load"} onClose={() => setPanel(null)} run={run} busy={busy} />}
       {panel === "pod" && <PodForm loadId={l.id} onClose={() => setPanel(null)} run={run} busy={busy} />}
 
       {/* Charges */}
@@ -496,13 +505,13 @@ function LoadTile({ load: l, readOnly, onSign, onMessage }: { load: PortalLoad; 
 
 type Run = (fn: () => Promise<{ ok: true; message?: string } | { error: string }>, after?: () => void) => Promise<void>;
 
-function EtaForm({ loadId, onClose, run, busy }: { loadId: string; onClose: () => void; run: Run; busy: boolean }) {
+function EtaForm({ loadId, pickup, onClose, run, busy }: { loadId: string; pickup: boolean; onClose: () => void; run: Run; busy: boolean }) {
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
   const [note, setNote] = useState("");
   return (
     <div className="space-y-2 rounded-lg border border-black/15 p-3 dark:border-white/15">
-      <p className="text-sm font-semibold">When will the truck arrive?</p>
+      <p className="text-sm font-semibold">{pickup ? "When will the truck get to the pickup?" : "When will the truck arrive for delivery?"}</p>
       <div className="grid gap-2 sm:grid-cols-3">
         <input type="date" className={field} value={date} onChange={(e) => setDate(e.target.value)} />
         <input type="time" className={field} value={time} onChange={(e) => setTime(e.target.value)} />

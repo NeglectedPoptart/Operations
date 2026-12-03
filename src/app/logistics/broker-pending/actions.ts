@@ -180,9 +180,20 @@ export async function saveEta(input: { loadId: string; date: string; time: strin
   if (load.status === "complete") return { error: "This load is already complete." };
   const text = etaText(input.date, input.time, input.note.slice(0, 300));
   if (!text) return { error: "Pick the date and time of the ETA, or type where the truck is." };
+  const by = who.broker.email.split("@")[0];
+  // Not picked up yet: this is the ETA to the pickup. Once the load is On the Road it is the delivery ETA.
+  if (load.status === "pending_to_load") {
+    const { error: pickupError } = await admin
+      .from("loads")
+      .update({ pickup_eta: `${text} (carrier portal)`, pickup_eta_updated_at: new Date().toISOString(), pickup_eta_updated_by: by })
+      .eq("id", load.id);
+    if (pickupError) return { error: "Couldn't save the ETA - please try again in a minute." };
+    refresh();
+    return { ok: true };
+  }
   const { error } = await admin
     .from("loads")
-    .update({ eta_note: `${text} (carrier portal)`, eta_updated_at: new Date().toISOString(), eta_updated_by: who.broker.email.split("@")[0] })
+    .update({ eta_note: `${text} (carrier portal)`, eta_updated_at: new Date().toISOString(), eta_updated_by: by })
     .eq("id", load.id);
   if (error) return { error: error.message };
   // Same as an ETA answered by email: the customer hears about it (if that agent is on).
