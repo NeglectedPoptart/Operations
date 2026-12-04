@@ -40,7 +40,7 @@ async function guarded(fn: (ctx: NonNullable<Awaited<ReturnType<typeof allowed>>
 
 const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 
-export function cleanTags(tags: string[]): string[] {
+function cleanTags(tags: string[]): string[] {
   return [...new Set(tags.map((t) => t.trim()).filter(Boolean))];
 }
 
