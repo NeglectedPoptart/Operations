@@ -34,6 +34,9 @@ function nowLocalInput(): string {
   return d.toISOString().slice(0, 16);
 }
 
+// Every inspection starts with this many sample boxes; the inspector can add more.
+const START_SAMPLES = 6;
+
 export default function NewInspectionClient({
   plans,
   fieldOptions,
@@ -82,7 +85,7 @@ export default function NewInspectionClient({
   function resetForPlan(next: QcPlan | null) {
     const cfg = next?.config;
     setCounts({});
-    setSamples(Array.from({ length: cfg?.sampleCount ?? 0 }, () => ({})));
+    setSamples(Array.from({ length: cfg && cfg.sampleFields.length > 0 ? START_SAMPLES : 0 }, () => ({})));
     setSampleSize(cfg?.defaultSampleSize ? String(cfg.defaultSampleSize) : "");
     setNotes1("");
     setNotes2("");
@@ -431,6 +434,22 @@ export default function NewInspectionClient({
             </section>
           ))}
           </div>
+          {config.sampleFields.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setSamples((prev) => [...prev, {}])}
+                className="rounded-md border-2 border-dashed border-black/30 px-4 py-3 text-base font-semibold hover:bg-black/5 dark:border-white/30 dark:hover:bg-white/10"
+              >
+                + Add another sample box
+              </button>
+              {samples.length > START_SAMPLES && (
+                <button type="button" onClick={() => setSamples((prev) => prev.slice(0, -1))} className="text-sm text-red-600 hover:underline">
+                  Remove last box (Sample {samples.length})
+                </button>
+              )}
+            </div>
+          )}
 
           <section className="space-y-3 rounded-lg border border-black/10 p-4 dark:border-white/10">
             <h2 className="text-lg font-bold">Photos</h2>

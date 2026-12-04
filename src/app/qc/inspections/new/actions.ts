@@ -62,7 +62,9 @@ export async function submitInspection(input: SubmitInspectionInput): Promise<{ 
     count: Math.max(0, Math.round(Number(input.defectCounts[d.key]) || 0)),
   }));
 
-  const samples = input.samples.slice(0, config.sampleCount).map((s) => {
+  // Every inspection starts with 6 sample boxes and the inspector can add as many more as needed; a box left completely
+  // blank is simply not saved.
+  const samples = input.samples.slice(0, 200).map((s) => {
     const clean: Record<string, string | number | null> = {};
     for (const f of config.sampleFields) {
       const raw = s[f.key];
@@ -71,7 +73,7 @@ export async function submitInspection(input: SubmitInspectionInput): Promise<{ 
       else clean[f.key] = String(raw);
     }
     return clean;
-  });
+  }).filter((s) => Object.values(s).some((v) => v !== null));
 
   const inspectionTime = new Date(input.inspectionTime);
   if (Number.isNaN(inspectionTime.getTime())) throw new Error("Enter a valid inspection time.");
