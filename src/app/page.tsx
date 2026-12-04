@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { AR_AGING_BUCKETS, arAgingBucket } from "@/lib/arAging";
 import { currentWeekStart, prevWeekStart, todayISO } from "@/lib/dates";
@@ -96,7 +97,13 @@ function PasBreakdownBar({
   );
 }
 
+// Opening HOPS lands on the Dashboard. (The old Home page below is kept for reference but is no longer shown.)
 export default function HomePage() {
+  redirect("/dashboard");
+}
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+function OldHome() {
   return HOME_UNDER_CONSTRUCTION ? <HomeUnderConstruction /> : <HomeDashboard />;
 }
 
