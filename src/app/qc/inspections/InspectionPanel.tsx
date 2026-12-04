@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import SamplesEditor from "./SamplesEditor";
 import WhatsappShareButton from "@/components/WhatsappShare";
 import { createClient } from "@/lib/supabase/client";
 import { resizeImage } from "@/lib/imageResize";
@@ -243,6 +244,8 @@ export default function InspectionPanel({
           {detail.notes2 && <p className="text-black/70 dark:text-white/70">{detail.notes2}</p>}
         </div>
       )}
+
+      <SamplesEditor inspectionId={inspectionId} />
 
       <div className="flex flex-wrap items-center gap-3">
         <input ref={photoInput} type="file" accept="image/*" multiple onChange={(e) => addPhotos(e.target.files)} className="hidden" />

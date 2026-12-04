@@ -6,7 +6,7 @@ import { graphConfigured, sendEmail } from "@/lib/agents/graph";
 import { buildReportForInspection, buildReportsForInspections } from "@/lib/qcReportData";
 import { groupReportSubject, reportSubject } from "@/lib/qcEmailSubject";
 import { buildWhatsappText } from "@/lib/qcWhatsapp";
-import { defectTotals, percentText, type QcLotInspection, type QcLotPhoto } from "@/lib/qcPlans";
+import { defectTotals, percentText, type PlanConfig, type QcLotInspection, type QcLotPhoto } from "@/lib/qcPlans";
 
 export interface InspectionDetail {
   planName: string;
@@ -221,4 +221,44 @@ export async function emailGroupReports(
   await supabase.from("qc_inspections").update({ mail: true }).in("lot_inspection_id", ids);
   revalidatePath("/qc/inspections");
   return { ok: true, sentTo: to };
+}
+
+// ---- samples on a saved inspection: look at them, fix them, add more boxes ---------------------------------------
+
+export interface InspectionSamples {
+  fields: PlanConfig["sampleFields"];
+  samples: Record<string, string>[];
+}
+
+export async function getInspectionSamples(id: string): Promise<InspectionSamples | null> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("qc_lot_inspections").select("plan_snapshot, samples").eq("id", id).maybeSingle();
+  if (!data) return null;
+  const fields = ((data.plan_snapshot as QcLotInspection["plan_snapshot"] | null)?.config?.sampleFields ?? []) as InspectionSamples["fields"];
+  const samples = ((data.samples as Record<string, string | number | null>[] | null) ?? []).map((s) => Object.fromEntries(fields.map((f) => [f.key, s[f.key] === null || s[f.key] === undefined ? "" : String(s[f.key])])));
+  return { fields, samples };
+}
+
+export async function saveInspectionSamples(id: string, samples: Record<string, string>[]): Promise<{ error: string } | { ok: true }> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("qc_lot_inspections").select("plan_snapshot").eq("id", id).maybeSingle();
+  if (!data) return { error: "That inspection wasn't found." };
+  const fields = ((data.plan_snapshot as QcLotInspection["plan_snapshot"] | null)?.config?.sampleFields ?? []) as InspectionSamples["fields"];
+  const clean = samples
+    .slice(0, 200)
+    .map((s) => {
+      const out: Record<string, string | number | null> = {};
+      for (const f of fields) {
+        const raw = s[f.key];
+        if (raw === null || raw === undefined || String(raw).trim() === "") out[f.key] = null;
+        else if (f.type === "number") out[f.key] = Number.isFinite(Number(raw)) ? Number(raw) : null;
+        else out[f.key] = String(raw);
+      }
+      return out;
+    })
+    .filter((s) => Object.values(s).some((v) => v !== null));
+  const { error } = await supabase.from("qc_lot_inspections").update({ samples: clean }).eq("id", id);
+  if (error) return { error: error.message };
+  revalidatePath("/qc/inspections");
+  return { ok: true };
 }
