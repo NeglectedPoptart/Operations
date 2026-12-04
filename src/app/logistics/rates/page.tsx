@@ -6,6 +6,7 @@ import type { Broker, BrokerRateEntry, Lane, RateSubmission } from "@/lib/types"
 import RatesTabs from "./RatesTabs";
 import RouteAveragesTable from "./RouteAveragesTable";
 import BrokerTrackerClient from "./BrokerTrackerClient";
+import LocalFreightClient, { type LocalFreightCost } from "./LocalFreightClient";
 import BrokerOrdersPopout, { type BrokerOrderLoad } from "../BrokerOrdersPopout";
 
 export const dynamic = "force-dynamic";
@@ -77,6 +78,9 @@ export default async function RatesPage() {
   // also needs to show/manage non-OTR brokers in its own Manage panel.
   const otrBrokers = brokers.filter((b) => b.category === "otr");
 
+  // Local freight prices. Read on its own (not in the query above) so the page still opens before migration 194 is run.
+  const localCostsRes = await supabase.from("local_freight_costs").select("broker_id, truck_type, price, no_truck, updated_by, updated_at");
+
   const bookedStats = computeBookedStatsByLane(
     (loadsRes.data ?? []) as unknown as {
       source: string | null;
@@ -103,6 +107,15 @@ export default async function RatesPage() {
           currentWeekStart={currWeek}
           prevWeekStart={prevWeek}
         />
+      }
+      localFreight={
+        summaryOnly ? undefined : (
+          <LocalFreightClient
+            carriers={brokers.filter((b) => b.category === "local" && b.active).map((b) => ({ id: b.id, name: b.name }))}
+            costs={(localCostsRes.data ?? []) as LocalFreightCost[]}
+            setupMissing={Boolean(localCostsRes.error)}
+          />
+        )
       }
       brokerTracker={
         summaryOnly ? undefined : (

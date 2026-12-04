@@ -251,3 +251,48 @@ export async function requestLaneRates(laneIds: string[], brokerIds: string[], n
   result.sent.sort();
   return result;
 }
+
+// ---- Local freight: what each local carrier charges per truck size (typed in by the buyer, for our records) ----
+
+export type LocalTruckType = "bobtail" | "med" | "semi";
+const LOCAL_TRUCKS: LocalTruckType[] = ["bobtail", "med", "semi"];
+
+// One cell: a price, or "no truck" (the carrier doesn't have that truck), or both cleared. Every change is also logged.
+export async function saveLocalFreightCost(brokerId: string, truckType: LocalTruckType, price: number | null, noTruck: boolean) {
+  if (!LOCAL_TRUCKS.includes(truckType)) throw new Error("Unknown truck size.");
+  if (price !== null && (!Number.isFinite(price) || price < 0)) throw new Error("Enter a price of zero or more.");
+  const supabase = await createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  const by = userData.user?.email ?? "unknown";
+  const finalPrice = noTruck ? null : price;
+  const { error } = await supabase
+    .from("local_freight_costs")
+    .upsert(
+      { broker_id: brokerId, truck_type: truckType, price: finalPrice, no_truck: noTruck, updated_by: by, updated_at: new Date().toISOString() },
+      { onConflict: "broker_id,truck_type" },
+    );
+  if (error) throw new Error(error.message);
+  await supabase.from("local_freight_cost_log").insert({ broker_id: brokerId, truck_type: truckType, price: finalPrice, no_truck: noTruck, changed_by: by });
+  revalidatePath("/logistics/rates");
+}
+
+export interface LocalFreightLogEntry {
+  id: string;
+  truck_type: LocalTruckType;
+  price: number | null;
+  no_truck: boolean;
+  changed_by: string | null;
+  changed_at: string;
+}
+
+export async function listLocalFreightLog(brokerId: string): Promise<LocalFreightLogEntry[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("local_freight_cost_log")
+    .select("id, truck_type, price, no_truck, changed_by, changed_at")
+    .eq("broker_id", brokerId)
+    .order("changed_at", { ascending: false })
+    .limit(100);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as LocalFreightLogEntry[];
+}
