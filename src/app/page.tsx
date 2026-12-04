@@ -8,8 +8,12 @@ import { summarizeByNextStep } from "@/lib/oldAgeSummary";
 import type { Broker, BrokerRateEntry, Lane, LocalInbound, OldAgeNextStep } from "@/lib/types";
 import PieChart from "@/components/PieChart";
 import HorizontalBarChart from "@/components/HorizontalBarChart";
+import HomeUnderConstruction from "@/components/HomeUnderConstruction";
 
 export const dynamic = "force-dynamic";
+
+// While true, Home shows the "remodeling" picture instead of the dashboard (and runs none of its queries). Set it to false to bring the dashboard back.
+const HOME_UNDER_CONSTRUCTION = true;
 
 function money(n: number): string {
   return `$${n.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
@@ -92,7 +96,11 @@ function PasBreakdownBar({
   );
 }
 
-export default async function HomePage() {
+export default function HomePage() {
+  return HOME_UNDER_CONSTRUCTION ? <HomeUnderConstruction /> : <HomeDashboard />;
+}
+
+async function HomeDashboard() {
   const supabase = await createClient();
 
   const currWeek = currentWeekStart();
