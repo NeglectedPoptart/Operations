@@ -55,6 +55,16 @@ html[data-popout] .popout-hide {
   display: none !important;
 }
 
+/* The Dashboard's Web view fills the whole work area: no padding, no width limit. */
+main.popout-main:has([data-fill-screen]) {
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+main.popout-main:has([data-fill-screen]) > div {
+  max-width: none !important;
+  height: 100%;
+}
+
 /* In a pop-out window or Dashboard window the page gets the whole width, so wide tables are not cut off. */
 html[data-popout] .popout-main {
   padding: 0.75rem !important;

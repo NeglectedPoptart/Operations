@@ -4,7 +4,7 @@ import ProfileMenu from "./ProfileMenu";
 import SidebarClock from "./SidebarClock";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
   BROKER_CARRIER_PATH,
@@ -250,6 +250,40 @@ export default function NavBar({
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  // The menu is either locked open (the default) or auto-collapses to a slim icon rail that opens while the mouse is over
+  // it - which leaves more room for the page. The choice is remembered on this device.
+  const [pinned, setPinned] = useState(true);
+  const [hovered, setHovered] = useState(false);
+  const enterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (window.localStorage.getItem("hops-sidebar-pinned") === "0") setPinned(false);
+    } catch {
+      // storage blocked - stay locked open
+    }
+  }, []);
+  function setPin(next: boolean) {
+    setPinned(next);
+    setHovered(next ? false : true);
+    try {
+      window.localStorage.setItem("hops-sidebar-pinned", next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  }
+  function menuEnter() {
+    if (pinned) return;
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    if (enterTimer.current) clearTimeout(enterTimer.current);
+    enterTimer.current = setTimeout(() => setHovered(true), 90);
+  }
+  function menuLeave() {
+    if (enterTimer.current) clearTimeout(enterTimer.current);
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    leaveTimer.current = setTimeout(() => setHovered(false), 260);
+  }
   const isBrokerCarrier = role === "broker_carrier";
   // A broker/carrier login gets none of the normal categories - not even
   // Home, which every other role gets for free (it has no `.tab`, so the
@@ -301,6 +335,7 @@ export default function NavBar({
   if (pathname !== prevPathname) {
     setPrevPathname(pathname);
     setMobileOpen(false);
+    setHovered(false);
     if (activeCategoryLabel) setOpenCategory(activeCategoryLabel);
   }
 
@@ -320,7 +355,18 @@ export default function NavBar({
 
   const sidebarInner = (
     <>
-      <div className="border-b border-sidebar-border px-4 py-3">
+      <div className="relative border-b border-sidebar-border px-4 py-3">
+        <button
+          type="button"
+          onClick={() => setPin(!pinned)}
+          title={pinned ? "Auto-collapse the menu (more room for the page)" : "Lock the menu open"}
+          aria-label={pinned ? "Auto-collapse the menu" : "Lock the menu open"}
+          className={`absolute right-1.5 top-1.5 hidden rounded p-1 hover:bg-sidebar-hover hover:text-white lg:block ${pinned ? "text-white" : "text-sidebar-text-muted"}`}
+        >
+          <svg viewBox="0 0 24 24" className="h-4 w-4" fill={pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 16v5M8.5 3h7l-1 6 3 3.5V14h-11v-1.5L9.5 9l-1-6z" />
+          </svg>
+        </button>
         <div className="text-center leading-tight">
           <p className="text-sm font-bold text-white">HOPS</p>
           <p className="text-[11px] text-sidebar-text-muted">Harvest Best Operations Platform</p>
@@ -445,10 +491,56 @@ export default function NavBar({
         </button>
       </div>
 
-      {/* Desktop sidebar - always visible, part of the normal flex layout */}
-      <header className="hidden h-full w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-text print:hidden lg:flex">
-        {sidebarInner}
-      </header>
+      {/* Desktop sidebar - locked open (pushes the page over) or a slim rail that opens over the page while hovered */}
+      <div
+        className="relative hidden shrink-0 print:hidden lg:block"
+        style={{ width: pinned ? 240 : 56 }}
+        onMouseEnter={menuEnter}
+        onMouseLeave={menuLeave}
+        onFocusCapture={() => !pinned && setHovered(true)}
+        onBlurCapture={(e) => {
+          if (!pinned && !e.currentTarget.contains(e.relatedTarget as Node | null)) setHovered(false);
+        }}
+      >
+        <header
+          className={`absolute inset-y-0 left-0 z-40 flex flex-col border-r border-sidebar-border bg-sidebar text-sidebar-text ${!pinned && hovered ? "shadow-2xl" : ""} ${pinned || hovered ? "" : "overflow-hidden"}`}
+          style={{ width: pinned || hovered ? 240 : 56 }}
+        >
+          {pinned || hovered ? (
+            sidebarInner
+          ) : (
+            <>
+              <div className="border-b border-sidebar-border py-3 text-center text-xs font-bold text-white">HOPS</div>
+              <nav className="flex-1 space-y-1 overflow-y-auto px-2 py-3">
+                {nav.map((category) => {
+                  const items = category.items ?? [];
+                  const active = category.href ? pathname === category.href : items.some((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
+                  const cls = `flex h-10 w-10 items-center justify-center rounded-md transition ${active ? "bg-brand text-white" : "text-sidebar-text hover:bg-sidebar-hover hover:text-white"}`;
+                  return category.href ? (
+                    <Link key={category.label} href={category.href} title={category.label} aria-label={category.label} className={cls}>
+                      <CategoryIcon label={category.label} className="h-5 w-5" />
+                    </Link>
+                  ) : (
+                    <button
+                      key={category.label}
+                      type="button"
+                      title={category.label}
+                      aria-label={category.label}
+                      className={cls}
+                      onClick={() => {
+                        setOpenCategory(category.label);
+                        setHovered(true);
+                      }}
+                    >
+                      <CategoryIcon label={category.label} className="h-5 w-5" />
+                    </button>
+                  );
+                })}
+              </nav>
+            </>
+          )}
+        </header>
+      </div>
 
       {/* Mobile drawer - only mounted while open, sits above everything */}
       {mobileOpen && (

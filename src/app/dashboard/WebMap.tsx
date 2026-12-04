@@ -29,6 +29,13 @@ const REFRESH_MS = 90_000;
 const MAX_POPUPS = 5;
 const btn = "rounded-md border border-black/20 bg-white/80 px-2.5 py-1.5 text-xs font-medium hover:bg-white dark:border-white/20 dark:bg-neutral-800/80 dark:hover:bg-neutral-800";
 
+// A gently bowed line between two bubbles, so the web looks drawn by hand rather than ruled.
+function curve(x1: number, y1: number, x2: number, y2: number, bow: number): string {
+  const mx = (x1 + x2) / 2 + (y2 - y1) * bow;
+  const my = (y1 + y2) / 2 - (x2 - x1) * bow;
+  return `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`;
+}
+
 const sectionFill = (hue: number) => `hsl(${hue} 55% 30%)`;
 const pageFill = (hue: number) => `hsl(${hue} 50% 40%)`;
 const lineStroke = (hue: number) => `hsl(${hue} 35% 55%)`;
@@ -209,8 +216,8 @@ export default function WebMap({ sections }: { sections: WebSection[] }) {
   return (
     <div
       ref={boxRef}
-      className="relative overflow-hidden rounded-lg border border-black/10 bg-[#f7f6f1] dark:border-white/10 dark:bg-neutral-900"
-      style={{ height: "calc(100vh - 190px)", minHeight: 480 }}
+      className="relative h-full w-full overflow-hidden bg-[#f7f6f1] dark:bg-neutral-900"
+      style={{ minHeight: 420 }}
     >
       <svg width="100%" height="100%" viewBox={viewBox} className="block touch-none select-none" style={{ cursor: "grab" }}>
         <rect x={view.cx - vbW / 2} y={view.cy - vbH / 2} width={vbW} height={vbH} fill="transparent" onPointerDown={onBgDown} onPointerMove={onBgMove} onPointerUp={onBgUp} onPointerCancel={onBgUp} />
@@ -218,9 +225,9 @@ export default function WebMap({ sections }: { sections: WebSection[] }) {
         <circle cx={0} cy={0} r={layout.ringRadius} fill="none" stroke="currentColor" strokeOpacity={0.18} strokeDasharray="6 8" strokeWidth={2} pointerEvents="none" />
         {layout.sections.map((s) => (
           <g key={`l-${s.label}`} pointerEvents="none">
-            <line x1={0} y1={0} x2={s.x} y2={s.y} stroke={lineStroke(s.hue)} strokeOpacity={0.45} strokeWidth={3} />
-            {s.pages.map((p) => (
-              <line key={p.href} x1={s.x} y1={s.y} x2={p.x} y2={p.y} stroke={lineStroke(s.hue)} strokeOpacity={0.5} strokeWidth={2} />
+            <path d={curve(0, 0, s.x, s.y, 0.07)} fill="none" stroke={lineStroke(s.hue)} strokeOpacity={0.45} strokeWidth={3} strokeLinecap="round" />
+            {s.pages.map((p, i) => (
+              <path key={p.href} d={curve(s.x, s.y, p.x, p.y, i % 2 ? 0.1 : -0.1)} fill="none" stroke={lineStroke(s.hue)} strokeOpacity={0.5} strokeWidth={2} strokeLinecap="round" />
             ))}
           </g>
         ))}
@@ -263,7 +270,7 @@ export default function WebMap({ sections }: { sections: WebSection[] }) {
                     }}
                     onKeyDown={(e) => e.key === "Enter" && openPopup("page", p.label, p.href)}
                   >
-                    <circle cx={p.x} cy={p.y} r={on ? PAGE_R + 5 : PAGE_R} fill={pageFill(s.hue)} stroke="#fff" strokeWidth={on ? 4 : 2.5} />
+                    <circle cx={p.x} cy={p.y} r={on ? PAGE_R + 5 : PAGE_R} fill={pageFill(s.hue)} stroke="#fff" strokeWidth={on ? 4 : 2.5} style={{ transition: "r 140ms ease, stroke-width 140ms ease", filter: "drop-shadow(0 2px 3px rgba(0,0,0,.25))" }} />
                     <text textAnchor="middle" fontSize={11} fontWeight={600} fill="#fff" pointerEvents="none">
                       {lines.map((ln, i) => (
                         <tspan key={i} x={p.x} y={p.y + 4 + (i - (lines.length - 1) / 2) * 12.5}>
@@ -286,8 +293,8 @@ export default function WebMap({ sections }: { sections: WebSection[] }) {
                 onClick={open}
                 onKeyDown={(e) => e.key === "Enter" && open(e)}
               >
-                <circle cx={s.x} cy={s.y} r={hovered ? SECTION_R + 6 : SECTION_R} fill={sectionFill(s.hue)} stroke="#fff" strokeWidth={hovered ? 5 : 3.5} />
-                <text textAnchor="middle" fontSize={16} fontWeight={800} fill="#fff" pointerEvents="none">
+                <circle cx={s.x} cy={s.y} r={hovered ? SECTION_R + 6 : SECTION_R} fill={sectionFill(s.hue)} stroke="#fff" strokeWidth={hovered ? 5 : 3.5} style={{ transition: "r 140ms ease, stroke-width 140ms ease", filter: "drop-shadow(0 3px 5px rgba(0,0,0,.3))" }} />
+                <text textAnchor="middle" fontSize={Math.min(16, 100 / (0.6 * Math.max(...wrapLabel(s.label, 10, 2).map((l) => l.length), 1)))} fontWeight={800} fill="#fff" pointerEvents="none">
                   {wrapLabel(s.label, 10, 2).map((ln, i, all) => (
                     <tspan key={i} x={s.x} y={s.y + 5 + (i - (all.length - 1) / 2) * 18}>
                       {ln}
