@@ -467,6 +467,7 @@ export function parseAlimatInvoicePdfText(text: string): ParseResult {
 // rather than one invoice.
 export function isCarrierStatementPdf(carrier: string, text: string): boolean {
   if (carrier === "RAPIDO") return isRapidoStatementText(text);
+  if (carrier === "AFNIN") return isAfninStatementText(text);
   return carrier === "ALIMAT" ? !isAlimatInvoiceText(text) : isFreightBillingStatement(text);
 }
 
@@ -537,12 +538,34 @@ export function parseRwbInvoicePdfText(text: string): ParseResult {
   };
 }
 
+// AFNIN's STATEMENT (its own PDF, headed just "STATEMENT / HARVEST BEST" - it never says AFNIN, so the invoice numbers, AF271B and
+// the like, are what identify it). unpdf reads one row per line: "DATE INVOICE BALANCE COMMENTS", e.g.
+//   10/5/26 AF251B 525    /    12/4/26 AF281B CM -170 CREDIT MEMO    /    TOTAL.- 4,360
+// A credit memo is kept as a negative amount.
+const AFNIN_STATEMENT_ROW = /^(\d{1,2}\/\d{1,2}\/\d{2,4})\s+(AF[A-Z0-9-]*\d[A-Z0-9-]*)\s+(?:(CM)\s+)?(-?\$?\s?[\d,]+(?:\.\d{2})?)(?:\s|$)/i;
+export function isAfninStatementText(text: string): boolean {
+  return /STATEMENT/i.test(text) && !/INVOICE:\s*[A-Z0-9]/i.test(text) && text.split(/\r?\n/).some((l) => AFNIN_STATEMENT_ROW.test(l.trim()));
+}
+function parseAfninStatementText(text: string): ParseResult {
+  const rows: ParsedInvoiceRow[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const m = raw.trim().match(AFNIN_STATEMENT_ROW);
+    if (!m) continue;
+    let amount = parseMoney(m[4].replace(/\s/g, ""));
+    if (amount !== null && m[3] && amount > 0) amount = -amount;
+    rows.push({ invoice_no: m[2].toUpperCase(), invoice_date: parseUsDateToIso(m[1]), customer_po: "", amount });
+  }
+  if (rows.length === 0) return { rows: [], error: "Couldn't find any invoice rows in this AFNIN statement." };
+  return { rows };
+}
+
 // AFNIN Logistics' own invoice PDF (one invoice per file, forwarded to HOPS as it arrives, usually with a separate
 // scanned "POD_Invoice_..." file that has no text). unpdf reads it as:
 //   AFNIN LOGISTICS AND SUPPLY LLC DATE: 11/10/2026 / INVOICE: AF271B / ... one "FREIGHT ... PU# ... PO# ... $ 85.00"
 //   line per truck (a PO# can wrap onto the next line) / SUBTOTAL 625.00$ / TOTAL 625.00$
 // The Customer PO column gets every PO# on the invoice.
 export function parseAfninInvoicePdfText(text: string): ParseResult {
+  if (isAfninStatementText(text)) return parseAfninStatementText(text);
   // Only an AFNIN invoice: this parser also gets tried on files that name no carrier, so it must not match other carriers' PDFs.
   if (!/AFNIN/i.test(text)) return { rows: [], error: "This isn't an AFNIN invoice." };
   const invoiceNo = text.match(/INVOICE:\s*([A-Z0-9-]+)/i)?.[1];
