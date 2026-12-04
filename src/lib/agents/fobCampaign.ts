@@ -36,9 +36,11 @@ export async function runFobCampaign(db: SupabaseClient, agent: Agent, ctx: FobC
     return 0;
   };
 
-  if (!ctx.force) {
+  // A real send to the list NEVER goes out until today's FOB prices have been applied - not on the timer and not on
+  // Run now. Only a test (sent to the test address alone) may be forced before that.
+  if (!(testing && ctx.force)) {
     const { data: applied, error } = await db.from("fob_email_imports").select("id").eq("entry_date", today).eq("status", "applied").limit(1);
-    if (error || !applied || applied.length === 0) return 0;
+    if (error || !applied || applied.length === 0) return stop("Today's FOB prices haven't been applied yet, so nothing was sent. It goes out on its own once they are.");
   }
   const { data: done } = await db.from("agent_state").select("key").eq("key", sentKey(today, testing)).maybeSingle();
   if (done) return stop("Today's FOB price sheet email has already gone out.");

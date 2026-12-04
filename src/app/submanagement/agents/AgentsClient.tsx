@@ -723,7 +723,7 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
                 const ok = window.confirm(
                   test
                     ? "Email today's FOB price sheet now? Test mode is on, so it goes only to the test address."
-                    : "Email today's FOB price sheet to the whole email list now? This sends it even if the FOB prices haven't been applied by email yet.",
+                    : "Email today's FOB price sheet to the whole email list now? It only sends once today's FOB prices have been applied.",
                 );
                 if (!ok) return;
               }
