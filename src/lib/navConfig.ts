@@ -43,9 +43,9 @@ export const NAV: NavCategory[] = [
   // Open to every staff login (not part of the role/tab system, like Home).
   { label: "Messages", href: "/messages" },
   {
-    // The Supreme account only, while it is being built (see SUPREME_PATH_PREFIXES in roles.ts).
+    // Open to every staff login (not part of the role/tab system, like Home and Messages) - what each person sees on it
+    // is limited to the pages their role can open.
     label: "Dashboard",
-    supremeOnly: true,
     items: [{ href: "/dashboard", label: "Dashboard" }],
   },
   {

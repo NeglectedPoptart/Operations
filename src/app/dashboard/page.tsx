@@ -1,8 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { NAV } from "@/lib/navConfig";
-import { FULL_ACCESS, canAccessTab, canPlayGames, isSupremeUser, type Role } from "@/lib/roles";
+import { FULL_ACCESS, canAccessTab, canPlayGames, hasLogisticsOversight, isSupremeUser, type Role } from "@/lib/roles";
 import { loadRoleAccess } from "@/lib/roleAccess";
-import { canOpenPage } from "@/lib/pageAccess";
 import { listLayouts } from "./actions";
 import { type ModuleOption } from "./DashboardClient";
 import DashboardTabs from "./DashboardTabs";
@@ -15,8 +14,8 @@ export default async function DashboardPage() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  // Only the Supreme account sees the Dashboard for now.
-  if (!user || !isSupremeUser(user.email ?? null) || !(await canOpenPage(supabase, user, "/dashboard"))) {
+  // Every staff login can open the Dashboard; it only ever offers the pages their role can open.
+  if (!user) {
     return <p className="text-sm text-black/60 dark:text-white/60">You do not have access to the Dashboard.</p>;
   }
 
@@ -34,7 +33,7 @@ export default async function DashboardPage() {
     for (const item of category.items) {
       const granted = access.allowedPages.includes(item.href);
       if (!granted) {
-        if (category.tab && !canAccessTab(access, category.tab)) continue;
+        if (category.tab && !canAccessTab(access, category.tab) && !(category.tab === "logistics" && hasLogisticsOversight(role))) continue;
         if (access.hiddenPages.includes(item.href)) continue;
         if (role && item.excludeRoles?.includes(role)) continue;
         if (item.supremeOnly && !supreme) continue;

@@ -35,7 +35,6 @@ export default function DashboardTabs({ sections, modules, layouts }: { sections
         <button className={tab(true)} onClick={() => setView("workspace")}>
           Workspace
         </button>
-        <span className="ml-2 text-xs text-black/50 dark:text-white/50">Only you can see this page while it&apos;s being built.</span>
       </div>
       <DashboardClient modules={modules} layouts={layouts} />
     </div>

@@ -4,17 +4,18 @@ import { createClient } from "@/lib/supabase/server";
 import { AR_AGING_BUCKETS, arAgingBucket } from "@/lib/arAging";
 import { addDays, currentWeekStart, isoDateOf, todayISO } from "@/lib/dates";
 import type { DashboardData, SavedLayout, WorkspaceConfig } from "@/lib/dashboardTypes";
-import { canOpenPage } from "@/lib/pageAccess";
+import { pageChecker } from "@/lib/pageAccess";
 
 type Db = Awaited<ReturnType<typeof createClient>>;
 
-async function guard(): Promise<{ supabase: Db; userId: string } | null> {
+async function guard(): Promise<{ supabase: Db; userId: string; user: { id: string; email?: string | null } } | null> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user || !(await canOpenPage(supabase, user, "/dashboard"))) return null;
-  return { supabase, userId: user.id };
+  // Every staff login may use the Dashboard; what it shows is limited to the pages they can open (see getDashboardData).
+  if (!user) return null;
+  return { supabase, userId: user.id, user };
 }
 
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -40,12 +41,15 @@ export async function getDashboardData(): Promise<DashboardData | null> {
   const ctx = await guard();
   if (!ctx) return null;
   const { supabase } = ctx;
+  // Each block of numbers belongs to a page; someone who can't open that page doesn't get its numbers.
+  const can = await pageChecker(supabase, ctx.user);
+  const only = <T,>(path: string, work: () => Promise<T>): Promise<T | undefined> => (can(path) ? section(work) : Promise.resolve(undefined));
   const today = todayISO();
   const tomorrow = addDays(today, 1);
   const since = new Date(Date.now() - 15 * 86_400_000).toISOString();
 
   const [orders, loads, arrivals, qcRows, ar, cold, buyers, agents, out, devices] = await Promise.all([
-    section(async () => {
+    only("/warehouse/orders", async () => {
       const [{ data: rows, error }, { data: legend }] = await Promise.all([
         supabase.from("pending_orders").select("ship_date, moved_to, greyed, legend_id"),
         supabase.from("order_legend").select("id, name, color, opacity").order("position", { ascending: true }),
@@ -69,7 +73,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
         noLabel: pending.filter((o) => !o.legend_id || !known.has(o.legend_id as string)).length,
       };
     }),
-    section(async () => {
+    only("/logistics/board", async () => {
       const { data, error } = await supabase
         .from("loads")
         .select("id, eta_note, pod_pending, load_stops(position, client_name, destination_city, destination_state)")
@@ -88,7 +92,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
         }),
       };
     }),
-    section(async () => {
+    only("/mexico/arrivals", async () => {
       const day = DAY_NAMES[new Date(`${today}T12:00:00Z`).getUTCDay()];
       const [{ data: rows, error }, { data: growers }, { data: commodities }] = await Promise.all([
         supabase.from("mx_arrivals").select("grower_id, commodity_1_id, arrived").eq("week_start_date", currentWeekStart()).eq("arrival_day", day),
@@ -105,7 +109,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
       }));
       return { total: list.length, arrived: list.filter((x) => x.arrived).length, list: list.slice(0, 8) };
     }),
-    section(async () => {
+    only("/qc/inspections", async () => {
       const { data, error } = await supabase
         .from("qc_lot_inspections")
         .select("inspection_time, result, lot_number, product_label, commodity, defects, sample_size")
@@ -115,7 +119,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
       if (error) throw new Error(error.message);
       return data ?? [];
     }),
-    section(async () => {
+    only("/accounting/ar", async () => {
       const { data, error } = await supabase.from("ar_invoices").select("invoice_date, due_date, balance, highlight, trouble_status");
       if (error) throw new Error(error.message);
       const invoices = (data ?? []).filter((i) => i.trouble_status !== "pending");
@@ -130,7 +134,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
         buckets: AR_AGING_BUCKETS.map((b) => ({ label: b.label, value: totals.get(b.key) ?? 0 })),
       };
     }),
-    section(async () => {
+    only("/warehouse/cold-inventory", async () => {
       const { data, error } = await supabase.from("cold_inventory_items").select("status, qty");
       if (error) throw new Error(error.message);
       const rows = data ?? [];
@@ -141,7 +145,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
         cases: rows.reduce((s, r) => s + Number(r.qty ?? 0), 0),
       };
     }),
-    section(async () => {
+    only("/buyers/buyers-list", async () => {
       const { data, error } = await supabase.from("buyers_list_items").select("comm, variety, size, qty_needed").order("qty_needed", { ascending: false });
       if (error) throw new Error(error.message);
       const rows = data ?? [];
@@ -153,7 +157,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
         })),
       };
     }),
-    section(async () => {
+    only("/submanagement/agents", async () => {
       const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
       const [drafts, replies, answered] = await Promise.all([
         supabase.from("agent_threads").select("id", { count: "exact", head: true }).eq("status", "draft"),
@@ -166,7 +170,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
         answeredToday: new Set((answered.data ?? []).map((r) => (r.from_email as string | null) ?? "")).size,
       };
     }),
-    section(async () => {
+    only("/management/callout-sheet", async () => {
       const [pto, callouts, soon] = await Promise.all([
         supabase.from("pto_requests").select("employee_name, notes").lte("start_date", today).gte("end_date", today),
         supabase.from("callout_entries").select("employee_name, call_out_type, reason").eq("entry_date", today),
@@ -180,7 +184,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
         startingThisWeek: soon.count ?? 0,
       };
     }),
-    section(async () => {
+    only("/supreme/devices", async () => {
       const { data, error } = await supabase.from("devices").select("has_issue, assigned_to");
       if (error) throw new Error(error.message);
       const rows = data ?? [];
