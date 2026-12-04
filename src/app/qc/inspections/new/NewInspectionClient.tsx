@@ -12,6 +12,7 @@ import {
 } from "@/lib/qcPlans";
 import PickListField from "@/components/PickListField";
 import WhatsappShareButton from "@/components/WhatsappShare";
+import { clearDraft, loadDraft, loadDraftPhotos, saveDraft, saveDraftPhotos, type InspectionDraft } from "@/lib/qcDraft";
 import { submitInspection } from "./actions";
 
 // Big inputs (16px text) so a phone doesn't zoom in on focus.
@@ -73,6 +74,11 @@ export default function NewInspectionClient({
   // What a new commodity on the same PO carries over from the one just submitted.
   const carryRef = useRef<Record<string, string> | null>(null);
   const [lastCarry, setLastCarry] = useState<Record<string, string>>({});
+  // Auto-save: the form is backed up on this device as it is filled in, and comes back after a refresh or a crash.
+  const restoreRef = useRef<InspectionDraft | null>(null);
+  const savingOn = useRef(false);
+  const photoSavingOn = useRef(false);
+  const [restored, setRestored] = useState(false);
 
   function carriedHeader(next: QcPlan | null): Record<string, string> {
     const carry = carryRef.current;
@@ -100,12 +106,75 @@ export default function NewInspectionClient({
     setInspectionTime(nowLocalInput());
   }
 
+  // Brings back a backed-up draft (runs once, before the plan effect below).
+  useEffect(() => {
+    const d = loadDraft();
+    if (d && plans.some((p) => p.id === d.planId)) {
+      restoreRef.current = d;
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (d.planId !== planId) setPlanId(d.planId);
+    } else {
+      savingOn.current = true;
+      photoSavingOn.current = true;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function applyDraft(d: InspectionDraft) {
+    setCounts(d.counts ?? {});
+    setSamples(d.samples ?? []);
+    setSampleSize(d.sampleSize ?? "");
+    setNotes1(d.notes1 ?? "");
+    setNotes2(d.notes2 ?? "");
+    setResult(d.result ?? "");
+    setReason(d.reason ?? "");
+    setHeader(d.header ?? {});
+    if (d.inspectionTime) setInspectionTime(d.inspectionTime);
+    setRestored(true);
+    savingOn.current = true;
+    void loadDraftPhotos().then((saved) => {
+      if (saved.length > 0) setPhotos(saved.map((x) => ({ id: x.id, blob: x.blob, preview: URL.createObjectURL(x.blob) })));
+      photoSavingOn.current = true;
+    });
+  }
+
   useEffect(() => {
     // Set up the form for whichever plan is selected first, and on every switch.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    const d = restoreRef.current;
+    if (d && d.planId === planId) {
+      restoreRef.current = null;
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      applyDraft(d);
+      return;
+    }
     resetForPlan(plan);
+    if (!restoreRef.current) savingOn.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planId]);
+
+  // Back up the text as it changes (a blank form clears the backup).
+  useEffect(() => {
+    if (!savingOn.current || !plan || !config) return;
+    const t = setTimeout(() => {
+      const defaultSize = config.defaultSampleSize ? String(config.defaultSampleSize) : "";
+      const blank =
+        Object.values(header).every((v) => !v) &&
+        Object.values(counts).every((v) => !v) &&
+        samples.every((smp) => Object.values(smp).every((v) => !v)) &&
+        !notes1 && !notes2 && !result && !reason && sampleSize === defaultSize;
+      if (blank) clearDraft();
+      else saveDraft({ planId, inspectionTime, header, sampleSize, counts, samples, notes1, notes2, result, reason });
+    }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planId, inspectionTime, header, sampleSize, counts, samples, notes1, notes2, result, reason]);
+
+  // ...and the photos.
+  useEffect(() => {
+    if (!photoSavingOn.current) return;
+    const t = setTimeout(() => void saveDraftPhotos(photos.map((x) => ({ id: x.id, blob: x.blob }))), 400);
+    return () => clearTimeout(t);
+  }, [photos]);
 
   const size = Number(sampleSize) > 0 ? Number(sampleSize) : null;
   const rows = useMemo(
@@ -176,6 +245,8 @@ export default function NewInspectionClient({
         reason,
       });
       setLastId(saved.id);
+      clearDraft();
+      void saveDraftPhotos([]);
       // What the next commodity on this PO / lot shares with this one.
       const shared: Record<string, string> = {};
       for (const k of SHARED_HEADER_KEYS) if (header[k]) shared[k] = header[k];
@@ -288,6 +359,26 @@ export default function NewInspectionClient({
               Inspection History
             </Link>
           </div>
+        </div>
+      )}
+
+      {restored && !finished && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span>Picked up where you left off - your unsaved inspection was restored.</span>
+          <button
+            type="button"
+            className="rounded border border-amber-400 px-2 py-1 text-xs font-semibold hover:bg-amber-100"
+            onClick={() => {
+              if (!window.confirm("Throw away the restored entries and start this inspection over?")) return;
+              clearDraft();
+              void saveDraftPhotos([]);
+              carryRef.current = null;
+              resetForPlan(plan);
+              setRestored(false);
+            }}
+          >
+            Start over
+          </button>
         </div>
       )}
 
