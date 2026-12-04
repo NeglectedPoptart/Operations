@@ -29,6 +29,8 @@ export interface NavCategory {
   // Outside the Tab/role system entirely - visible only to the one account
   // isSupremeUser recognizes, regardless of role (see roles.ts).
   supremeOnly?: boolean;
+  // Outside the Tab/role system too - visible only to the accounts canPlayGames recognizes (see roles.ts).
+  gamesOnly?: boolean;
 }
 
 // The Logistics Oversight roles (see roles.ts) only ever have the narrower
@@ -210,6 +212,11 @@ export const NAV: NavCategory[] = [
       { href: "/shipping-receiving/po-entry", label: "PO Entry" },
       { href: "/shipping-receiving/shipping", label: "Shipping" },
     ],
+  },
+  {
+    label: "Games",
+    gamesOnly: true,
+    items: [{ href: "/games/mancala", label: "Mancala" }],
   },
   {
     label: "Supreme Tab",

@@ -84,6 +84,13 @@ export function isSupremeUser(email: string | null): boolean {
   return email === SUPREME_EMAIL;
 }
 
+// The Games tab (Mancala) is also outside the Tab/role system: only these two accounts can open anything under /games.
+export const GAMES_PATH_PREFIX = "/games";
+export const GAMES_EMAILS = ["tcamph@harvestbestinc.com", "tsulay@harvestbestinc.com"];
+export function canPlayGames(email: string | null): boolean {
+  return !!email && GAMES_EMAILS.includes(email.trim().toLowerCase());
+}
+
 // What each role can open, besides Home (which is open to every
 // authenticated role except broker_carrier - see the Draft Changes /
 // permission levels round, and middleware.ts for the broker_carrier

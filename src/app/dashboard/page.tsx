@@ -1,6 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { NAV } from "@/lib/navConfig";
-import { FULL_ACCESS, canAccessTab, isSupremeUser, type Role } from "@/lib/roles";
+import { FULL_ACCESS, canAccessTab, canPlayGames, isSupremeUser, type Role } from "@/lib/roles";
 import { loadRoleAccess } from "@/lib/roleAccess";
 import { canOpenPage } from "@/lib/pageAccess";
 import { listLayouts } from "./actions";
@@ -27,6 +27,7 @@ export default async function DashboardPage() {
   for (const category of NAV) {
     if (!category.items || category.label === "Dashboard") continue;
     if (category.supremeOnly && !supreme) continue;
+    if (category.gamesOnly && !canPlayGames(user?.email ?? null)) continue;
     for (const item of category.items) {
       const granted = access.allowedPages.includes(item.href);
       if (!granted) {

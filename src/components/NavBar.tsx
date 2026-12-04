@@ -10,6 +10,7 @@ import {
   BROKER_CARRIER_PATH,
   BROKER_PENDING_PATH,
   canAccessTab,
+  canPlayGames,
   hasLogisticsOversight,
   isSupremeUser,
   type Role,
@@ -259,6 +260,7 @@ export default function NavBar({
         ? []
         : NAV.filter((category) => {
             if (category.supremeOnly) return isSupremeUser(email);
+            if (category.gamesOnly) return canPlayGames(email);
             if (category.tab === "logistics") return canAccessTab(access, "logistics") || hasLogisticsOversight(role);
             if (!category.tab) return true;
             // A section shows when the role has it, or has been given one of its pages on its own.

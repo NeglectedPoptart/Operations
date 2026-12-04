@@ -167,7 +167,7 @@ async function ownerClient() {
   return supabase;
 }
 
-const KNOWN_PAGES = new Set(NAV.flatMap((c) => (c.supremeOnly ? [] : (c.items ?? []).map((i) => i.href))));
+const KNOWN_PAGES = new Set(NAV.flatMap((c) => (c.supremeOnly || c.gamesOnly ? [] : (c.items ?? []).map((i) => i.href))));
 
 function refresh() {
   revalidatePath("/supreme/users");

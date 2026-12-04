@@ -6,6 +6,8 @@ import {
   CRM_ACTIVITY_PATH_PREFIX,
   FULL_ACCESS,
   SUPREME_PATH_PREFIXES,
+  GAMES_PATH_PREFIX,
+  canPlayGames,
   canAccessTab,
   isPageAllowed,
   isPageHidden,
@@ -119,6 +121,14 @@ export async function updateSession(request: NextRequest, background: (work: Pro
   // generic tab logic since tabForPath deliberately doesn't map this prefix
   // to any Tab (there's nothing for canAccessTab to approve or deny here).
   if (SUPREME_PATH_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) && !isSupremeUser(user.email ?? null)) {
+    refuse("denied_path");
+    const url = request.nextUrl.clone();
+    url.pathname = "/";
+    return NextResponse.redirect(url);
+  }
+
+  // The Games tab: only the two accounts on the games list.
+  if ((pathname === GAMES_PATH_PREFIX || pathname.startsWith(`${GAMES_PATH_PREFIX}/`)) && !canPlayGames(user.email ?? null)) {
     refuse("denied_path");
     const url = request.nextUrl.clone();
     url.pathname = "/";
