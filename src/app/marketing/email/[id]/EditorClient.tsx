@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 import { prepareImage } from "@/lib/mail/prepareImage";
 import type { Promo } from "@/lib/mail/promos";
 import PromoLibrary from "./PromoLibrary";
+import PullFobSheet from "./PullFobSheet";
 import { applyMerge, BLOCK_LABELS, emptyItem, ensureCompliance, newBlock, renderBlocks, SAMPLE_VARS, type Block, type BlockType, type ColumnItem } from "@/lib/mail/blocks";
 import type { Progress } from "@/lib/mail/send";
 import { continueCampaign, countAudience, duplicateCampaign, launchCampaign, retryFailed, saveCampaign, sendTestEmail, unscheduleCampaign, type CampaignFields } from "../actions";
@@ -549,6 +550,7 @@ export default function EditorClient({
               {f.mode === "blocks" ? (
                 <>
                   {f.blocks.map((b, i) => renderBlockEditor(b, i))}
+                  <PullFobSheet blocks={f.blocks} onBlocks={setBlocks} onError={imgErr} />
                   <PromoLibrary promos={promos} setupMissing={!promosReady} blocks={f.blocks} onBlocks={setBlocks} onError={imgErr} />
                   <div className="flex flex-wrap gap-2 border-t border-black/10 pt-3 dark:border-white/10">
                     <span className="self-center text-xs font-semibold">Add:</span>
