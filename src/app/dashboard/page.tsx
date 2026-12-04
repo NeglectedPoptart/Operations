@@ -4,7 +4,9 @@ import { FULL_ACCESS, canAccessTab, canPlayGames, isSupremeUser, type Role } fro
 import { loadRoleAccess } from "@/lib/roleAccess";
 import { canOpenPage } from "@/lib/pageAccess";
 import { listLayouts } from "./actions";
-import DashboardClient, { type ModuleOption } from "./DashboardClient";
+import { type ModuleOption } from "./DashboardClient";
+import DashboardTabs from "./DashboardTabs";
+import type { WebSection } from "./webLayout";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +15,8 @@ export default async function DashboardPage() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!(await canOpenPage(supabase, user, "/dashboard"))) {
+  // Only the Supreme account sees the Dashboard for now.
+  if (!user || !isSupremeUser(user.email ?? null) || !(await canOpenPage(supabase, user, "/dashboard"))) {
     return <p className="text-sm text-black/60 dark:text-white/60">You do not have access to the Dashboard.</p>;
   }
 
@@ -41,6 +44,19 @@ export default async function DashboardPage() {
     }
   }
 
+  // The Web: one bubble per section, in menu order, holding the pages this person can open.
+  const sections: WebSection[] = [];
+  for (const category of NAV) {
+    if (category.label === "Dashboard" || category.label === "Home") continue;
+    if (category.items) {
+      const items = modules.filter((m) => m.category === category.label).map((m) => ({ href: m.href, label: m.label }));
+      if (items.length > 0) sections.push({ label: category.label, items });
+    } else if (category.href) {
+      const allowed = !category.tab || canAccessTab(access, category.tab) || access.allowedPages.includes(category.href);
+      if (allowed) sections.push({ label: category.label, href: category.href, items: [{ href: category.href, label: category.label }] });
+    }
+  }
+
   const layouts = await listLayouts();
-  return <DashboardClient modules={modules} layouts={layouts} />;
+  return <DashboardTabs sections={sections} modules={modules} layouts={layouts} />;
 }

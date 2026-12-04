@@ -78,7 +78,8 @@ export const SUPREME_PATH_PREFIX = "/supreme";
 // section a role can be given on User Roles, like any other (Agents sends email on the
 // company's behalf and the Activity Log is an audit trail of other people, so give it
 // with care).
-export const SUPREME_PATH_PREFIXES = [SUPREME_PATH_PREFIX];
+// The Dashboard is also the owner's alone while it is being built.
+export const SUPREME_PATH_PREFIXES = [SUPREME_PATH_PREFIX, "/dashboard"];
 
 export function isSupremeUser(email: string | null): boolean {
   return email === SUPREME_EMAIL;
