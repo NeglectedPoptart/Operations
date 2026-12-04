@@ -11,6 +11,6 @@ export async function middleware(request: NextRequest, event: NextFetchEvent) {
 // "I've submitted my rates" page a carrier opens from the weekly rate email - it
 // is protected by a signed token in the link instead. api/mail (open and click tracking, Resend's bounce webhook) and unsubscribe are opened by people receiving a campaign email, who have no login.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|manifest.json|icons/|logo-hbi-2025|api/agents/tick|api/carrier-rates|api/mail|unsubscribe).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|manifest.json|icons/|logo-hbi-2025|api/agents/tick|api/carrier-rates|api/mail|unsubscribe|promos/).*)"],
   runtime: "nodejs",
 };

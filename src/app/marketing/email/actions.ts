@@ -317,3 +317,23 @@ export async function addTagToContacts(ids: string[], tag: string, remove: boole
     return { ok: true };
   });
 }
+
+// ---- promo banners (the picture library in the editor) -------------------------------------------------------
+
+export async function addMailPromo(name: string, imageUrl: string): Promise<Result> {
+  return guarded(async ({ supabase, user }) => {
+    const url = imageUrl.trim();
+    if (!/^https?:\/\//i.test(url)) return { error: "The picture didn't upload." };
+    const { error } = await supabase.from("mail_promos").insert({ name: name.trim().slice(0, 80) || "Promo banner", image_url: url, created_by: user.email ?? null });
+    if (error) return { error: /mail_promos/.test(error.message) ? "Run migration 195 (supabase/migration_195_mail_promos.sql) in Supabase first." : error.message };
+    return { ok: true };
+  });
+}
+
+export async function deleteMailPromo(id: string): Promise<Result> {
+  return guarded(async ({ supabase }) => {
+    const { error } = await supabase.from("mail_promos").delete().eq("id", id);
+    if (error) return { error: error.message };
+    return { ok: true };
+  });
+}

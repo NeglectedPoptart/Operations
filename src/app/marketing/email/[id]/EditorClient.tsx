@@ -5,6 +5,9 @@ import { useRouter } from "next/navigation";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { formatTimestamp } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/client";
+import { prepareImage } from "@/lib/mail/prepareImage";
+import type { Promo } from "@/lib/mail/promos";
+import PromoLibrary from "./PromoLibrary";
 import { applyMerge, BLOCK_LABELS, emptyItem, ensureCompliance, newBlock, renderBlocks, SAMPLE_VARS, type Block, type BlockType, type ColumnItem } from "@/lib/mail/blocks";
 import type { Progress } from "@/lib/mail/send";
 import { continueCampaign, countAudience, duplicateCampaign, launchCampaign, retryFailed, saveCampaign, sendTestEmail, unscheduleCampaign, type CampaignFields } from "../actions";
@@ -37,31 +40,6 @@ const primary = "rounded bg-green-700 px-4 py-2 text-sm font-semibold text-white
 const secondary = "rounded border border-black/20 px-3 py-2 text-sm font-medium hover:bg-black/5 disabled:opacity-50 dark:border-white/20 dark:hover:bg-white/10";
 const card = "rounded-lg border border-black/10 p-4 dark:border-white/10";
 const label = "block text-xs font-semibold uppercase tracking-wide text-black/60 dark:text-white/60";
-
-// Big phone photos are far too heavy for an email - shrink them before they go up. PNGs that are already small
-// (a price sheet) are left exactly as they are so the text stays sharp.
-async function prepareImage(file: File): Promise<{ blob: Blob; ext: string; type: string }> {
-  const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
-  if (file.type === "image/gif" || (file.type === "image/png" && file.size <= 1_500_000)) return { blob: file, ext, type: file.type };
-  try {
-    const bitmap = await createImageBitmap(file);
-    const maxW = 1400;
-    const scale = Math.min(1, maxW / bitmap.width);
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("no canvas");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", 0.88));
-    if (blob) return { blob, ext: "jpg", type: "image/jpeg" };
-  } catch {
-    // fall through to the original
-  }
-  return { blob: file, ext, type: file.type || "image/jpeg" };
-}
 
 function ImageField({ value, onChange, onError }: { value: string; onChange: (url: string) => void; onError: (msg: string) => void }) {
   const [busy, setBusy] = useState(false);
@@ -116,6 +94,8 @@ export default function EditorClient({
   sendingReady,
   defaultTestEmail,
   report,
+  promos,
+  promosReady,
 }: {
   campaign: EditorCampaign;
   tagCounts: Record<string, number>;
@@ -123,6 +103,8 @@ export default function EditorClient({
   sendingReady: boolean;
   defaultTestEmail: string;
   report: EditorReport | null;
+  promos: Promo[];
+  promosReady: boolean;
 }) {
   const router = useRouter();
   const confirm = useConfirm();
@@ -567,6 +549,7 @@ export default function EditorClient({
               {f.mode === "blocks" ? (
                 <>
                   {f.blocks.map((b, i) => renderBlockEditor(b, i))}
+                  <PromoLibrary promos={promos} setupMissing={!promosReady} blocks={f.blocks} onBlocks={setBlocks} onError={imgErr} />
                   <div className="flex flex-wrap gap-2 border-t border-black/10 pt-3 dark:border-white/10">
                     <span className="self-center text-xs font-semibold">Add:</span>
                     {(Object.keys(BLOCK_LABELS) as BlockType[]).map((t) => (

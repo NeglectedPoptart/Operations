@@ -2,6 +2,8 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { canOpenPage } from "@/lib/pageAccess";
 import { mailSetup } from "@/lib/mail/send";
+import { appBaseUrl } from "@/lib/carrierRates/token";
+import { builtInPromos, type Promo } from "@/lib/mail/promos";
 import EditorClient, { type EditorCampaign, type EditorReport } from "./EditorClient";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +37,14 @@ export default async function CampaignEditorPage({ params }: { params: Promise<{
     went ? supabase.from("mail_sends").select("email, error").eq("campaign_id", id).eq("status", "failed").limit(50) : Promise.resolve({ data: [] as { email: string; error: string | null }[] }),
   ]);
 
+  // The promo banner library: the ones that ship with the app plus any uploaded. Read on its own so the editor still opens
+  // before migration 195 is run (then only the built-in ones show, and uploading says what to run).
+  const promosRes = await supabase.from("mail_promos").select("id, name, image_url").order("created_at", { ascending: false });
+  const promos: Promo[] = [
+    ...builtInPromos(appBaseUrl()),
+    ...((promosRes.data ?? []) as { id: string; name: string; image_url: string }[]).map((p) => ({ id: p.id, name: p.name, url: p.image_url, builtIn: false })),
+  ];
+
   const tagCounts: Record<string, number> = {};
   for (const row of tagsRes.data ?? []) for (const t of (row.tags as string[]) ?? []) tagCounts[t] = (tagCounts[t] ?? 0) + 1;
 
@@ -62,6 +72,8 @@ export default async function CampaignEditorPage({ params }: { params: Promise<{
         sendingReady={mailSetup().apiKey}
         defaultTestEmail={user?.email ?? ""}
         report={report}
+        promos={promos}
+        promosReady={!promosRes.error}
       />
     </div>
   );
