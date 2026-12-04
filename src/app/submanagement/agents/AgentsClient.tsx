@@ -128,6 +128,7 @@ const AGENT_ICON: Record<string, string> = {
   carrier_rates: "📈",
   freight_statements: "🧾",
   repack_requests: "📦",
+  fob_campaign: "🥦",
 };
 
 // "17:00" -> "5:00 PM"
@@ -178,14 +179,16 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
   const isSheets = agent.key === "delivered_sheets";
   const isRates = agent.key === "carrier_rates";
   const isStatements = agent.key === "freight_statements";
-  const isCustom = isSheets || isRates || isStatements;
+  const isFobMail = agent.key === "fob_campaign";
+  const isCustom = isSheets || isRates || isStatements || isFobMail;
   const sheetLanes = agent.config.lanes?.length ? agent.config.lanes : ["houston", "dallas", "east-coast"];
   const [testTo, setTestTo] = useState((agent.config.test_to ?? []).join(", "));
+  const [audienceTags, setAudienceTags] = useState((agent.config.audience_tags ?? []).join(", "));
   const scheduleText = isStatements
     ? "Reads statement emails within 15 minutes of arriving"
     : isRates
     ? `Mondays from ${fmtTime(agent.config.window_start ?? "07:00")}, then every ${agent.config.repeat_minutes ?? 60} min until updated`
-    : isSheets
+    : isSheets || isFobMail
     ? "As soon as today's FOB prices are applied"
     : isSlotAgent
     ? `${(agent.config.send_times ?? []).map(fmtTime).join(", ") || "set times"}`
@@ -207,6 +210,8 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
           ? ((agent.config.test_to ?? []).length > 0 ? "TEST ADDRESS ONLY" : "Each OTR carrier")
           : isStatements
           ? `Every HOPS user${recipientCount > 0 ? ` + ${recipientCount} other address${recipientCount === 1 ? "" : "es"}` : ""}`
+          : isFobMail
+          ? ((agent.config.test_to ?? []).length > 0 ? "TEST ADDRESS ONLY" : (agent.config.audience_tags ?? []).length > 0 ? `Email list: ${(agent.config.audience_tags ?? []).join(", ")}` : "Whole email list")
           : isSheets
           ? ((agent.config.test_to ?? []).length > 0 ? "TEST ADDRESS ONLY" : "Each sheet's customer list")
           : recipientCount + roleCount === 0
@@ -476,6 +481,37 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
         </div>
       )}
 
+      {isFobMail && (
+        <div className="space-y-3 text-xs">
+          <p className="text-black/60 dark:text-white/60">
+            Once today&apos;s FOB prices have been filled in - the same moment the Delivered price sheets go out - this builds today&apos;s FOB price sheet picture
+            and sends it as an email campaign (subject &quot;HarvestBest Inc. - TEXAS FOB - Daily Price Sheet&quot;, the date as the headline and the grey preview
+            line). It goes to everyone subscribed on Marketing &gt; Email Campaigns, once a day. Each send shows up in that campaign list.
+          </p>
+          <label className="block space-y-0.5">
+            <span className="block text-black/60 dark:text-white/60">Only send to contacts with these tags (leave blank for everyone subscribed)</span>
+            <input
+              className={field}
+              value={audienceTags}
+              placeholder="Price sheet"
+              onChange={(e) => setAudienceTags(e.target.value)}
+              onBlur={() => save({ audience_tags: splitList(audienceTags) })}
+            />
+          </label>
+          <label className="block space-y-0.5">
+            <span className="block text-black/60 dark:text-white/60">Test address (leave blank to send to the email list)</span>
+            <input
+              className={field}
+              value={testTo}
+              placeholder="you@harvestbestinc.com"
+              onChange={(e) => setTestTo(e.target.value)}
+              onBlur={() => save({ test_to: splitList(testTo) })}
+            />
+          </label>
+          {testTo.trim() !== "" && <p className="text-amber-600">Test mode: the email goes ONLY to this address (subject starts with [TEST]), once a day, and never to the list. Clear it to go live.</p>}
+        </div>
+      )}
+
       {isRates && (
         <div className="space-y-3 text-xs">
           <p className="text-black/60 dark:text-white/60">
@@ -682,6 +718,15 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
                 );
                 if (!ok) return;
               }
+              if (isFobMail) {
+                const test = (agent.config.test_to ?? []).length > 0;
+                const ok = window.confirm(
+                  test
+                    ? "Email today's FOB price sheet now? Test mode is on, so it goes only to the test address."
+                    : "Email today's FOB price sheet to the whole email list now? This sends it even if the FOB prices haven't been applied by email yet.",
+                );
+                if (!ok) return;
+              }
               if (isSheets) {
                 const test = (agent.config.test_to ?? []).length > 0;
                 const ok = window.confirm(
@@ -699,6 +744,12 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
                     : r.skipped.length > 0
                       ? r.skipped.join(" ")
                       : "Nothing to send - every carrier has either updated or was emailed within the hour."
+                  : isFobMail
+                  ? r.created > 0
+                    ? "FOB price sheet email sent."
+                    : r.skipped.length > 0
+                      ? r.skipped.join(" ")
+                      : "Nothing to send - it goes out once a day, and today's may already have gone (see Activity)."
                   : isSheets
                   ? r.created > 0
                     ? `${r.created} price sheet${r.created === 1 ? "" : "s"} emailed.`

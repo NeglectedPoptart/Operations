@@ -4,6 +4,7 @@ import { importColdInventoryEmail } from "@/lib/coldInventoryImport";
 import { customerKey } from "./customerKey";
 import { isAvailabilityEmail, importFobEmail } from "@/lib/fobEmailImport";
 import { runDeliveredSheets } from "./deliveredSheets";
+import { runFobCampaign } from "./fobCampaign";
 import { runCarrierRates } from "./carrierRates";
 import { handleStatementEmail, runFreightStatements } from "./freightStatements";
 import { handleQcInspectionEmail } from "./qcInspectionEmail";
@@ -1061,7 +1062,7 @@ export async function runAgents(
   const skipped: string[] = [];
   const notes: string[] = [];
   for (const agent of (agents ?? []) as Agent[]) {
-    if (agent.key !== "load_eta" && agent.key !== "customer_eta" && agent.key !== "buyers_list" && agent.key !== "orders_pending" && agent.key !== "delivered_sheets" && agent.key !== "carrier_rates" && agent.key !== "freight_statements" && !opts.ignoreHours && !withinActiveHours(agent)) {
+    if (agent.key !== "load_eta" && agent.key !== "customer_eta" && agent.key !== "buyers_list" && agent.key !== "orders_pending" && agent.key !== "delivered_sheets" && agent.key !== "fob_campaign" && agent.key !== "carrier_rates" && agent.key !== "freight_statements" && !opts.ignoreHours && !withinActiveHours(agent)) {
       skipped.push(`${agent.name}: outside ${agent.active_start_hour}:00-${agent.active_end_hour}:00`);
       continue;
     }
@@ -1081,6 +1082,13 @@ export async function runAgents(
         });
       } else if (agent.key === "carrier_rates") {
         created += await runCarrierRates(db, agent, {
+          force: opts.ignoreHours === true,
+          log: (kind, message) => logEvent(db, agent.id, kind, message),
+          notify: (title, body) => notifyOwner(db, title, body),
+          notes,
+        });
+      } else if (agent.key === "fob_campaign") {
+        created += await runFobCampaign(db, agent, {
           force: opts.ignoreHours === true,
           log: (kind, message) => logEvent(db, agent.id, kind, message),
           notify: (title, body) => notifyOwner(db, title, body),

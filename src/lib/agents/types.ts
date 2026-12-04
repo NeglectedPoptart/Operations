@@ -1,4 +1,4 @@
-export type AgentKey = "load_eta" | "buyers_list" | "orders_pending" | "customer_eta" | "delivered_sheets" | "carrier_rates" | "freight_statements" | "repack_requests";
+export type AgentKey = "load_eta" | "buyers_list" | "orders_pending" | "customer_eta" | "delivered_sheets" | "carrier_rates" | "freight_statements" | "repack_requests" | "fob_campaign";
 export type AgentMode = "approve" | "auto";
 
 export interface Agent {
@@ -44,6 +44,8 @@ export interface Agent {
     // test address: when set, the sheets go ONLY there (subject starts with [TEST]) and never to customers.
     lanes?: string[];
     test_to?: string[];
+    // fob_campaign: only contacts carrying one of these Email Campaigns tags get the FOB sheet (empty = every subscribed contact).
+    audience_tags?: string[];
     // carrier_rates: how often (minutes) a carrier who hasn't updated their rates is emailed again.
     repeat_minutes?: number;
     window_start?: string;

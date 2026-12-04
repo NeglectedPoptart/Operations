@@ -115,6 +115,19 @@ const LOOKS: Record<string, Look> = {
   },
 };
 
+LOOKS.fob_campaign = {
+  name: "Hugo",
+  role: "FOB email",
+  skin: "#c68642",
+  hair: "#1c1917",
+  hairStyle: "short",
+  shirt: "#15803d",
+  pants: "#14532d",
+  gear: ["tie", "pricetag", "sheet"],
+  intro: "I send the daily FOB price sheet email. Once the morning FOB prices are in, today's sheet goes out to the email list.",
+  errand: "mailing the FOB sheet",
+};
+
 const FALLBACK: Look = { name: "Agent", role: "Helper", skin: "#e0ac84", hair: "#3f3f46", hairStyle: "short", shirt: "#64748b", pants: "#334155", gear: ["tie"], intro: "I help out around HOPS.", errand: "working" };
 
 export const lookFor = (key: string): Look => LOOKS[key] ?? FALLBACK;
@@ -682,7 +695,7 @@ export function AgentChat({ agent, events, waiting, renderSettings, onClose }: {
 
   const schedule = (a: Agent) => {
     if (a.key === "freight_statements") return "I read statement emails within 15 minutes of them arriving in the HOP@ mailbox.";
-    if (a.key === "delivered_sheets") return "I go out as soon as today's FOB prices have been filled in.";
+    if (a.key === "delivered_sheets" || a.key === "fob_campaign") return "I go out as soon as today's FOB prices have been filled in.";
     if (a.config.send_times?.length) return `I go out at ${a.config.send_times.join(", ")} (Central).`;
     return `I run about every ${a.interval_hours} hours.`;
   };
@@ -799,6 +812,15 @@ export function AgentChat({ agent, events, waiting, renderSettings, onClose }: {
       label: "Run now",
       run: async () => {
         const a = agent;
+        if (a.key === "fob_campaign") {
+          const test = (a.config.test_to ?? []).length > 0;
+          const ok = window.confirm(
+            test
+              ? "Email today's FOB price sheet now? Test mode is on, so it goes only to the test address."
+              : "Email today's FOB price sheet to the whole email list now? This sends it even if the FOB prices haven't been applied by email yet.",
+          );
+          if (!ok) return "No problem - I'll hold off.";
+        }
         if (a.key === "delivered_sheets") {
           const test = (a.config.test_to ?? []).length > 0;
           const ok = window.confirm(
@@ -819,6 +841,9 @@ export function AgentChat({ agent, events, waiting, renderSettings, onClose }: {
         }
         if (a.key === "carrier_rates") {
           return r.created > 0 ? `Done - ${r.created} rate request${r.created === 1 ? "" : "s"} sent.` : r.skipped.length > 0 ? r.skipped.join(" ") : "Nothing to send - every carrier has either updated or was emailed within the hour.";
+        }
+        if (a.key === "fob_campaign") {
+          return r.created > 0 ? "Done - today's FOB price sheet email is out." : r.skipped.length > 0 ? r.skipped.join(" ") : "Nothing to send - it goes out once a day, and today's may already have gone.";
         }
         if (a.key === "delivered_sheets") {
           return r.created > 0 ? `Done - ${r.created} price sheet${r.created === 1 ? "" : "s"} emailed.` : r.skipped.length > 0 ? r.skipped.join(" ") : "Nothing to send - each sheet goes out once a day, and today's may already have gone.";
