@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDate } from "@/lib/dates";
 
-// The side tab on the Logistics List and Freight Rates (like Today's Goals on the CRM, but on the left, just right of the
-// dark menu): click the tab and the panel slides out beside it. It shows which brokers have orders right now (Pending to Load and On the
-// Road together), how many loads and how much freight each has, and - behind the little triangle - the orders themselves.
+// A button at the top of the Logistics List and Freight Rates: click it and a panel drops down under it. It shows which
+// brokers have orders right now (Pending to Load and On the Road together), how many loads and how much freight each has,
+// and - behind the little triangle - the orders themselves.
 
 export interface BrokerOrderLoad {
   id: string;
@@ -68,9 +68,20 @@ export default function BrokerOrdersPopout({ loads }: { loads: BrokerOrderLoad[]
   }
 
   return (
-    <div ref={boxRef} className="fixed left-0 top-28 z-40 flex items-start print:hidden lg:left-60">
+    <div ref={boxRef} className="relative print:hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        title="Brokers with orders right now"
+        className="flex items-center gap-2 rounded-md border border-green-700 bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
+      >
+        <span>🚛 Brokers with orders</span>
+        <span className="rounded-full bg-white px-1.5 text-xs font-bold text-green-800">{groups.length}</span>
+        <span className="text-xs">{open ? "▴" : "▾"}</span>
+      </button>
       {open && (
-        <div className="max-h-[calc(100vh-9rem)] w-[22rem] max-w-[calc(100vw-3rem)] overflow-y-auto rounded-br-lg border border-l-0 border-black/15 bg-white p-3 text-sm text-black shadow-xl">
+        <div className="absolute left-0 top-full z-40 mt-1 max-h-[calc(100vh-10rem)] w-[22rem] max-w-[calc(100vw-3rem)] overflow-y-auto rounded-lg border border-black/15 bg-white p-3 text-sm text-black shadow-xl">
           <div className="mb-2 flex items-baseline justify-between gap-2 border-b border-black/10 pb-2">
             <p className="font-bold">
               {groups.length} broker{groups.length === 1 ? "" : "s"} · {totalLoads} load{totalLoads === 1 ? "" : "s"}
@@ -136,19 +147,6 @@ export default function BrokerOrdersPopout({ loads }: { loads: BrokerOrderLoad[]
           )}
         </div>
       )}
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        title="Brokers with orders right now"
-        className="flex flex-col items-center gap-1 rounded-r-lg border border-l-0 border-green-700 bg-green-600 px-1.5 py-3 text-xs font-bold text-white shadow-md hover:bg-green-700"
-      >
-        <span>{open ? "◂" : "▸"}</span>
-        <span style={{ writingMode: "vertical-rl" }} className="whitespace-nowrap">
-          🚛 Brokers with orders
-        </span>
-        <span className="rounded-full bg-white px-1.5 text-green-800">{groups.length}</span>
-      </button>
     </div>
   );
 }
