@@ -115,6 +115,19 @@ const LOOKS: Record<string, Look> = {
   },
 };
 
+LOOKS.pod_requests = {
+  name: "Pat",
+  role: "POD chaser",
+  skin: "#e0ac84",
+  hair: "#6b3f1d",
+  hairStyle: "short",
+  shirt: "#0f766e",
+  pants: "#1f2937",
+  gear: ["glasses", "clipboard", "pricetag"],
+  intro: "Every morning at 9 (not Sundays) I email each carrier a list of the delivered loads we still don't have a POD for.",
+  errand: "chasing PODs",
+};
+
 LOOKS.statement_requests = {
   name: "Sam",
   role: "Statement chaser",
@@ -708,6 +721,7 @@ export function AgentChat({ agent, events, waiting, renderSettings, onClose }: {
 
   const schedule = (a: Agent) => {
     if (a.key === "freight_statements") return "I read statement emails within 15 minutes of them arriving in the HOP@ mailbox.";
+    if (a.key === "pod_requests") return "I email carriers at 9 AM every day except Sunday, only when a delivered load is missing its POD.";
     if (a.key === "statement_requests") return "I start Monday at 7 AM and ask every 2 hours until 6 PM, then again each weekday until the statement is in.";
     if (a.key === "delivered_sheets" || a.key === "fob_campaign") return "I go out as soon as today's FOB prices have been filled in.";
     if (a.config.send_times?.length) return `I go out at ${a.config.send_times.join(", ")} (Central).`;
@@ -844,6 +858,11 @@ export function AgentChat({ agent, events, waiting, renderSettings, onClose }: {
           );
           if (!ok) return "No problem - I'll hold off.";
         }
+        if (a.key === "pod_requests") {
+          const test = (a.config.test_to ?? []).length > 0;
+          const ok = window.confirm(test ? "Send the sample POD request to the test address now?" : "Email every carrier that has delivered loads missing a POD, right now? This sends it even though it isn't 9 AM or it already went out today.");
+          if (!ok) return "No problem - I'll hold off.";
+        }
         if (a.key === "statement_requests") {
           const test = (a.config.test_to ?? []).length > 0;
           const ok = window.confirm(test ? "Send the sample statement request to the test address now?" : "Email a statement request to every active carrier that hasn't sent one this week, right now? This sends it even though it isn't Monday morning.");
@@ -857,6 +876,9 @@ export function AgentChat({ agent, events, waiting, renderSettings, onClose }: {
         const r = await runAgentNow(a.id);
         if (a.key === "freight_statements") {
           return r.created > 0 ? `Done - I read ${r.created} statement email${r.created === 1 ? "" : "s"}. Check your inbox for what I added.` : r.skipped.length > 0 ? r.skipped.join(" ") : "No new statement emails found.";
+        }
+        if (a.key === "pod_requests") {
+          return r.created > 0 ? `Done - emailed ${r.created} carrier${r.created === 1 ? "" : "s"} about missing PODs.` : r.skipped.length > 0 ? r.skipped.join(" ") : "Nothing to send - no delivered loads are waiting on a POD.";
         }
         if (a.key === "statement_requests") {
           return r.created > 0 ? `Done - ${r.created} statement request${r.created === 1 ? "" : "s"} sent.` : r.skipped.length > 0 ? r.skipped.join(" ") : "Nothing to send - every carrier has either sent a statement or was asked within the last 2 hours.";

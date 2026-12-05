@@ -130,6 +130,7 @@ const AGENT_ICON: Record<string, string> = {
   repack_requests: "📦",
   fob_campaign: "🥦",
   statement_requests: "📨",
+  pod_requests: "📄",
 };
 
 // "17:00" -> "5:00 PM"
@@ -180,14 +181,17 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
   const isSheets = agent.key === "delivered_sheets";
   const isRates = agent.key === "carrier_rates";
   const isStmtReq = agent.key === "statement_requests";
+  const isPodReq = agent.key === "pod_requests";
   const isStatements = agent.key === "freight_statements";
   const isFobMail = agent.key === "fob_campaign";
-  const isCustom = isSheets || isRates || isStmtReq || isStatements || isFobMail;
+  const isCustom = isSheets || isRates || isStmtReq || isPodReq || isStatements || isFobMail;
   const sheetLanes = agent.config.lanes?.length ? agent.config.lanes : ["houston", "dallas", "east-coast"];
   const [testTo, setTestTo] = useState((agent.config.test_to ?? []).join(", "));
   const [audienceTags, setAudienceTags] = useState((agent.config.audience_tags ?? []).join(", "));
   const scheduleText = isStatements
     ? "Reads statement emails within 15 minutes of arriving"
+    : isPodReq
+    ? `Every day except Sunday at ${fmtTime(agent.config.window_start ?? "09:00")}`
     : isStmtReq
     ? `Mondays from ${fmtTime(agent.config.window_start ?? "07:00")}, every ${agent.config.repeat_minutes ?? 120} min until ${fmtTime(agent.config.window_end ?? "18:00")}, each weekday until they send it`
     : isRates
@@ -210,7 +214,9 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
       ? "Each carrier"
       : agent.key === "customer_eta"
         ? "Each customer"
-        : isStmtReq
+        : isPodReq
+          ? ((agent.config.test_to ?? []).length > 0 ? "TEST ADDRESS ONLY" : "Each carrier with a missing POD")
+          : isStmtReq
           ? ((agent.config.test_to ?? []).length > 0 ? "TEST ADDRESS ONLY" : "Each carrier's accounting contact")
           : isRates
           ? ((agent.config.test_to ?? []).length > 0 ? "TEST ADDRESS ONLY" : "Each OTR carrier")
@@ -518,8 +524,14 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
         </div>
       )}
 
-      {(isRates || isStmtReq) && (
+      {(isRates || isStmtReq || isPodReq) && (
         <div className="space-y-3 text-xs">
+          {isPodReq && (
+            <p className="text-black/60 dark:text-white/60">
+              Every day except Sunday this emails each carrier one message listing the loads they have marked delivered where we still don&apos;t have the signed POD (the carrier&apos;s broker contact on
+              Logistics &gt; Carriers). A load drops off the list as soon as its POD is in. Nothing is sent when no POD is missing.
+            </p>
+          )}
           {isStmtReq && (
             <p className="text-black/60 dark:text-white/60">
               Every Monday morning this emails each active carrier&apos;s accounting contact (the broker contact if there is no accounting contact; set both on Logistics &gt; Carriers) asking for their statement,
@@ -539,14 +551,18 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
               <span className="block text-black/60 dark:text-white/60">First email at (Central)</span>
               <input type="time" className={field} defaultValue={agent.config.window_start ?? "07:00"} onBlur={(e) => e.target.value && save({ window_start: e.target.value })} />
             </label>
+            {!isPodReq && (
             <label className="space-y-0.5">
               <span className="block text-black/60 dark:text-white/60">Stop reminding at</span>
               <input type="time" className={field} defaultValue={agent.config.window_end ?? (isStmtReq ? "18:00" : "17:00")} onBlur={(e) => e.target.value && save({ window_end: e.target.value })} />
             </label>
+            )}
+            {!isPodReq && (
             <label className="space-y-0.5">
               <span className="block text-black/60 dark:text-white/60">Remind every (minutes)</span>
               <input type="number" min={15} className={field} defaultValue={agent.config.repeat_minutes ?? (isStmtReq ? 120 : 60)} onBlur={(e) => Number(e.target.value) >= 15 && save({ repeat_minutes: Number(e.target.value) })} />
             </label>
+            )}
           </div>
           <label className="block space-y-0.5">
             <span className="block text-black/60 dark:text-white/60">Test address (leave blank to email the carriers)</span>
@@ -724,6 +740,15 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
           disabled={pending}
           onClick={() =>
             start(async () => {
+              if (isPodReq) {
+                const test = (agent.config.test_to ?? []).length > 0;
+                const ok = window.confirm(
+                  test
+                    ? "Send the sample POD request to the test address now?"
+                    : "Email every carrier that has delivered loads missing a POD, right now? This sends it even though it isn't 9 AM or it already went out today.",
+                );
+                if (!ok) return;
+              }
               if (isStmtReq) {
                 const test = (agent.config.test_to ?? []).length > 0;
                 const ok = window.confirm(
@@ -762,7 +787,13 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
               }
               const r = await runAgentNow(agent.id);
               setMessage(
-                isStmtReq
+                isPodReq
+                  ? r.created > 0
+                    ? `${r.created} carrier${r.created === 1 ? "" : "s"} emailed for missing PODs.`
+                    : r.skipped.length > 0
+                      ? r.skipped.join(" ")
+                      : "Nothing to send - no delivered loads are waiting on a POD."
+                  : isStmtReq
                   ? r.created > 0
                     ? `${r.created} statement request${r.created === 1 ? "" : "s"} sent.`
                     : r.skipped.length > 0
