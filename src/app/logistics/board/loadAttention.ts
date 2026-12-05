@@ -30,16 +30,15 @@ export function loadDots(load: Load): LoadDot[] {
     : load.rate_con_sent
       ? { state: "ok", label: "Rate con sent", detail: "yes" }
       : { state: "bad", label: "Rate con sent", detail: "not sent yet" };
-  const signed: LoadDot =
-    !hasBroker || !load.rate_con_sent
-      ? { state: "off", label: "Carrier signed", detail: "waiting on the rate con" }
-      : load.ratecon_signed_at
-        ? { state: "ok", label: "Carrier signed", detail: `signed${load.ratecon_signed_by ? ` by ${load.ratecon_signed_by}` : ""}` }
-        : { state: load.status === "complete" ? "warn" : "off", label: "Carrier signed", detail: "not signed yet" };
+  const signed: LoadDot = !hasBroker
+    ? { state: "off", label: "Carrier signed", detail: "no carrier on this load" }
+    : load.ratecon_signed_at
+      ? { state: "ok", label: "Carrier signed", detail: `signed${load.ratecon_signed_by ? ` by ${load.ratecon_signed_by}` : ""}` }
+      : { state: "bad", label: "Carrier signed", detail: load.rate_con_sent ? "not signed yet" : "not signed (rate con not sent yet)" };
   const confirmedOk = Boolean(load.rate_confirmed_at) && Number(load.rate_confirmed_amount) === Number(load.rate);
   const confirmed: LoadDot =
     hasBroker && load.rate !== null
-      ? { state: confirmedOk ? "ok" : "off", label: "Rate confirmed", detail: confirmedOk ? "yes" : "not confirmed yet" }
+      ? { state: confirmedOk ? "ok" : "bad", label: "Rate confirmed", detail: confirmedOk ? "yes" : "not confirmed yet" }
       : { state: "off", label: "Rate confirmed", detail: "no carrier rate" };
   if (load.status === "pending_to_load") {
     const ready: LoadDot = load.ready_to_load ? { state: "ok", label: "Ready to load", detail: "yes" } : { state: "bad", label: "Ready to load", detail: "not ready" };

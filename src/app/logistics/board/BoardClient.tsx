@@ -311,7 +311,7 @@ export default function BoardClient({
         )}
 
         <p className="text-[11px] text-black/50 dark:text-white/50">
-          Dots, left to right: {DOT_LEGEND[tab]}. Green is done, red needs you, amber is waiting on someone, grey is not yet. A red bar on the left means something needs you.
+          Dots, left to right: {DOT_LEGEND[tab]}. Green is done, red is not done yet (not ready, rate con not sent, not signed, not confirmed), amber is waiting on a POD, grey does not apply. A red bar on the left means something needs you.
         </p>
       </div>
 
