@@ -92,6 +92,29 @@ export async function notifyCarrierNewLoad(loadId: string): Promise<void> {
   }
 }
 
+// Staff marked this load Ready to Load: the freight is ready at the pickup, so the carrier can send the truck.
+export async function notifyCarrierLoadReady(loadId: string): Promise<void> {
+  try {
+    if (!graphConfigured()) return;
+    const c = await carrierLoad(loadId);
+    if (!c || c.load.status !== "pending_to_load" || !c.load.ready_to_load) return;
+    const l = c.load;
+    const pickup = [l.source as string | null, ...c.pickups.map((p) => [p.vendor, p.location].filter(Boolean).join(" - ") || null)].filter(Boolean);
+    const lines = [
+      `Your load ${c.ref} is ready to load.`,
+      "",
+      ...(l.loading_date ? [`Loading: ${dateLabel(l.loading_date as string)}`] : []),
+      ...(pickup.length > 0 ? [`Pickup: ${pickup.join(" / ")}`] : []),
+      ...(c.stops.length > 0 ? ["", c.stops.length > 1 ? "Deliveries:" : "Delivery:", ...dropLines(c.stops)] : []),
+      "",
+      "Please send your truck and let us know your ETA to the pickup - reply to this email or add it on your list.",
+    ];
+    await send(c, `Ready to load - ${c.ref}`, lines);
+  } catch {
+    // marking it ready is saved either way
+  }
+}
+
 // Another order was added to a load that's already on the carrier's list (an updated rate confirmation is attached).
 export async function notifyCarrierOrderAdded(loadId: string, added: Row[]): Promise<void> {
   try {

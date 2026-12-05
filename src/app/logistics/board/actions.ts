@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { notifyCarrierCharge, notifyCarrierNewLoad, notifyCarrierOrderAdded, notifyCarrierRateConRevised, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
+import { notifyCarrierCharge, notifyCarrierLoadReady, notifyCarrierNewLoad, notifyCarrierOrderAdded, notifyCarrierRateConRevised, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
 // Same unpdf-based extraction as the Price Sheets PDF import - see that
 // file's comment for why unpdf specifically (serverless-safe, no separate
 // worker file to resolve at runtime).
@@ -87,8 +87,11 @@ async function saveSourceIsPickup(supabase: SupabaseClient, id: string, formData
 async function saveReadyInfo(supabase: SupabaseClient, id: string, formData: FormData): Promise<void> {
   if (formData.get("ready_present") !== "1") return;
   const ready = formData.get("ready_to_load") === "1";
+  const { data: was } = await supabase.from("loads").select("ready_to_load").eq("id", id).maybeSingle();
   const { error: readyError } = await supabase.from("loads").update({ ready_to_load: ready }).eq("id", id);
   if (readyError) throw new Error(readyError.message);
+  // Newly marked ready (not just saved again while already ready): tell the carrier.
+  if (ready && !was?.ready_to_load) after(() => notifyCarrierLoadReady(id));
   const readyEta = ready ? null : str(formData, "ready_eta");
   const pickupEta = str(formData, "pickup_eta");
   const { data: current } = await supabase.from("loads").select("pickup_eta").eq("id", id).maybeSingle();
@@ -618,8 +621,11 @@ export async function markPendingOrdersSeen() {
 
 export async function updateLoadReady(id: string, readyToLoad: boolean) {
   const supabase = await createClient();
+  const { data: was } = await supabase.from("loads").select("ready_to_load").eq("id", id).maybeSingle();
   const { error } = await supabase.from("loads").update({ ready_to_load: readyToLoad }).eq("id", id);
   if (error) throw new Error(error.message);
+  // Newly marked ready: tell the carrier (when the load has one).
+  if (readyToLoad && !was?.ready_to_load) after(() => notifyCarrierLoadReady(id));
   // Ready now: the "ready ETA" no longer applies (ignored if migration 192 isn't run yet).
   if (readyToLoad) await supabase.from("loads").update({ ready_eta: null }).eq("id", id);
   revalidateAll();
