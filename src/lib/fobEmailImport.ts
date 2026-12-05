@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { APP_TIMEZONE, todayISO } from "./dates";
+import { todayISO } from "./dates";
 import { matchFobPriceLines, parseFobPriceEmail } from "./fobEmailParse";
 import { ensureTodayFobItems } from "./fobDaily";
 import { SUPREME_EMAIL } from "./roles";
@@ -12,20 +12,8 @@ import type { FobItem } from "./types";
 // Only these senders count: Jacob, and the owner (forwarding an old email to test it).
 export const FOB_EMAIL_SENDERS = ["jromero@harvestbestinc.com", SUPREME_EMAIL.toLowerCase()];
 
-// An email that arrives outside these hours is recorded but not applied on its own - FOB Pharr
-// shows it with an "Apply now" button. Central time, minutes after midnight.
-export const FOB_EMAIL_WINDOW = { startMinutes: 5 * 60, endMinutes: 10 * 60, label: "5am-10am" };
-
 export function isAvailabilityEmail(msg: { fromEmail: string; subject: string }): boolean {
   return FOB_EMAIL_SENDERS.includes(msg.fromEmail.toLowerCase()) && /availab/i.test(msg.subject);
-}
-
-export function withinFobEmailWindow(receivedAtISO: string): boolean {
-  const f = new Intl.DateTimeFormat("en-US", { timeZone: APP_TIMEZONE, hour: "numeric", minute: "numeric", hourCycle: "h23" });
-  const parts = f.formatToParts(new Date(receivedAtISO));
-  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
-  const minutes = get("hour") * 60 + get("minute");
-  return minutes >= FOB_EMAIL_WINDOW.startMinutes && minutes <= FOB_EMAIL_WINDOW.endMinutes;
 }
 
 export interface FobEmailResult {
@@ -88,15 +76,6 @@ export async function importFobEmail(
     body_text: msg.fullText,
     entry_date: todayISO(),
   };
-
-  if (!withinFobEmailWindow(msg.receivedAt)) {
-    await db.from("fob_email_imports").insert({
-      ...base,
-      status: "skipped",
-      note: `Arrived outside the ${FOB_EMAIL_WINDOW.label} window, so it was not applied automatically.`,
-    });
-    return true;
-  }
 
   try {
     const result = await applyFobEmailText(db, msg.fullText);
