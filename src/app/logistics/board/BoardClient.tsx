@@ -15,6 +15,8 @@ import type { Submissions } from "@/lib/brokerPortal/staffReview";
 import BrokerSubmissions from "./BrokerSubmissions";
 import BrokerOrdersPopout from "../BrokerOrdersPopout";
 import LoadCard from "./LoadCard";
+import LoadRow from "./LoadRow";
+import { DOT_LEGEND, loadFlags } from "./loadAttention";
 import LoadModal from "./LoadModal";
 import PendingOrdersCheck from "./PendingOrdersCheck";
 import RateConfirmationImport from "./RateConfirmationImport";
@@ -46,6 +48,11 @@ export default function BoardClient({
   const [newStatus, setNewStatus] = useState<LoadStatus>("pending_to_load");
   const [customerFilter, setCustomerFilter] = useState("");
   const [orderSearch, setOrderSearch] = useState("");
+  const [carrierFilter, setCarrierFilter] = useState("");
+  const [tab, setTab] = useState<LoadStatus>("pending_to_load");
+  const [attentionOnly, setAttentionOnly] = useState(false);
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
+  const [completeShown, setCompleteShown] = useState(40);
 
   const modalOpen = editingLoad !== undefined;
 
@@ -75,18 +82,72 @@ export default function BoardClient({
     [loads],
   );
 
-  const filteredLoads = useMemo(() => {
+  const carrierOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const load of loads) if (load.brokers?.name?.trim()) names.add(load.brokers.name.trim());
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [loads]);
+
+  // Everything except the "needs attention" switch - so its count always shows how many loads it would narrow to.
+  const searched = useMemo(() => {
     const q = orderSearch.trim().toLowerCase().replace(/^#/, "");
     return loads.filter(
       (l) =>
         (!customerFilter || l.load_stops.some((s) => s.client_name?.trim() === customerFilter)) &&
+        (!carrierFilter || l.brokers?.name?.trim() === carrierFilter) &&
         (!q ||
           l.load_stops.some((s) => (s.order_number ?? "").toLowerCase().includes(q) || (s.po_number ?? "").toLowerCase().includes(q))),
     );
-  }, [loads, customerFilter, orderSearch]);
+  }, [loads, customerFilter, carrierFilter, orderSearch]);
+
+  const needsAttention = (l: Load) => loadFlags(l, rejectionsByLoadId[l.id]?.length ?? 0).length > 0;
+  const attentionCount = useMemo(
+    () => searched.filter((l) => loadFlags(l, rejectionsByLoadId[l.id]?.length ?? 0).length > 0).length,
+    [searched, rejectionsByLoadId],
+  );
+  const filteredLoads = attentionOnly ? searched.filter(needsAttention) : searched;
+  const countOf = (status: LoadStatus) => filteredLoads.filter((l) => l.status === status).length;
+  const anyFilter = Boolean(customerFilter || carrierFilter || orderSearch.trim() || attentionOnly);
+
+  function toggleOpen(id: string) {
+    setOpenIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function renderRow(load: Load) {
+    return (
+      <LoadRow
+        key={load.id}
+        load={load}
+        rejectionCount={rejectionsByLoadId[load.id]?.length ?? 0}
+        chargeTotal={(chargesByLoadId[load.id] ?? []).reduce((sum, c) => sum + Number(c.amount), 0)}
+        hasSelectedLot={(selectedLotsByLoadId[load.id] ?? []).length > 0}
+        open={openIds.has(load.id)}
+        onToggle={() => toggleOpen(load.id)}
+      >
+        <LoadCard
+          load={load}
+          onEdit={() => setEditingLoad(load)}
+          charges={chargesByLoadId[load.id]}
+          rejections={rejectionsByLoadId[load.id]}
+          selectedLotGrowers={selectedLotsByLoadId[load.id]}
+        />
+      </LoadRow>
+    );
+  }
+
+  const rawTabLoads = filteredLoads.filter((l) => l.status === tab);
+  // Delivered loads read newest-first; everything else keeps the server's oldest-first order (loads are fetched sorted
+  // ascending by loading_date, which is what Pending to Load's day-by-day grouping expects).
+  const tabLoads = tab === "complete" ? [...rawTabLoads].sort((a, b) => (b.loading_date ?? "").localeCompare(a.loading_date ?? "")) : rawTabLoads;
+  const otherHits = LOAD_STATUSES.filter((st) => st.value !== tab && countOf(st.value) > 0);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
         <BrokerOrdersPopout loads={loads} />
         {/* The check opens by itself the first time each day; this button opens it any time. */}
@@ -98,43 +159,6 @@ export default function BoardClient({
           cityOptions={cityOptions}
           autoOpen={initialOverdueLoads !== null}
         />
-        <label className="flex items-center gap-2 text-sm">
-          <span className="font-medium">Search order #</span>
-          <input
-            value={orderSearch}
-            onChange={(e) => setOrderSearch(e.target.value)}
-            placeholder="Order or PO number"
-            className="w-44 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black"
-          />
-        </label>
-        {orderSearch && (
-          <button onClick={() => setOrderSearch("")} className="text-xs font-medium text-black/50 hover:underline dark:text-white/50">
-            Clear
-          </button>
-        )}
-        <label className="flex items-center gap-2 text-sm">
-          <span className="font-medium">Filter by customer</span>
-          <select
-            value={customerFilter}
-            onChange={(e) => setCustomerFilter(e.target.value)}
-            className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black"
-          >
-            <option value="">All customers</option>
-            {customerOptions.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {customerFilter && (
-          <button
-            onClick={() => setCustomerFilter("")}
-            className="text-xs font-medium text-black/50 hover:underline dark:text-white/50"
-          >
-            Clear
-          </button>
-        )}
       </div>
 
       <BrokerSubmissions submissions={submissions} loads={loads} />
@@ -146,100 +170,150 @@ export default function BoardClient({
         existingLoads={existingLoads}
       />
 
-      {LOAD_STATUSES.map((section) => {
-        const rawSectionLoads = filteredLoads.filter(
-          (l) => l.status === section.value,
-        );
-        // Completed loads read newest-first - everything else keeps the
-        // server's oldest-first order (loads are fetched sorted ascending by
-        // loading_date, which is what "Pending to Load"'s day-by-day
-        // grouping below expects).
-        const sectionLoads =
-          section.value === "complete"
-            ? [...rawSectionLoads].sort((a, b) =>
-                (b.loading_date ?? "").localeCompare(a.loading_date ?? ""),
-              )
-            : rawSectionLoads;
-        return (
-          <section key={section.value}>
-            <div className="mb-3 flex items-center justify-between border-b-2 border-green-600 pb-2">
-              <h2 className="text-lg font-bold text-green-700 dark:text-green-400">
-                {section.label}{" "}
-                <span className="text-sm font-normal text-black/40">
-                  ({sectionLoads.length})
-                </span>
-              </h2>
-              <button
-                onClick={() => {
-                  setNewStatus(section.value);
-                  setEditingLoad(null);
-                }}
-                className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
-              >
-                + Add Load
-              </button>
-            </div>
-            {sectionLoads.length === 0 ? (
-              <p className="text-sm text-black/40 dark:text-white/40">
-                No loads here.
+      <div className="@container space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={orderSearch}
+            onChange={(e) => setOrderSearch(e.target.value)}
+            placeholder="Search order or PO #"
+            aria-label="Search order or PO number"
+            className="w-44 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black"
+          />
+          <select
+            value={customerFilter}
+            onChange={(e) => setCustomerFilter(e.target.value)}
+            aria-label="Filter by customer"
+            className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black"
+          >
+            <option value="">All customers</option>
+            {customerOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={carrierFilter}
+            onChange={(e) => setCarrierFilter(e.target.value)}
+            aria-label="Filter by carrier"
+            className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black"
+          >
+            <option value="">All carriers</option>
+            {carrierOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={() => setAttentionOnly((v) => !v)}
+            aria-pressed={attentionOnly}
+            title="Show only the loads with something that needs you: not ready, missing appointment, rate con not sent, no ETA, POD to review, claims, rejections"
+            className={`rounded-md border px-2.5 py-1.5 text-sm font-medium ${
+              attentionOnly
+                ? "border-red-600 bg-red-600 text-white"
+                : "border-red-300 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
+            }`}
+          >
+            ⚠ Needs attention {attentionCount}
+          </button>
+          {anyFilter && (
+            <button
+              onClick={() => {
+                setOrderSearch("");
+                setCustomerFilter("");
+                setCarrierFilter("");
+                setAttentionOnly(false);
+              }}
+              className="text-xs font-medium text-black/50 hover:underline dark:text-white/50"
+            >
+              Clear filters
+            </button>
+          )}
+          <span className="flex-1" />
+          <button
+            onClick={() => {
+              setNewStatus(tab);
+              setEditingLoad(null);
+            }}
+            className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
+          >
+            + Add Load
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 border-b-2 border-green-600 pb-2">
+          {LOAD_STATUSES.map((st) => (
+            <button
+              key={st.value}
+              onClick={() => setTab(st.value)}
+              aria-pressed={tab === st.value}
+              className={`rounded-md border px-3 py-1.5 text-sm font-medium ${
+                tab === st.value
+                  ? "border-green-600 bg-green-600 text-white"
+                  : "border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
+              }`}
+            >
+              {st.label} <span className={tab === st.value ? "opacity-80" : "text-black/45 dark:text-white/45"}>{countOf(st.value)}</span>
+            </button>
+          ))}
+        </div>
+
+        {tabLoads.length === 0 ? (
+          <div className="py-6 text-sm text-black/50 dark:text-white/50">
+            <p>{anyFilter ? "No loads here match the filters." : "No loads here."}</p>
+            {otherHits.length > 0 && (
+              <p className="mt-1">
+                Matches in:{" "}
+                {otherHits.map((st, i) => (
+                  <span key={st.value}>
+                    {i > 0 && ", "}
+                    <button onClick={() => setTab(st.value)} className="font-medium text-green-700 hover:underline dark:text-green-400">
+                      {st.label} ({countOf(st.value)})
+                    </button>
+                  </span>
+                ))}
               </p>
-            ) : section.value === "pending_to_load" ? (
-              <div className="space-y-5">
-                {groupByLoadingDate(sectionLoads).map((group, idx) => (
-                  <div
-                    key={group.date ?? "no-date"}
-                    className={
-                      idx > 0
-                        ? "border-t border-dashed border-black/15 pt-4 dark:border-white/20"
-                        : undefined
-                    }
-                  >
-                    <h3 className="mb-2 text-sm font-semibold text-black/60 dark:text-white/60">
-                      {group.date ? formatDate(group.date) : "No Date Set"}{" "}
-                      <span className="font-normal text-black/40">
-                        ({group.loads.length})
-                      </span>
-                    </h3>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {group.loads.map((load) => (
-                        <LoadCard
-                          key={load.id}
-                          load={load}
-                          onEdit={() => setEditingLoad(load)}
-                          dateFirst
-                          charges={chargesByLoadId[load.id]}
-                          rejections={rejectionsByLoadId[load.id]}
-                          selectedLotGrowers={selectedLotsByLoadId[load.id]}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div
-                className={
-                  section.value === "complete"
-                    ? "space-y-1.5"
-                    : "grid gap-3 sm:grid-cols-2"
-                }
-              >
-                {sectionLoads.map((load) => (
-                  <LoadCard
-                    key={load.id}
-                    load={load}
-                    compact={section.value === "complete"}
-                    onEdit={() => setEditingLoad(load)}
-                    charges={chargesByLoadId[load.id]}
-                    rejections={rejectionsByLoadId[load.id]}
-                    selectedLotGrowers={selectedLotsByLoadId[load.id]}
-                  />
-                ))}
+            )}
+          </div>
+        ) : tab === "pending_to_load" ? (
+          <div>
+            {groupByLoadingDate(tabLoads).map((group) => {
+              const ready = group.loads.filter((l) => l.ready_to_load).length;
+              return (
+                <div key={group.date ?? "no-date"}>
+                  <h3 className="mb-1 mt-4 flex flex-wrap items-baseline justify-between gap-2 text-sm font-semibold">
+                    <span>{group.date ? formatDate(group.date) : "No Date Set"}</span>
+                    <span className="text-xs font-normal text-black/55 dark:text-white/55">
+                      {group.loads.length} {group.loads.length === 1 ? "load" : "loads"} · {ready} ready
+                      {group.loads.length - ready > 0 ? ` · ${group.loads.length - ready} not ready` : ""}
+                    </span>
+                  </h3>
+                  <div className="border-t border-black/10 dark:border-white/10">{group.loads.map(renderRow)}</div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="border-t border-black/10 dark:border-white/10">
+            {(tab === "complete" ? tabLoads.slice(0, completeShown) : tabLoads).map(renderRow)}
+            {tab === "complete" && tabLoads.length > completeShown && (
+              <div className="py-3 text-center">
+                <button
+                  onClick={() => setCompleteShown((n) => n + 40)}
+                  className="rounded-md border border-black/20 px-3 py-1.5 text-sm font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
+                >
+                  Show {Math.min(40, tabLoads.length - completeShown)} more ({tabLoads.length - completeShown} older)
+                </button>
               </div>
             )}
-          </section>
-        );
-      })}
+          </div>
+        )}
+
+        <p className="text-[11px] text-black/50 dark:text-white/50">
+          Dots, left to right: {DOT_LEGEND[tab]}. Green is done, red needs you, amber is waiting on someone, grey is not yet. A red bar on the left means something needs you.
+        </p>
+      </div>
 
       {modalOpen && (
         <LoadModal
