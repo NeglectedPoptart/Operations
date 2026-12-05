@@ -118,6 +118,8 @@ export default function BoardClient({
     });
   }
 
+  const podsByLoad = new Map(submissions.pods.map((p) => [p.loadId, p]));
+
   function renderRow(load: Load) {
     return (
       <LoadRow
@@ -135,6 +137,7 @@ export default function BoardClient({
           charges={chargesByLoadId[load.id]}
           rejections={rejectionsByLoadId[load.id]}
           selectedLotGrowers={selectedLotsByLoadId[load.id]}
+          podReview={podsByLoad.get(load.id)}
         />
       </LoadRow>
     );
@@ -311,7 +314,7 @@ export default function BoardClient({
         )}
 
         <p className="text-[11px] text-black/50 dark:text-white/50">
-          Dots, left to right: {DOT_LEGEND[tab]}. Green is done, red is not done yet (not ready, rate con not sent, not signed, not confirmed), amber is waiting on a POD, grey does not apply. A red bar on the left means something needs you.
+          Dots, left to right: {DOT_LEGEND[tab]}. Green is done, red is not done yet (not ready, rate con not sent, not signed, not confirmed), amber is a POD waiting for your review, grey does not apply. A red bar on the left means something needs you.
         </p>
       </div>
 

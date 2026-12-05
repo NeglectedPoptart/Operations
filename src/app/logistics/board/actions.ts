@@ -519,7 +519,8 @@ export async function recordRejection(input: {
 
   const stamp = (input.rejectedOn || todayISO()).slice(5).replace("-", "/").replace(/^0/, "");
   const line = `↩ Rejection ${stamp}: ${rejected?.client_name ?? "a drop"}${rejected?.order_number ? ` #${rejected.order_number}` : ""}${input.what.trim() ? ` - ${input.what.trim()}` : ""}${input.reason.trim() ? ` (${input.reason.trim()})` : ""} → redelivering to ${input.newStop.client_name}${input.newStop.order_number ? ` #${input.newStop.order_number}` : ""}`;
-  const patch: Record<string, unknown> = { notes: [load.notes as string | null, line].filter(Boolean).join("\n") };
+  // A rejection means the freight is being redelivered, so any earlier POD the carrier uploaded no longer counts as waiting for review.
+  const patch: Record<string, unknown> = { notes: [load.notes as string | null, line].filter(Boolean).join("\n"), pod_submitted_at: null };
   if (input.reopen && load.status === "complete") {
     patch.status = "on_the_road";
     patch.pod_pending = false;
@@ -942,6 +943,16 @@ export async function removeLoadDocument(id: string): Promise<{ ok: true } | { e
 export async function resetRateConSignature(loadId: string): Promise<{ ok: true } | { error: string }> {
   const supabase = await createClient();
   const { error } = await supabase.from("loads").update({ ratecon_signed_at: null, ratecon_signed_by: null }).eq("id", loadId);
+  if (error) return { error: error.message };
+  revalidateAll();
+  return { ok: true };
+}
+
+// Clears the "POD to review" alert on a load without delivering it or sending the POD back - for an alert that is
+// out of date (its POD was already handled, or a rejection replaced it).
+export async function clearPodFlag(loadId: string): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  const { error } = await supabase.from("loads").update({ pod_submitted_at: null }).eq("id", loadId);
   if (error) return { error: error.message };
   revalidateAll();
   return { ok: true };

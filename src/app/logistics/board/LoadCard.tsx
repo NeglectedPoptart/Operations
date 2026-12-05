@@ -3,12 +3,15 @@
 import { useState, useTransition } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import {
+  clearPodFlag,
   deleteLoad,
   setPodPending,
   updateLoadRateConSent,
   updateLoadReady,
   updateLoadStatus,
 } from "./actions";
+import { PodRow } from "./BrokerSubmissions";
+import type { Submissions } from "@/lib/brokerPortal/staffReview";
 import { AddPodButton, ClaimBanner, LoadClaimCharges, RequestUpdateButton, SendDeliveredNoticeButton, StopPodControls } from "./LoadExtras";
 import type { LoadCharge } from "@/lib/loadCharges";
 import type { LoadRejection } from "@/lib/loadRejections";
@@ -69,6 +72,31 @@ function EtaTiles({ load, compact }: { load: Load; compact?: boolean }) {
   return <div className={`flex flex-wrap gap-1.5 ${compact ? "mt-1" : "mt-2"}`}>{tiles}</div>;
 }
 
+// The alert says a POD is waiting, but there is no pending POD file to review here (it was already handled, replaced by a
+// rejection, or this window doesn't list carrier submissions): offer to clear the alert.
+function StalePodAlert({ loadId, onDone }: { loadId: string; onDone: () => void }) {
+  const [busy, startClear] = useTransition();
+  return (
+    <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-black dark:border-amber-800 dark:bg-amber-900/20 dark:text-white">
+      <p>
+        There&apos;s no POD file waiting for review on this load right now (look for it under <b>Carrier submissions to review</b> at the top of the Logistics List if you expect one). If you&apos;ve dealt with it, clear the alert.
+      </p>
+      <button
+        disabled={busy}
+        onClick={() =>
+          startClear(async () => {
+            await clearPodFlag(loadId);
+            onDone();
+          })
+        }
+        className="rounded-md bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-50"
+      >
+        Clear the alert
+      </button>
+    </div>
+  );
+}
+
 export default function LoadCard({
   load,
   onEdit,
@@ -77,6 +105,7 @@ export default function LoadCard({
   charges = [],
   rejections = [],
   selectedLotGrowers,
+  podReview,
 }: {
   load: Load;
   onEdit: () => void;
@@ -90,10 +119,13 @@ export default function LoadCard({
   // Grower name(s) from any Mexico Arrivals row paired with this load -
   // undefined/empty means nothing's been paired to it.
   selectedLotGrowers?: string[];
+  // The carrier's POD waiting for review on this load (from Carrier submissions), when the page has it.
+  podReview?: Submissions["pods"][number];
 }) {
   const [pending, startTransition] = useTransition();
   const confirm = useConfirm();
   const [showExtras, setShowExtras] = useState(false);
+  const [showPod, setShowPod] = useState(false);
   const chargeTotal = charges.reduce((s, c) => s + Number(c.amount), 0);
 
   function handleStatusChange(status: LoadStatus) {
@@ -296,15 +328,30 @@ export default function LoadCard({
                 </span>
               )}
               {load.pod_submitted_at && (
-                <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" title="The carrier uploaded a POD - review it at the top of the page">
-                  📎 POD to review
-                </span>
+                <button
+                  onClick={() => setShowPod((v) => !v)}
+                  aria-expanded={showPod}
+                  className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-300"
+                  title="The carrier uploaded a POD - click to review it here"
+                >
+                  📎 POD to review {showPod ? "▴" : "▾"}
+                </button>
               )}
               {load.status === "on_the_road" && <RequestUpdateButton load={load} className="rounded px-2 py-0.5 text-xs font-medium border border-black/20 hover:bg-black/5 dark:border-white/20" />}
             </>
           }
         />
       </div>
+
+      {load.pod_submitted_at && showPod && (
+        <div className="mt-2">
+          {podReview ? (
+            <PodRow pod={podReview} label="this load" />
+          ) : (
+            <StalePodAlert loadId={load.id} onDone={() => setShowPod(false)} />
+          )}
+        </div>
+      )}
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         {statusSelect}

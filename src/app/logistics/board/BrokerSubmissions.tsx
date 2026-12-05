@@ -59,7 +59,7 @@ export default function BrokerSubmissions({ submissions, loads }: { submissions:
   );
 }
 
-function PodRow({ pod, label }: { pod: Submissions["pods"][number]; label: string }) {
+export function PodRow({ pod, label }: { pod: Submissions["pods"][number]; label: string }) {
   const { busy, run } = useRun();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");

@@ -48,8 +48,8 @@ export function loadDots(load: Load): LoadDot[] {
     const pod: LoadDot = load.pod_submitted_at
       ? { state: "warn", label: "POD", detail: "uploaded by the carrier, to review" }
       : load.pod_pending
-        ? { state: "warn", label: "POD", detail: "pending" }
-        : { state: "off", label: "POD", detail: "not in yet" };
+        ? { state: "bad", label: "POD", detail: "carrier says delivered, no POD yet" }
+        : { state: "bad", label: "POD", detail: "no POD yet" };
     return [sent, signed, confirmed, pod];
   }
   return [sent, signed, confirmed];
