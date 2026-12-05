@@ -129,6 +129,7 @@ const AGENT_ICON: Record<string, string> = {
   freight_statements: "🧾",
   repack_requests: "📦",
   fob_campaign: "🥦",
+  statement_requests: "📨",
 };
 
 // "17:00" -> "5:00 PM"
@@ -178,14 +179,17 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
   const autoApply = agent.key === "load_eta" || (agent.config.auto_apply_replies ?? agent.mode === "auto");
   const isSheets = agent.key === "delivered_sheets";
   const isRates = agent.key === "carrier_rates";
+  const isStmtReq = agent.key === "statement_requests";
   const isStatements = agent.key === "freight_statements";
   const isFobMail = agent.key === "fob_campaign";
-  const isCustom = isSheets || isRates || isStatements || isFobMail;
+  const isCustom = isSheets || isRates || isStmtReq || isStatements || isFobMail;
   const sheetLanes = agent.config.lanes?.length ? agent.config.lanes : ["houston", "dallas", "east-coast"];
   const [testTo, setTestTo] = useState((agent.config.test_to ?? []).join(", "));
   const [audienceTags, setAudienceTags] = useState((agent.config.audience_tags ?? []).join(", "));
   const scheduleText = isStatements
     ? "Reads statement emails within 15 minutes of arriving"
+    : isStmtReq
+    ? `Mondays from ${fmtTime(agent.config.window_start ?? "07:00")}, every ${agent.config.repeat_minutes ?? 120} min until ${fmtTime(agent.config.window_end ?? "18:00")}, each weekday until they send it`
     : isRates
     ? `Mondays from ${fmtTime(agent.config.window_start ?? "07:00")}, then every ${agent.config.repeat_minutes ?? 60} min until updated`
     : isSheets || isFobMail
@@ -206,7 +210,9 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
       ? "Each carrier"
       : agent.key === "customer_eta"
         ? "Each customer"
-        : isRates
+        : isStmtReq
+          ? ((agent.config.test_to ?? []).length > 0 ? "TEST ADDRESS ONLY" : "Each carrier's accounting contact")
+          : isRates
           ? ((agent.config.test_to ?? []).length > 0 ? "TEST ADDRESS ONLY" : "Each OTR carrier")
           : isStatements
           ? `Every HOPS user${recipientCount > 0 ? ` + ${recipientCount} other address${recipientCount === 1 ? "" : "es"}` : ""}`
@@ -512,13 +518,22 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
         </div>
       )}
 
-      {isRates && (
+      {(isRates || isStmtReq) && (
         <div className="space-y-3 text-xs">
+          {isStmtReq && (
+            <p className="text-black/60 dark:text-white/60">
+              Every Monday morning this emails each active carrier&apos;s accounting contact (the broker contact if there is no accounting contact; set both on Logistics &gt; Carriers) asking for their statement,
+              then asks again every 2 hours until 6:00 PM. If it still hasn&apos;t come, it starts again the next weekday at 7:00 AM, and keeps going until the carrier sends it. A statement they reply with is read by the
+              Statement Clerk (turn that agent on too) and added to Accounting &gt; Logistics Invoicing, which also stops the requests. Nothing goes out on weekends.
+            </p>
+          )}
+          {isRates && (
           <p className="text-black/60 dark:text-white/60">
             Every Monday this emails each active OTR carrier (one with a follow-up email under Carrier emails) a nicely designed request to log in and
             update their rates, with a button to the rate portal and a big &ldquo;I&apos;ve submitted my rates&rdquo; button. A carrier who hasn&apos;t entered rates
             gets it again every hour until they have, or tap the done button, which also notifies you. Nothing goes out on other days.
           </p>
+          )}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <label className="space-y-0.5">
               <span className="block text-black/60 dark:text-white/60">First email at (Central)</span>
@@ -526,11 +541,11 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
             </label>
             <label className="space-y-0.5">
               <span className="block text-black/60 dark:text-white/60">Stop reminding at</span>
-              <input type="time" className={field} defaultValue={agent.config.window_end ?? "17:00"} onBlur={(e) => e.target.value && save({ window_end: e.target.value })} />
+              <input type="time" className={field} defaultValue={agent.config.window_end ?? (isStmtReq ? "18:00" : "17:00")} onBlur={(e) => e.target.value && save({ window_end: e.target.value })} />
             </label>
             <label className="space-y-0.5">
               <span className="block text-black/60 dark:text-white/60">Remind every (minutes)</span>
-              <input type="number" min={15} className={field} defaultValue={agent.config.repeat_minutes ?? 60} onBlur={(e) => Number(e.target.value) >= 15 && save({ repeat_minutes: Number(e.target.value) })} />
+              <input type="number" min={15} className={field} defaultValue={agent.config.repeat_minutes ?? (isStmtReq ? 120 : 60)} onBlur={(e) => Number(e.target.value) >= 15 && save({ repeat_minutes: Number(e.target.value) })} />
             </label>
           </div>
           <label className="block space-y-0.5">
@@ -709,6 +724,15 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
           disabled={pending}
           onClick={() =>
             start(async () => {
+              if (isStmtReq) {
+                const test = (agent.config.test_to ?? []).length > 0;
+                const ok = window.confirm(
+                  test
+                    ? "Send the sample statement request to the test address now?"
+                    : "Email a statement request to every active carrier that hasn't sent one this week, right now? This sends it even though it isn't Monday morning.",
+                );
+                if (!ok) return;
+              }
               if (isRates) {
                 const test = (agent.config.test_to ?? []).length > 0;
                 const ok = window.confirm(
@@ -738,7 +762,13 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
               }
               const r = await runAgentNow(agent.id);
               setMessage(
-                isRates
+                isStmtReq
+                  ? r.created > 0
+                    ? `${r.created} statement request${r.created === 1 ? "" : "s"} sent.`
+                    : r.skipped.length > 0
+                      ? r.skipped.join(" ")
+                      : "Nothing to send - every carrier has either sent a statement or was asked within the last 2 hours."
+                  : isRates
                   ? r.created > 0
                     ? `${r.created} rate request${r.created === 1 ? "" : "s"} sent.`
                     : r.skipped.length > 0

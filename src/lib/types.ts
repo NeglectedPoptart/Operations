@@ -41,6 +41,25 @@ export interface Broker {
   // carrier - separate from last_activity_at, which only bumps on a
   // Done/note event, not just running a check.
   last_statement_checked_at: string | null;
+  // Carrier profile (Logistics > Carriers, migration 198). The broker contact's email is followup_email above.
+  broker_contact_name?: string | null;
+  broker_contact_phone?: string | null;
+  // Statement requests go to the accounting contact (several addresses comma separated), else to the broker contact.
+  accounting_contact_name?: string | null;
+  accounting_contact_email?: string | null;
+  accounting_contact_phone?: string | null;
+  location_address?: string | null;
+  location_city?: string | null;
+  location_state?: string | null;
+  location_zip?: string | null;
+  billing_address?: string | null;
+  billing_city?: string | null;
+  billing_state?: string | null;
+  billing_zip?: string | null;
+  mc_number?: string | null;
+  dot_number?: string | null;
+  payment_terms?: string | null;
+  profile_notes?: string | null;
 }
 
 // Logistics: Invoicing ---------------------------------------------------

@@ -208,7 +208,12 @@ async function allowedSender(db: SupabaseClient, agent: Agent, from: string): Pr
   if ((agent.config.recipients ?? []).some((e) => e.trim().toLowerCase() === email)) return true;
   // Any HOPS login except a carrier's.
   const { data } = await db.from("profiles").select("email, role");
-  return (data ?? []).some((p) => ((p.email as string | null) ?? "").trim().toLowerCase() === email && p.role !== "broker_carrier");
+  if ((data ?? []).some((p) => ((p.email as string | null) ?? "").trim().toLowerCase() === email && p.role !== "broker_carrier")) return true;
+  // A carrier's own contact (broker or accounting) answering a statement request.
+  const { data: brokers, error } = await db.from("brokers").select("followup_email, accounting_contact_email");
+  if (error) return false;
+  const listed = (brokers ?? []).flatMap((b) => [b.followup_email as string | null, b.accounting_contact_email as string | null]).flatMap((v) => (v ?? "").split(/[;,\s]+/)).map((e) => e.trim().toLowerCase());
+  return listed.includes(email);
 }
 
 interface Outcome {
