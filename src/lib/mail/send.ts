@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { appBaseUrl } from "@/lib/carrierRates/token";
 import { graphConfigured, sendEmail as graphSend } from "@/lib/agents/graph";
+import { awayEmails } from "./away";
 import { applyMerge, ensureCompliance, htmlToText, renderBlocks, SAMPLE_VARS, type Block, type MergeVars } from "./blocks";
 
 // Campaign sending. Server-side only.
@@ -177,7 +178,7 @@ export async function audienceCount(db: SupabaseClient, tags: string[]): Promise
 }
 
 // Snapshots the email (so edits mid-send don't change it) and queues one row per subscribed contact.
-export async function startCampaign(db: SupabaseClient, campaign: CampaignRow): Promise<{ total: number } | { error: string }> {
+export async function startCampaign(db: SupabaseClient, campaign: CampaignRow): Promise<{ total: number; away?: number } | { error: string }> {
   if (!campaign.subject.trim()) return { error: "Add a subject line first." };
   const html = compileCampaign(campaign);
   const contacts: { id: string; email: string }[] = [];
@@ -190,6 +191,11 @@ export async function startCampaign(db: SupabaseClient, campaign: CampaignRow): 
     if (!data || data.length < 1000) break;
   }
   if (contacts.length === 0) return { error: "Nobody is subscribed in that audience." };
+  // Left out until they're back: anyone whose out-of-office reply said they are away (migration 197).
+  const away = await awayEmails(db, contacts.map((c) => c.email));
+  if (away.size > 0) {
+    for (let i = contacts.length - 1; i >= 0; i--) if (away.has(contacts[i].email.toLowerCase())) contacts.splice(i, 1);
+  }
 
   for (let i = 0; i < contacts.length; i += 500) {
     const rows = contacts.slice(i, i + 500).map((c) => ({ campaign_id: campaign.id, contact_id: c.id, email: c.email, status: "queued" }));
@@ -201,7 +207,7 @@ export async function startCampaign(db: SupabaseClient, campaign: CampaignRow): 
     .from("mail_campaigns")
     .update({ status: "sending", started_at: new Date().toISOString(), rendered_html: html, total_count: count ?? contacts.length, updated_at: new Date().toISOString() })
     .eq("id", campaign.id);
-  return { total: count ?? contacts.length };
+  return { total: count ?? contacts.length, away: away.size };
 }
 
 export interface Progress {

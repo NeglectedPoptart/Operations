@@ -5,6 +5,7 @@ import { customerKey } from "./customerKey";
 import { isAvailabilityEmail, importFobEmail } from "@/lib/fobEmailImport";
 import { runDeliveredSheets } from "./deliveredSheets";
 import { runFobCampaign } from "./fobCampaign";
+import { handleAwayEmail, pollSalesAway } from "./awayNotices";
 import { runCarrierRates } from "./carrierRates";
 import { handleStatementEmail, runFreightStatements } from "./freightStatements";
 import { handleQcInspectionEmail } from "./qcInspectionEmail";
@@ -1274,6 +1275,14 @@ export async function pollInbox(
       if (tag) ({ data: thread } = await db.from("agent_threads").select("*").eq("tag", tag).maybeSingle<AgentThread>());
     }
     if (!thread) {
+      // An out-of-office reply to a price sheet that reached this mailbox: note the day they're back (the sheets skip them until then).
+      if (
+        await handleAwayEmail(db, msg, "HOP@ mailbox", (kind, message) => logEvent(db, null, kind, message)).catch(() => false)
+      ) {
+        processed++;
+        await markRead(msg.id).catch(() => {});
+        continue;
+      }
       // A carrier's freight statement (PDF, Excel, CSV or a table in the email) sent in by a HOPS user: added to that
       // carrier's invoice list on Accounting > Logistics Invoicing.
       if (
@@ -1502,6 +1511,11 @@ export async function pollInbox(
 
   if (messages.length > 0) {
     await db.from("agent_state").upsert({ key: "inbox_cursor", value: cursor, updated_at: new Date().toISOString() });
+  }
+  // Out-of-office replies that landed in the Sales mailbox (read only).
+  if (Date.now() - started < 38_000) {
+    await step("Checking the Sales mailbox for out-of-office replies");
+    await pollSalesAway(db, (kind, message) => logEvent(db, null, kind, message)).catch(() => {});
   }
   // Full-size photos for LotPath reports imported earlier (their PDFs only carry thumbnails) - a few each pass.
   const photoBudget = Math.min(20_000, 42_000 - (Date.now() - started));

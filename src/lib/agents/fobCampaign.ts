@@ -104,7 +104,7 @@ export async function runFobCampaign(db: SupabaseClient, agent: Agent, ctx: FobC
     // Marked done now - the 15-minute run keeps sending to everyone (processMail) even if this run runs out of time.
     await db.from("agent_state").upsert({ key: sentKey(today, false), value: `started ${new Date().toISOString()}`, updated_at: new Date().toISOString() });
     const progress = await processCampaign(db, row.id as string, 35_000);
-    await ctx.log("sent", `${EYEBROW} - ${progress.sent} of ${started.total} sent so far${progress.queued > 0 ? " (the rest go out on the next runs)" : ""}.`);
+    await ctx.log("sent", `${EYEBROW} - ${progress.sent} of ${started.total} sent so far${progress.queued > 0 ? " (the rest go out on the next runs)" : ""}${started.away ? `; ${started.away} skipped (out of the office)` : ""}.`);
     await ctx.notify("HOPS Agents", `FOB price sheet email sent to ${started.total} contact${started.total === 1 ? "" : "s"}.`);
     return 1;
   } catch (err) {

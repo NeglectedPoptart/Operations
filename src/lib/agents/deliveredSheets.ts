@@ -4,6 +4,7 @@ import { ensureTodayFobItems } from "../fobDaily";
 import { DEFAULT_DELIVERED_MESSAGE, DELIVERED_DESTINATION, DELIVERED_LANES, EAST_COAST_LANES, eastCoastSheet, houstonDallasSheet } from "../deliveredSheetSpec";
 import { renderDeliveredSheetImage } from "../deliveredSheetsServer";
 import type { FobFreightRate, FobItem } from "../types";
+import { awayEmails } from "../mail/away";
 import { sendEmail } from "./graph";
 import type { Agent } from "./types";
 
@@ -98,9 +99,26 @@ async function sendLane(
     await ctx.log("skipped", `${destination} Delivered: emailing isn't set up yet (migration 151).`);
     return false;
   }
-  const to = parseList(listRow?.to_emails);
-  const cc = parseList(listRow?.cc_emails);
-  const bcc = parseList(listRow?.bcc_emails);
+  let to = parseList(listRow?.to_emails);
+  let cc = parseList(listRow?.cc_emails);
+  let bcc = parseList(listRow?.bcc_emails);
+  // Anyone whose out-of-office reply said they're away is left out until the day they're back.
+  const away = testTo.length > 0 ? new Map<string, string>() : await awayEmails(db, [...to, ...cc, ...bcc]);
+  if (away.size > 0) {
+    const keep = (list: string[]) => list.filter((e) => !away.has(e.toLowerCase()));
+    const before = to.length + cc.length + bcc.length;
+    to = keep(to);
+    cc = keep(cc);
+    bcc = keep(bcc);
+    await ctx.log("info", `${destination} Delivered: left out ${before - (to.length + cc.length + bcc.length)} out-of-office recipient${away.size === 1 ? "" : "s"} (${[...away.entries()].map(([e, d]) => `${e} back ${d}`).join(", ")}).`);
+    if (to.length + cc.length + bcc.length === 0) {
+      await markDone("everyone on the list is out of the office");
+      await ctx.log("skipped", `${destination} Delivered: everyone on the list is out of the office, so nothing was sent.`);
+      return false;
+    }
+    // Everyone on To is away but others remain: Sales takes the To line so the message still goes out.
+    if (to.length === 0 && cc.length + bcc.length > 0) to = [REPLY_TO];
+  }
   if (to.length + cc.length + bcc.length === 0) {
     await ctx.log("skipped", `${destination} Delivered: no recipients are set - use Recipients on its Delivered page.`);
     if (ctx.force) ctx.notes.push(`${destination}: no recipients set.`);

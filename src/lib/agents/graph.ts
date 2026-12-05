@@ -151,15 +151,18 @@ export interface InboxMessage {
   // A picture embedded in the body of the email (what a phone photo pasted into a reply becomes). Microsoft's
   // hasAttachments leaves these out, so a reply whose only file is one reads as having no attachments.
   hasInlineImages: boolean;
+  // Sent by a mail system rather than a person (an out-of-office is one) - from the Auto-Submitted header.
+  autoReplied: boolean;
 }
 
-export async function listInboxSince(sinceISO: string, limit: number): Promise<InboxMessage[]> {
-  const mailbox = encodeURIComponent(agentMailbox());
+// The HOP@ inbox by default; pass another mailbox the app is allowed to read (the Sales mailbox, for out-of-office replies).
+export async function listInboxSince(sinceISO: string, limit: number, mailboxAddress?: string): Promise<InboxMessage[]> {
+  const mailbox = encodeURIComponent(mailboxAddress ?? agentMailbox());
   const params = new URLSearchParams({
     $filter: `receivedDateTime ge ${sinceISO}`,
     $orderby: "receivedDateTime asc",
     $top: String(limit),
-    $select: "id,subject,from,receivedDateTime,conversationId,uniqueBody,body,hasAttachments",
+    $select: "id,subject,from,receivedDateTime,conversationId,uniqueBody,body,hasAttachments,internetMessageHeaders",
   });
   const res = await graph(`/users/${mailbox}/mailFolders/inbox/messages?${params}`);
   const json = (await res.json()) as {
@@ -172,6 +175,7 @@ export async function listInboxSince(sinceISO: string, limit: number): Promise<I
       uniqueBody?: { content?: string };
       body?: { content?: string };
       hasAttachments?: boolean;
+      internetMessageHeaders?: { name: string; value: string }[];
     }[];
   };
   return json.value.map((m) => ({
@@ -184,6 +188,7 @@ export async function listInboxSince(sinceISO: string, limit: number): Promise<I
     fullText: (m.body?.content || m.uniqueBody?.content || "").trim(),
     hasAttachments: m.hasAttachments === true,
     hasInlineImages: /<img\b[^>]*\bsrc\s*=\s*["']cid:|\[cid:[^\]\s]+\]/i.test(m.body?.content ?? m.uniqueBody?.content ?? ""),
+    autoReplied: (m.internetMessageHeaders ?? []).some((h) => /^auto-submitted$/i.test(h.name) && !/^no$/i.test(h.value.trim())),
   }));
 }
 
