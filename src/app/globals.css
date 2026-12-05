@@ -1,12 +1,27 @@
 @import "tailwindcss";
+@import "./dark-palette.css";
 
-/* One look for everyone: the app is always light, whatever the device's dark-mode setting. The pages are
-   designed on white cards; a dark body made their text unreadable. (dark: classes only apply under .dark, which is never set.) */
-@custom-variant dark (&:where(.dark, .dark *));
+/* One look for everyone: the app is always dark (the <html> tag carries .dark), whatever the device's setting.
+   dark: classes apply under .dark on screen only, so printing stays plain black on white.
+   dark-palette.css gives every light-only color the app uses its dark value; the palette itself is the tokens below. */
+@custom-variant dark {
+  @media screen {
+    &:where(.dark, .dark *) {
+      @slot;
+    }
+  }
+}
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* ---- The shared dark palette: soft charcoal, not black. Tune the whole app from here. ---- */
+  --d-page: #1c2127; /* page background */
+  --d-surface: #262c34; /* cards, panels, menus, modals (was white) */
+  --d-surface-rgb: 38 44 52;
+  --d-raised: #2f3640; /* hovered rows, selected tabs */
+  --d-text: #e9ecef; /* main text (was black) */
+  --d-ink: 233 236 239; /* r g b of the text colour, for the translucent greys and borders */
+  --background: var(--d-page);
+  --foreground: var(--d-text);
   /* Brand green (matches the long-established green-600/700 used
      throughout the app - this token just gives the sidebar shell a name
      to reference instead of a raw utility shade). */
@@ -17,7 +32,7 @@
   --sidebar-border: #1f2f24;
   --sidebar-text: #cbd5c9;
   --sidebar-text-muted: #7c9186;
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -37,6 +52,12 @@ body {
   background-color: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
+}
+
+/* The hand-written dark: surfaces use the shared palette too, not Tailwind's near-black neutrals. */
+@media screen {
+  :where(.dark) .dark\:bg-neutral-900 { background-color: var(--d-surface); }
+  :where(.dark) .dark\:bg-neutral-800 { background-color: var(--d-raised); }
 }
 
 /* Always print on a plain white background in normal text, regardless of

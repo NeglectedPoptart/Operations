@@ -104,7 +104,7 @@ export default async function RootLayout({
   const isBrokerCarrier = role === "broker_carrier";
 
   return (
-    <html lang="en" suppressHydrationWarning className={`${rajdhani.variable} h-full antialiased`}>
+    <html lang="en" suppressHydrationWarning className={`${rajdhani.variable} dark h-full antialiased`}>
       <head>
         {/* Marks a pop-out window before the page paints, so the menu never flashes. */}
         <script dangerouslySetInnerHTML={{ __html: `try{if(window.name.indexOf("hops-popout")===0)document.documentElement.setAttribute("data-popout","1")}catch(e){}` }} />

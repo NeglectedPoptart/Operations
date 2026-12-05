@@ -233,7 +233,7 @@ export default function InventoryGrid({
       .sort((a, b) => a.rows[0].whse.localeCompare(b.rows[0].whse) || a.rows[0].comm.localeCompare(b.rows[0].comm));
   }, [rows, warehouse, search, showZero]);
 
-  const cell = "border-r border-[#cfcfcf] px-1.5 py-[1px] text-[12px] leading-[17px]";
+  const cell = "border-r border-[#cfcfcf] dark:border-white/15 px-1.5 py-[1px] text-[12px] leading-[17px]";
   const num = `${cell} text-right tabular-nums`;
   const colCount = 8 + 1 + 8 + 1 + 3 + 1 + DAYS_AHEAD;
 
@@ -273,30 +273,30 @@ export default function InventoryGrid({
         </label>
       </div>
 
-      <div className="overflow-auto rounded border border-[#9a9a9a] bg-white text-black" style={{ maxHeight: "75vh" }}>
+      <div className="overflow-auto rounded border border-[#9a9a9a] dark:border-white/30 bg-white text-black" style={{ maxHeight: "75vh" }}>
         <table className="w-full border-collapse whitespace-nowrap">
           <thead className="sticky top-0 z-10">
-            <tr className="bg-[#ececec] text-left font-semibold">
+            <tr className="bg-[#ececec] dark:bg-[#323a44] text-left font-semibold">
               {["Whse", "Comm", "Var", "PStyle", "Qty/Plt", "Label", "Size", "Grade"].map((h) => (
-                <th key={h} className={`${cell} border-b border-[#9a9a9a]`}>
+                <th key={h} className={`${cell} border-b border-[#9a9a9a] dark:border-white/30`}>
                   {h}
                 </th>
               ))}
-              <th className="w-2 border-b border-r border-[#9a9a9a] bg-[#ececec] p-0" />
+              <th className="w-2 border-b border-r border-[#9a9a9a] dark:border-white/30 bg-[#ececec] dark:bg-[#323a44] p-0" />
               {["Phys", "Rec", "In.T", "On Alert", "Hold", "Order", "Shipped", "Avl"].map((h) => (
-                <th key={h} className={`${num} border-b border-[#9a9a9a]`}>
+                <th key={h} className={`${num} border-b border-[#9a9a9a] dark:border-white/30`}>
                   {h}
                 </th>
               ))}
-              <th className="w-2 border-b border-r border-[#9a9a9a] bg-[#ececec] p-0" />
+              <th className="w-2 border-b border-r border-[#9a9a9a] dark:border-white/30 bg-[#ececec] dark:bg-[#323a44] p-0" />
               {["Qty", "Price", "Amount"].map((h) => (
-                <th key={h} className={`${num} border-b border-[#9a9a9a]`}>
+                <th key={h} className={`${num} border-b border-[#9a9a9a] dark:border-white/30`}>
                   {h}
                 </th>
               ))}
-              <th className="w-2 border-b border-r border-[#9a9a9a] bg-[#ececec] p-0" />
+              <th className="w-2 border-b border-r border-[#9a9a9a] dark:border-white/30 bg-[#ececec] dark:bg-[#323a44] p-0" />
               {days.map((d) => (
-                <th key={d} className={`${num} border-b border-[#9a9a9a]`}>
+                <th key={d} className={`${num} border-b border-[#9a9a9a] dark:border-white/30`}>
                   {dayLabel(d)}
                 </th>
               ))}
@@ -317,7 +317,7 @@ export default function InventoryGrid({
                     const q = quote[r.key] ?? { qty: "", price: "" };
                     const amount = Number(q.qty) * Number(q.price);
                     return (
-                      <tr key={r.key} onClick={() => setSelected(r.key)} className={`cursor-default ${sel ? "bg-[#a9a9a9]" : "bg-white"}`}>
+                      <tr key={r.key} onClick={() => setSelected(r.key)} className={`cursor-default ${sel ? "bg-[#a9a9a9] dark:bg-[#4a525c]" : "bg-white"}`}>
                         <td className={cell}>{i === 0 ? r.whse : ""}</td>
                         <td className={`${cell} ${commodityOk(r) ? "" : "bg-amber-200 p-0"}`}>
                           {!commodityOk(r) ? (
@@ -384,7 +384,7 @@ export default function InventoryGrid({
                         <td className={cell}>{showLabel ? r.label : ""}</td>
                         <td className={cell}>{r.size}</td>
                         <td className={cell}>{r.grade || "NON"}</td>
-                        <td className="w-2 border-r border-[#cfcfcf] p-0" style={{ background: bar }} />
+                        <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" style={{ background: bar }} />
                         <td className={num}>{fmt(r.phys)}</td>
                         <td className={num}>{fmt(r.rec)}</td>
                         <td className={num}>{fmt(r.inT)}</td>
@@ -393,7 +393,7 @@ export default function InventoryGrid({
                         <td className={num}>{fmt(r.order)}</td>
                         <td className={num}>{fmt(r.shipped)}</td>
                         <td className={`${num} ${r.avl < 0 ? "font-semibold text-red-600" : ""}`}>{fmt(r.avl)}</td>
-                        <td className="w-2 border-r border-[#cfcfcf] p-0" style={{ background: bar }} />
+                        <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" style={{ background: bar }} />
                         <td className={`${cell} p-0`}>
                           <input
                             inputMode="decimal"
@@ -413,7 +413,7 @@ export default function InventoryGrid({
                           />
                         </td>
                         <td className={num}>{Number.isFinite(amount) ? amount.toFixed(2) : "0.00"}</td>
-                        <td className="w-2 border-r border-[#cfcfcf] p-0" style={{ background: bar }} />
+                        <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" style={{ background: bar }} />
                         {r.byDay.map((v, d) => (
                           <td key={d} className={num}>
                             {fmt(v)}
@@ -422,11 +422,11 @@ export default function InventoryGrid({
                       </tr>
                     );
                   })}
-                  <tr className="bg-[#dcdcdc] font-bold">
+                  <tr className="bg-[#dcdcdc] dark:bg-[#3a424c] font-bold">
                     <td className={cell} colSpan={6} />
                     <td className={`${cell} font-bold`}>Sub</td>
                     <td className={cell} />
-                    <td className="w-2 border-r border-[#cfcfcf] p-0" />
+                    <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" />
                     <td className={num}>{fmt(g.total.phys)}</td>
                     <td className={num}>{fmt(g.total.rec)}</td>
                     <td className={num}>{fmt(g.total.inT)}</td>
@@ -434,17 +434,17 @@ export default function InventoryGrid({
                     <td className={num}>{fmt(g.total.hold)}</td>
                     <td className={num}>{fmt(g.total.order)}</td>
                     <td className={num}>{fmt(g.total.shipped)}</td>
-                    <td className={`${num} bg-[#90ee90] ${g.total.avl < 0 ? "text-red-600" : ""}`}>{fmt(g.total.avl)}</td>
-                    <td className="w-2 border-r border-[#cfcfcf] p-0" />
+                    <td className={`${num} bg-[#90ee90] dark:bg-green-900/50 ${g.total.avl < 0 ? "text-red-600" : ""}`}>{fmt(g.total.avl)}</td>
+                    <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" />
                     <td className={cell} colSpan={3} />
-                    <td className="w-2 border-r border-[#cfcfcf] p-0" />
+                    <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" />
                     {g.total.byDay.map((v, d) => (
                       <td key={d} className={num}>
                         {fmt(v)}
                       </td>
                     ))}
                   </tr>
-                  <tr className="bg-[#f6f4d8]">
+                  <tr className="bg-[#f6f4d8] dark:bg-amber-900/30">
                     <td colSpan={colCount} className="h-[14px] p-0" />
                   </tr>
                 </Fragment>
