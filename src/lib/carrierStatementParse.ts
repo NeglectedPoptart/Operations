@@ -468,6 +468,8 @@ export function parseAlimatInvoicePdfText(text: string): ParseResult {
 export function isCarrierStatementPdf(carrier: string, text: string): boolean {
   if (carrier === "RAPIDO") return isRapidoStatementText(text);
   if (carrier === "AFNIN") return isAfninStatementText(text);
+  // AMP's statement is its QuickBooks "A/R Aging QuickZoom" report.
+  if (carrier === "AMP") return /A\/R Aging/i.test(text);
   return carrier === "ALIMAT" ? !isAlimatInvoiceText(text) : isFreightBillingStatement(text);
 }
 
@@ -749,6 +751,8 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
 const BROKER_NAME_ALIASES: [string, RegExp][] = [
   // Ali-Mat Logistics LLC, however the broker row spells it (Ali-Mat, Ali Mat, AliMat).
   ["ALIMAT", /^ali[s_-]?mat/i],
+  // A.M.P. Carriers, LLC - the broker row is usually spelled with the dots (A.M.P. Carriers LLC), sometimes AMP.
+  ["AMP", /^a\.?\s?m\.?\s?p\.?(?![a-z])/i],
   ["RAPIDO", /^rapido/i],
   ["ROCA", /^ro[\s._-]?ca(?![a-z])/i],
   ["PRIMARY FREIGHT", /^primary|freight[\s_-]?up/i],
