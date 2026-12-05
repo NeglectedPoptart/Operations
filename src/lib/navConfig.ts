@@ -74,7 +74,6 @@ export const NAV: NavCategory[] = [
       },
       { href: "/logistics/customer-lumpers", label: "Customer Lumpers" },
       { href: "/logistics/contracts", label: "Contracts" },
-      { href: "/logistics/carriers", label: "Carriers", excludeRoles: LOGISTICS_OVERSIGHT_ONLY_ROLES },
     ],
   },
   {
@@ -215,6 +214,15 @@ export const NAV: NavCategory[] = [
     ],
   },
   {
+    label: "Database",
+    tab: "database",
+    items: [
+      { href: "/database", label: "Overview" },
+      { href: "/database/carriers", label: "Carriers" },
+      { href: "/database/produce", label: "Produce", supremeOnly: true },
+    ],
+  },
+  {
     label: "Games",
     gamesOnly: true,
     items: [{ href: "/games/mancala", label: "Mancala" }],
@@ -231,7 +239,6 @@ export const NAV: NavCategory[] = [
       { href: "/supreme/security", label: "Security" },
       { href: "/supreme/notifications", label: "Notifications" },
       { href: "/supreme/devices", label: "Devices" },
-      { href: "/supreme/produce", label: "Produce" },
       { href: "/supreme/reset", label: "Reset Tools" },
       { href: "/supreme/scare", label: "Scare" },
     ],

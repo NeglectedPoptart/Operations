@@ -11,6 +11,13 @@ const nextConfig: NextConfig = {
     "/api/agents/tick": ["./src/lib/fonts/**", "./public/logo-hbi-2025-white.png"],
     "/submanagement/agents": ["./src/lib/fonts/**", "./public/logo-hbi-2025-white.png"],
   },
+  // Carriers and Produce moved into the Database section.
+  async redirects() {
+    return [
+      { source: "/logistics/carriers", destination: "/database/carriers", permanent: false },
+      { source: "/supreme/produce", destination: "/database/produce", permanent: false },
+    ];
+  },
   experimental: {
     // Default Server Action body limit (1mb) is too small for Marketing's
     // brand-asset uploads (packaging mockups etc. easily exceed that).

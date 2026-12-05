@@ -115,6 +115,24 @@ export async function notifyCarrierLoadReady(loadId: string): Promise<void> {
   }
 }
 
+// The load was moved to On the Road (the truck has loaded and left).
+export async function notifyCarrierOnTheRoad(loadId: string): Promise<void> {
+  try {
+    if (!graphConfigured()) return;
+    const c = await carrierLoad(loadId);
+    if (!c || c.load.status !== "on_the_road") return;
+    const lines = [
+      `Your load ${c.ref} is now marked on the road.`,
+      ...(c.stops.length > 0 ? ["", c.stops.length > 1 ? "Deliveries:" : "Delivery:", ...dropLines(c.stops)] : []),
+      "",
+      "Please send us your ETA to each delivery, and the signed POD as soon as it's delivered - reply to this email or add it on your list.",
+    ];
+    await send(c, `On the road - ${c.ref}`, lines);
+  } catch {
+    // the status change is saved either way
+  }
+}
+
 // Another order was added to a load that's already on the carrier's list (an updated rate confirmation is attached).
 export async function notifyCarrierOrderAdded(loadId: string, added: Row[]): Promise<void> {
   try {

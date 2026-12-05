@@ -38,7 +38,8 @@ const emails = (v: string) => {
 };
 
 function refresh() {
-  revalidatePath("/logistics/carriers");
+  revalidatePath("/database/carriers");
+  revalidatePath("/database");
   revalidatePath("/logistics/board");
   revalidatePath("/logistics/rates");
   revalidatePath("/accounting/logistics-invoicing");

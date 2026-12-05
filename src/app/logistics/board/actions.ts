@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { notifyCarrierCharge, notifyCarrierLoadReady, notifyCarrierNewLoad, notifyCarrierOrderAdded, notifyCarrierRateConRevised, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
+import { notifyCarrierCharge, notifyCarrierLoadReady, notifyCarrierNewLoad, notifyCarrierOnTheRoad, notifyCarrierOrderAdded, notifyCarrierRateConRevised, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
 // Same unpdf-based extraction as the Price Sheets PDF import - see that
 // file's comment for why unpdf specifically (serverless-safe, no separate
 // worker file to resolve at runtime).
@@ -303,7 +303,7 @@ export async function updateLoad(id: string, formData: FormData) {
   const stops = stopsFromForm(formData);
   const pickups = pickupsFromForm(formData);
 
-  const { data: before } = await supabase.from("loads").select("broker_id").eq("id", id).maybeSingle();
+  const { data: before } = await supabase.from("loads").select("broker_id, status").eq("id", id).maybeSingle();
 
   const { error } = await supabase
     .from("loads")
@@ -316,6 +316,8 @@ export async function updateLoad(id: string, formData: FormData) {
   await ensureLane(supabase, fields.source, stops);
   // Newly assigned to a carrier (not just edited while already theirs): tell them.
   if (fields.broker_id && fields.broker_id !== (before?.broker_id ?? null)) after(() => notifyCarrierNewLoad(id));
+  // Newly On the Road (not just saved again, and not the same email as a brand-new booking): tell the carrier.
+  else if (fields.broker_id && fields.status === "on_the_road" && before?.status !== "on_the_road") after(() => notifyCarrierOnTheRoad(id));
   revalidateAll();
   await saveSourceIsPickup(supabase, id, formData);
   await saveReadyInfo(supabase, id, formData);
@@ -324,6 +326,7 @@ export async function updateLoad(id: string, formData: FormData) {
 
 export async function updateLoadStatus(id: string, status: LoadStatus) {
   const supabase = await createClient();
+  const { data: was } = await supabase.from("loads").select("status").eq("id", id).maybeSingle();
   // Pending POD only means something while the load is still On the Road.
   const { error } = await supabase
     .from("loads")
@@ -331,6 +334,7 @@ export async function updateLoadStatus(id: string, status: LoadStatus) {
     .eq("id", id);
   if (error) throw new Error(error.message);
   if (status === "complete") await tellCustomerDelivered(id);
+  if (status === "on_the_road" && was?.status !== "on_the_road") after(() => notifyCarrierOnTheRoad(id));
   revalidateAll();
 }
 

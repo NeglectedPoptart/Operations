@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 
 function revalidateAll() {
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
+  revalidatePath("/database");
   revalidatePath("/mexico/arrivals");
   revalidatePath("/mexico/carton-inventory");
 }
@@ -48,7 +49,8 @@ export async function addProductLabel(name: string): Promise<ProductLabel> {
   if (!text) throw new Error("Type a label.");
   const { data, error } = await supabase.from("qc_field_options").insert({ field_key: "product_label", value: text }).select("id, value").single();
   if (error || !data) throw new Error(error?.message ?? "Couldn't add the label.");
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
+  revalidatePath("/database");
   revalidatePath("/qc/inspections/new");
   return data as ProductLabel;
 }
@@ -59,7 +61,8 @@ export async function renameProductLabel(id: string, name: string) {
   if (!text) throw new Error("Type a label.");
   const { error } = await supabase.from("qc_field_options").update({ value: text }).eq("id", id).eq("field_key", "product_label");
   if (error) throw new Error(error.message);
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
+  revalidatePath("/database");
   revalidatePath("/qc/inspections/new");
 }
 
@@ -67,7 +70,8 @@ export async function deleteProductLabel(id: string) {
   const supabase = await createClient();
   const { error } = await supabase.from("qc_field_options").delete().eq("id", id).eq("field_key", "product_label");
   if (error) throw new Error(error.message);
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
+  revalidatePath("/database");
   revalidatePath("/qc/inspections/new");
 }
 
@@ -94,7 +98,8 @@ export async function pullLabelsFromInspections(): Promise<{ added: ProductLabel
     .insert([...found.values()].map((value) => ({ field_key: "product_label", value })))
     .select("id, value");
   if (error) throw new Error(error.message);
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
+  revalidatePath("/database");
   revalidatePath("/qc/inspections/new");
   return { added: (inserted ?? []) as ProductLabel[] };
 }

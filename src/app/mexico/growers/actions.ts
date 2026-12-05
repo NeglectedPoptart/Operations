@@ -90,7 +90,7 @@ export async function createCommodity(
     .single();
   if (error) throw new Error(error.message);
   revalidateAll();
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
   return data;
 }
 
@@ -125,7 +125,7 @@ export async function addCommoditySizes(
   const { data, error } = await supabase.from("mx_commodities").insert(rows).select();
   if (error) throw new Error(error.message);
   revalidateAll();
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
   return data ?? [];
 }
 
@@ -139,7 +139,7 @@ export async function renameCommoditySize(id: string, commodityGroup: string, va
     .eq("id", id);
   if (error) throw new Error(error.message);
   revalidateAll();
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
 }
 
 export async function updateCommodityGroupTemps(commodityGroup: string, low: number | null, high: number | null) {
@@ -149,7 +149,7 @@ export async function updateCommodityGroupTemps(commodityGroup: string, low: num
     .update({ temp_low: low, temp_high: high })
     .eq("commodity_group", commodityGroup);
   if (error) throw new Error(error.message);
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
 }
 
 export async function deleteCommodity(id: string) {
@@ -157,7 +157,7 @@ export async function deleteCommodity(id: string) {
   const { error } = await supabase.from("mx_commodities").delete().eq("id", id);
   if (error) throw new Error(error.message);
   revalidateAll();
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
 }
 
 // Removes a variety and all of its sizes. (Arrivals already using them keep
@@ -167,7 +167,7 @@ export async function deleteCommodityVariety(commodityGroup: string, variety: st
   const { error } = await supabase.from("mx_commodities").delete().eq("commodity_group", commodityGroup).eq("variety", variety);
   if (error) throw new Error(error.message);
   revalidateAll();
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
 }
 
 // Renames a variety everywhere it appears in the group - its plain entry and
@@ -190,7 +190,7 @@ export async function renameCommodityVariety(commodityGroup: string, oldVariety:
     if (error) throw new Error(error.message);
   }
   revalidateAll();
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
 }
 
 // Renames a whole Commodity Group at once (every variety and size under it)
@@ -216,5 +216,5 @@ export async function renameCommodityGroup(oldGroupName: string, newGroupName: s
     if (error) throw new Error(error.message);
   }
   revalidateAll();
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
 }

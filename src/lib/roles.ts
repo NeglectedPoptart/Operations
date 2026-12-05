@@ -48,6 +48,7 @@ export type Tab =
   | "crm"
   | "documents"
   | "submanagement"
+  | "database"
   | "dashboard";
 
 // A broker/carrier login is a fundamentally different shape of access than
@@ -78,7 +79,8 @@ export const SUPREME_PATH_PREFIX = "/supreme";
 // section a role can be given on User Roles, like any other (Agents sends email on the
 // company's behalf and the Activity Log is an audit trail of other people, so give it
 // with care).
-export const SUPREME_PATH_PREFIXES = [SUPREME_PATH_PREFIX];
+// The Produce page lives inside Database but stays locked to this account.
+export const SUPREME_PATH_PREFIXES = [SUPREME_PATH_PREFIX, "/database/produce"];
 
 export function isSupremeUser(email: string | null): boolean {
   return email === SUPREME_EMAIL;
@@ -113,6 +115,7 @@ export const DEFAULT_ROLE_TABS: Record<BuiltinRole, Tab[]> = {
     "shipping_receiving",
     "crm",
     "documents",
+    "database",
     "dashboard",
   ],
   // Sees everything except Management. Gets CRM to browse/manage buckets
@@ -131,6 +134,7 @@ export const DEFAULT_ROLE_TABS: Record<BuiltinRole, Tab[]> = {
     "meetings",
     "mexico",
     "crm",
+    "database",
   ],
   // "mexico" here is deliberately narrower than every other role that has
   // it - middleware.ts additionally restricts Warehouse/QC to just
@@ -233,6 +237,7 @@ export function tabForPath(pathname: string): Tab | null {
   if (pathname.startsWith("/crm")) return "crm";
   if (pathname.startsWith("/documents")) return "documents";
   if (pathname.startsWith("/submanagement")) return "submanagement";
+  if (pathname.startsWith("/database")) return "database";
   return null;
 }
 

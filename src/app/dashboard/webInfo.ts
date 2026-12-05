@@ -93,6 +93,9 @@ export const PAGE_INFO: Record<string, string> = {
   "/shipping-receiving/po-entry": "Enter purchase orders.",
   "/shipping-receiving/shipping": "Shipping.",
   "/games/mancala": "Mancala.",
+  "/database": "The shared database every part of HOPS reads from.",
+  "/database/carriers": "Every carrier's profile: contacts, locations, billing address and statements.",
+  "/database/produce": "Commodities, varieties, sizes, cartons and product labels.",
   "/supreme/weekly-reports": "Weekly reports.",
   "/supreme/upper-management-activity": "What upper management has been doing in HOPS.",
   "/supreme/workflow": "Workflow.",
@@ -101,7 +104,6 @@ export const PAGE_INFO: Record<string, string> = {
   "/supreme/security": "Security alerts and logins.",
   "/supreme/notifications": "Notifications.",
   "/supreme/devices": "Company devices.",
-  "/supreme/produce": "Produce.",
   "/supreme/reset": "Reset tools.",
   "/supreme/scare": "Scare.",
 };

@@ -151,6 +151,6 @@ export async function addToProduce(pairs: { commodity: string; variety: string |
   const { data, error } = await supabase.from("mx_commodities").insert(toInsert).select();
   if (error) throw new Error(error.message);
   revalidateAll();
-  revalidatePath("/supreme/produce");
+  revalidatePath("/database/produce");
   return data ?? [];
 }
