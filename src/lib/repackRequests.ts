@@ -83,6 +83,7 @@ export const REPACK_WAREHOUSES: { name: string; emails: string[] }[] = [
   {
     name: "Envision Cold Storage (McAllen)",
     emails: [
+      "tcamph@harvestbestinc.com",
       "ops@harvestbestinc.com",
       "bookkeeping@harvestbestinc.com",
       "hop@harvestbestinc.com",

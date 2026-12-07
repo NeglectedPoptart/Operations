@@ -144,7 +144,7 @@ export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{
   const email = buildRepackEmail({ product, repackNo, orderNo: orderNo || null, totalCases, tags, instructions, requestedBy });
   let sent: { messageId: string; conversationId: string };
   try {
-    sent = await sendEmail({ to, cc: user.email ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html });
+    sent = await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html });
   } catch (err) {
     return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
   }
