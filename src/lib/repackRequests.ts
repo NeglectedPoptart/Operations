@@ -77,3 +77,20 @@ export function looksLikeRepackThread(subject: string): boolean {
 
 // Who the warehouse emails go to by default (the last list used), kept in agent_state so it needs no migration.
 export const REPACK_EMAILS_KEY = "repack_warehouse_emails";
+
+// The warehouses a repack request can be sent to (the "Send to" list). Add another warehouse here with its addresses.
+export const REPACK_WAREHOUSES: { name: string; emails: string[] }[] = [
+  {
+    name: "Envision Cold Storage (McAllen)",
+    emails: [
+      "ops@harvestbestinc.com",
+      "bookkeeping@harvestbestinc.com",
+      "hop@harvestbestinc.com",
+      "mcallen.shipping@envisioncold.com",
+      "angelberto.deleon@envisioncold.com",
+      "sylvia.roque@envisioncold.com",
+      "juan.valdez@envisioncold.com",
+      "miguel.ojeda@envisioncold.com",
+    ],
+  },
+];

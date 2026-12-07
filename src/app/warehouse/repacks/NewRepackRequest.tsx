@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { sumQty, type RepackTag } from "@/lib/repackRequests";
+import { REPACK_WAREHOUSES, sumQty, type RepackTag } from "@/lib/repackRequests";
 import { sendRepackRequest } from "./actions";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-sm text-black placeholder:text-black/40";
@@ -16,7 +16,11 @@ const toNum = (v: string): number | null => (v.trim() === "" || !Number.isFinite
 export default function NewRepackRequest({ defaultTo }: { defaultTo: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [to, setTo] = useState(defaultTo);
+  const [to, setTo] = useState(() => {
+    const last = defaultTo.split(/[,;\s]+/).filter(Boolean).sort().join(",");
+    const match = REPACK_WAREHOUSES.find((w) => [...w.emails].sort().join(",") === last);
+    return (match ?? REPACK_WAREHOUSES[0]).emails.join(", ");
+  });
   const [product, setProduct] = useState("");
   const [repackNo, setRepackNo] = useState("");
   const [orderNo, setOrderNo] = useState("");
@@ -82,8 +86,15 @@ export default function NewRepackRequest({ defaultTo }: { defaultTo: string }) {
             </div>
 
             <label className={label}>
-              Send to (warehouse emails, comma separated)
-              <input className={field} value={to} onChange={(e) => setTo(e.target.value)} placeholder="warehouse@example.com, another@example.com" />
+              Send to
+              <select className={field} value={to} onChange={(e) => setTo(e.target.value)}>
+                {REPACK_WAREHOUSES.map((w) => (
+                  <option key={w.name} value={w.emails.join(", ")}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+              <span className="block text-[11px] font-normal text-black/50">{to.split(", ").join("; ")}</span>
             </label>
 
             <div className="grid gap-3 sm:grid-cols-3">
@@ -150,7 +161,6 @@ export default function NewRepackRequest({ defaultTo }: { defaultTo: string }) {
               <button onClick={() => setOpen(false)} disabled={busy} className="rounded-md border border-black/20 px-4 py-2 text-sm font-medium hover:bg-black/5">
                 Cancel
               </button>
-              <span className="text-xs text-black/50">The warehouse&apos;s email list is remembered for next time.</span>
             </div>
           </div>
         </div>
