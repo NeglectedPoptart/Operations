@@ -102,3 +102,13 @@ export async function createCarrier(name: string, category: BrokerCategory): Pro
   refresh();
   return { ok: true, broker: data as Broker };
 }
+
+// Removes a carrier everywhere: their rate history and Invoicing list go with them; past loads stay but lose the carrier tag.
+export async function deleteCarrier(id: string): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  const { error } = await supabase.from("brokers").delete().eq("id", id);
+  if (error) return { error: error.message };
+  refresh();
+  revalidatePath("/");
+  return { ok: true };
+}

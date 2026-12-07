@@ -6,19 +6,15 @@ import { createClient } from "@/lib/supabase/client";
 import { formatWeekLabel, nextWeekStart, prevWeekStart as prevWeek, currentWeekStart } from "@/lib/dates";
 import { computeLaneWeekStats } from "@/lib/laneStats";
 import { matchRateLines, parseRateEmail, type MatchedRateLine } from "@/lib/rateEmailParse";
-import { BROKER_CATEGORIES, type Broker, type BrokerCategory, type BrokerRateEntry, type Lane, type RateSubmission } from "@/lib/types";
+import { type Broker, type BrokerRateEntry, type Lane, type RateSubmission } from "@/lib/types";
 import { compareLanes } from "@/lib/laneSort";
 import {
-  createBroker,
   createLane,
-  deleteBroker,
-  renameBroker,
   deleteLane,
   requestLaneRates,
   setLanePriority,
   submitWeek,
   unlockWeek,
-  updateBrokerCategory,
   updateLane,
   upsertRateEntry,
   type LaneRateRequestResult,
@@ -215,10 +211,9 @@ export default function BrokerTrackerClient({
 }) {
   const confirm = useConfirm();
   const [lanes, setLanes] = useState(initialLanes);
-  const [brokers, setBrokers] = useState(initialBrokers);
+  const brokers = initialBrokers;
   const [weekStart, setWeekStart] = useState(initialWeekStart);
   const [showManage, setShowManage] = useState(false);
-  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [editingLaneId, setEditingLaneId] = useState<string | null>(null);
   const [editFromHub, setEditFromHub] = useState("");
   const [editDestination, setEditDestination] = useState("");
@@ -378,13 +373,6 @@ export default function BrokerTrackerClient({
     }
   }
 
-  async function handleAddBroker(formData: FormData) {
-    const name = String(formData.get("name") ?? "").trim();
-    if (!name) return;
-    const broker = await createBroker(name);
-    setBrokers((prev) => [...prev, broker as Broker].sort((a, b) => a.name.localeCompare(b.name)));
-  }
-
   async function handleAddLane(formData: FormData) {
     const fromHub = String(formData.get("from_hub") ?? "").trim();
     const destination = String(formData.get("destination") ?? "").trim();
@@ -426,40 +414,6 @@ export default function BrokerTrackerClient({
     }
   }
 
-  function handleChangeBrokerCategory(id: string, category: BrokerCategory) {
-    setBrokers((prev) => prev.map((b) => (b.id === id ? { ...b, category } : b)));
-    updateBrokerCategory(id, category).catch(() => {});
-  }
-
-  async function handleRenameBroker() {
-    if (!renaming) return;
-    const name = renaming.name.trim();
-    const current = brokers.find((b) => b.id === renaming.id);
-    if (!name || !current || name === current.name) {
-      setRenaming(null);
-      return;
-    }
-    try {
-      await renameBroker(renaming.id, name);
-      setBrokers((prev) => prev.map((b) => (b.id === renaming.id ? { ...b, name } : b)).sort((a, b) => a.name.localeCompare(b.name)));
-      setRenaming(null);
-    } catch (e) {
-      window.alert(e instanceof Error ? e.message : "Could not rename.");
-    }
-  }
-
-  async function handleDeleteBroker(id: string, name: string) {
-    if (
-      !(await confirm(
-        `Delete ${name}? This removes their rate history and their whole Invoicing list too - it deletes everywhere. Past loads keep showing but lose the broker tag.`,
-      ))
-    ) {
-      return;
-    }
-    await deleteBroker(id);
-    setBrokers((prev) => prev.filter((b) => b.id !== id));
-  }
-
   const isCurrentWeek = weekStart === currentWeekStart();
 
   return (
@@ -495,7 +449,7 @@ export default function BrokerTrackerClient({
           onClick={() => setShowManage((s) => !s)}
           className="text-sm font-medium text-green-600 hover:underline"
         >
-          {showManage ? "Hide" : "Manage brokers & lanes"}
+          {showManage ? "Hide" : "Manage lanes"}
         </button>
       </div>
 
@@ -528,79 +482,10 @@ export default function BrokerTrackerClient({
 
       {showManage && (
         <div className="grid gap-4 rounded-lg border border-black/10 p-3 sm:grid-cols-2 dark:border-white/10">
-          <div className="space-y-2">
-            <form action={handleAddBroker} className="flex items-end gap-2">
-              <div className="flex-1">
-                <label className="text-xs font-medium text-black/60 dark:text-white/60">New broker name</label>
-                <input name="name" className="w-full rounded-md border border-black/20 px-2 py-1.5 text-sm dark:border-white/20 dark:bg-black/20" />
-              </div>
-              <button type="submit" className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white">
-                Add
-              </button>
-            </form>
-            <p className="text-xs text-black/40 dark:text-white/40">
-              Local and LTL brokers/carriers are dropped from the rate grid below and the
-              pricing-email dropdown - they still show up everywhere else (Invoicing, Board,
-              etc.) same as any OTR broker.
+          <div className="space-y-2 text-xs text-black/50 dark:text-white/50">
+            <p>
+              Carriers (adding, renaming, Local / LTL / OTR, contacts, billing, deleting) are managed on <b>Database &gt; Carriers</b>. Local and LTL carriers are dropped from the rate grid below and the pricing-email dropdown.
             </p>
-            <div className="flex flex-wrap gap-1.5">
-              {brokers.map((b) => (
-                <span
-                  key={b.id}
-                  className="inline-flex items-center gap-1 rounded-full bg-black/5 px-2 py-1 text-xs dark:bg-white/10"
-                >
-                  {renaming?.id === b.id ? (
-                    <input
-                      autoFocus
-                      value={renaming.name}
-                      onChange={(e) => setRenaming({ id: b.id, name: e.target.value })}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleRenameBroker();
-                        if (e.key === "Escape") setRenaming(null);
-                      }}
-                      onBlur={handleRenameBroker}
-                      className="w-40 rounded border border-black/20 px-1 text-xs dark:border-white/20 dark:bg-black/20"
-                    />
-                  ) : (
-                    <>
-                      {b.name}
-                      <button
-                        onClick={() => setRenaming({ id: b.id, name: b.name })}
-                        title={`Rename ${b.name}`}
-                        className="text-black/40 hover:text-black dark:text-white/40 dark:hover:text-white"
-                      >
-                        ✎
-                      </button>
-                    </>
-                  )}
-                  <select
-                    value={b.category}
-                    onChange={(e) => handleChangeBrokerCategory(b.id, e.target.value as BrokerCategory)}
-                    title="Category"
-                    className={`rounded px-1 text-[10px] font-semibold ${
-                      b.category === "local"
-                        ? "bg-amber-200 text-amber-900 dark:bg-amber-900/50 dark:text-amber-300"
-                        : b.category === "ltl"
-                          ? "bg-blue-200 text-blue-900 dark:bg-blue-900/50 dark:text-blue-300"
-                          : "bg-black/10 text-black/50 dark:bg-white/10 dark:text-white/50"
-                    }`}
-                  >
-                    {BROKER_CATEGORIES.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    onClick={() => handleDeleteBroker(b.id, b.name)}
-                    title={`Delete ${b.name}`}
-                    className="font-bold text-red-600 hover:text-red-800"
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
           </div>
           <div className="space-y-2">
             <form action={handleAddLane} className="flex items-end gap-2">
@@ -872,7 +757,7 @@ export default function BrokerTrackerClient({
             {lanes.length === 0 && (
               <tr>
                 <td colSpan={otrBrokers.length + 5} className="px-3 py-4 text-center text-black/40 dark:text-white/40">
-                  No lanes yet. Use &quot;Manage brokers &amp; lanes&quot; to add one.
+                  No lanes yet. Use &quot;Manage lanes&quot; to add one.
                 </td>
               </tr>
             )}

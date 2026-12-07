@@ -3,7 +3,8 @@
 import { useMemo, useState, useTransition } from "react";
 import { formatDate } from "@/lib/dates";
 import { BROKER_CATEGORIES, type Broker, type BrokerCategory } from "@/lib/types";
-import { createCarrier, saveCarrierProfile, type CarrierProfileInput } from "./actions";
+import { useConfirm } from "@/components/ConfirmProvider";
+import { createCarrier, deleteCarrier, saveCarrierProfile, type CarrierProfileInput } from "./actions";
 
 const input = "w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black placeholder:text-black/35";
 const label = "block text-xs font-medium text-black/60";
@@ -144,6 +145,10 @@ export default function CarriersClient({
           key={open.id}
           carrier={open}
           onClose={() => setOpenId(null)}
+          onDeleted={(id) => {
+            setCarriers((prev) => prev.filter((c) => c.id !== id));
+            setOpenId(null);
+          }}
           onSaved={(b) => setCarriers((prev) => prev.map((c) => (c.id === b.id ? b : c)).sort((a, b2) => a.name.localeCompare(b2.name)))}
         />
       )}
@@ -225,7 +230,8 @@ function Section({ title, children, hint }: { title: string; children: React.Rea
   );
 }
 
-function ProfileModal({ carrier, onClose, onSaved }: { carrier: Broker; onClose: () => void; onSaved: (b: Broker) => void }) {
+function ProfileModal({ carrier, onClose, onSaved, onDeleted }: { carrier: Broker; onClose: () => void; onSaved: (b: Broker) => void; onDeleted: (id: string) => void }) {
+  const confirm = useConfirm();
   const [f, setF] = useState<CarrierProfileInput>(() => toForm(carrier));
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -237,6 +243,16 @@ function ProfileModal({ carrier, onClose, onSaved }: { carrier: Broker; onClose:
   const text = (k: keyof CarrierProfileInput, placeholder?: string, type = "text") => (
     <input type={type} className={input} value={String(f[k])} placeholder={placeholder} onChange={(e) => set(k, e.target.value as never)} />
   );
+
+  async function remove() {
+    if (!(await confirm(`Delete ${carrier.name}? This removes their rate history and their whole Invoicing list too - it deletes everywhere. Past loads keep showing but lose the carrier tag. To keep the history, uncheck Active instead.`))) return;
+    setError("");
+    startTransition(async () => {
+      const r = await deleteCarrier(carrier.id);
+      if ("error" in r) return setError(r.error);
+      onDeleted(carrier.id);
+    });
+  }
 
   function save() {
     setError("");
@@ -395,6 +411,9 @@ function ProfileModal({ carrier, onClose, onSaved }: { carrier: Broker; onClose:
           </button>
           <button onClick={onClose} className="rounded-md border border-black/20 px-4 py-2 text-sm font-medium hover:bg-black/5">
             Close
+          </button>
+          <button disabled={pending} onClick={() => void remove()} className="ml-auto rounded-md border border-red-300 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50">
+            Delete carrier
           </button>
           {saved && <span className="text-sm font-medium text-green-700">Saved</span>}
           {error && <span className="text-sm text-red-600">{error}</span>}
