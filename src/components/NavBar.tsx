@@ -389,7 +389,7 @@ export default function NavBar({
         )}
         {nav.map((category) => {
           if (category.href) {
-            const active = pathname === category.href;
+            const active = (pathname === category.href || (category.href !== "/" && pathname.startsWith(`${category.href}/`)));
             return (
               <Link key={category.label} href={category.href} className={topLevelClass(active)}>
                 <CategoryIcon label={category.label} className="h-5 w-5 shrink-0" />
@@ -514,7 +514,7 @@ export default function NavBar({
               <nav className="flex-1 space-y-1 overflow-y-auto px-2 py-3">
                 {nav.map((category) => {
                   const items = category.items ?? [];
-                  const active = category.href ? pathname === category.href : items.some((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
+                  const active = category.href ? (pathname === category.href || (category.href !== "/" && pathname.startsWith(`${category.href}/`))) : items.some((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
                   const cls = `flex h-10 w-10 items-center justify-center rounded-md transition ${active ? "bg-brand text-white" : "text-sidebar-text hover:bg-sidebar-hover hover:text-white"}`;
                   return category.href ? (
                     <Link key={category.label} href={category.href} title={category.label} aria-label={category.label} className={cls}>

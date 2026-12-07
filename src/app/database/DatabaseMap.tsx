@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 export interface MapStats {
@@ -36,6 +37,7 @@ const NODES: NodeDef[] = [
 const n = (v: number | null) => (v === null ? "-" : v.toLocaleString("en-US"));
 
 export default function DatabaseMap({ stats, isSupreme }: { stats: MapStats; isSupreme: boolean }) {
+  const router = useRouter();
   const [active, setActive] = useState<NodeKey>("carriers");
   const nodes = NODES.map((d) => {
     const live = Boolean(d.href) && (!d.supremeOnly || isSupreme);
@@ -55,7 +57,7 @@ export default function DatabaseMap({ stats, isSupreme }: { stats: MapStats; isS
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
           <h1 className="text-xl font-semibold">Database</h1>
-          <p className="text-sm text-black/60 dark:text-white/60">One source of truth every part of HOPS reads from. Pick a table to see what uses it.</p>
+          <p className="text-sm text-black/60 dark:text-white/60">One source of truth every part of HOPS reads from. Click a table to open it, or point at one to see what uses it.</p>
         </div>
         <span className="font-mono text-xs text-black/50 dark:text-white/50">
           {nodes.length} tables · {nodes.filter((d) => d.live).length} live
@@ -89,7 +91,7 @@ export default function DatabaseMap({ stats, isSupreme }: { stats: MapStats; isS
           {nodes.map((d) => {
             const selected = d.key === active;
             return (
-              <g key={d.key} onClick={() => setActive(d.key)} onMouseEnter={() => setActive(d.key)} style={{ cursor: "pointer" }} role="button" aria-label={d.label}>
+              <g key={d.key} onClick={() => (d.live && d.href ? router.push(d.href) : setActive(d.key))} onMouseEnter={() => setActive(d.key)} style={{ cursor: "pointer" }} role="button" aria-label={d.label}>
                 <rect
                   x={d.x - 60}
                   y={d.y - 20}

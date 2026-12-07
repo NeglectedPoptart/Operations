@@ -213,15 +213,8 @@ export const NAV: NavCategory[] = [
       { href: "/shipping-receiving/shipping", label: "Shipping" },
     ],
   },
-  {
-    label: "Database",
-    tab: "database",
-    items: [
-      { href: "/database", label: "Overview" },
-      { href: "/database/carriers", label: "Carriers" },
-      { href: "/database/produce", label: "Produce", supremeOnly: true },
-    ],
-  },
+  // One menu entry, no drop-down: the Database page itself is where you pick Carriers, Produce and the rest.
+  { label: "Database", href: "/database", tab: "database" },
   {
     label: "Games",
     gamesOnly: true,
