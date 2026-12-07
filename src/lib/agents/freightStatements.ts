@@ -241,7 +241,10 @@ function outcomeLine(o: Outcome): string {
 export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage, deps: StatementDeps): Promise<boolean> {
   const { data: agent } = await db.from("agents").select("*").eq("key", "freight_statements").maybeSingle<Agent>();
   if (!agent || !agent.enabled) return false;
-  if (!(await allowedSender(db, agent, msg.fromEmail))) return false;
+  // Anyone the carrier passes our request to (their accounting person, say) can answer it: a reply to a HOPS
+  // "Statement request - <carrier>" email, with that email quoted underneath, counts even from an address HOPS doesn't know.
+  const repliesToOurRequest = /statement request\s*-/i.test(msg.subject) && msg.fullText.toLowerCase().includes(agentMailbox().toLowerCase());
+  if (!repliesToOurRequest && !(await allowedSender(db, agent, msg.fromEmail))) return false;
 
   // Each email once: the newest message is re-read on every inbox pass.
   const stateKey = `freight_statement:${msg.id}`;
