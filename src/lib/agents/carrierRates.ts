@@ -3,6 +3,7 @@ import { APP_TIMEZONE, currentWeekStart, todayISO } from "../dates";
 import { renderRateBanner } from "../carrierRates/banner";
 import { buildRateEmail, rateWeekLabel } from "../carrierRates/email";
 import { appBaseUrl, makeRateToken } from "../carrierRates/token";
+import { carrierCc } from "@/lib/carrierCc";
 import { sendEmail } from "./graph";
 import type { Agent } from "./types";
 
@@ -166,7 +167,7 @@ export async function runCarrierRates(db: SupabaseClient, agent: Agent, ctx: Car
         doneUrl: `${appBaseUrl()}/api/carrier-rates/done?t=${encodeURIComponent(makeRateToken(carrier.id, weekStart))}`,
         reminder: d.sends,
       });
-      await sendEmail({ to: carrier.emails, subject: email.subject, body: "", html: email.html, attachments: [banner] });
+      await sendEmail({ to: carrier.emails, cc: carrierCc(carrier.emails), subject: email.subject, body: "", html: email.html, attachments: [banner] });
       const stamp = new Date().toISOString();
       await db.from("broker_rate_requests").upsert(
         { broker_id: carrier.id, week_start: weekStart, sends: d.sends + 1, first_sent_at: (byBroker.get(carrier.id)?.first_sent_at as string | null) ?? stamp, last_sent_at: stamp },

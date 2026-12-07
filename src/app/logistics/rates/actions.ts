@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { sendEmail } from "@/lib/agents/graph";
+import { carrierCc } from "@/lib/carrierCc";
 import { buildLaneRateEmail } from "@/lib/carrierRates/laneEmail";
 import { appBaseUrl } from "@/lib/carrierRates/token";
 import { compareLanes } from "@/lib/laneSort";
@@ -218,7 +219,7 @@ export async function requestLaneRates(laneIds: string[], brokerIds: string[], n
             return { label: `${l.from_hub} → ${l.destination}`, lastRate: last?.rate ?? null, lastWeek: last?.week ?? null };
           }),
         });
-        await sendEmail({ to: splitEmails(b.followup_email), replyTo, subject: email.subject, body: "", html: email.html });
+        await sendEmail({ to: splitEmails(b.followup_email), cc: carrierCc(splitEmails(b.followup_email)), replyTo, subject: email.subject, body: "", html: email.html });
         result.sent.push(b.name);
       } catch (err) {
         result.failed.push({ name: b.name, error: err instanceof Error ? err.message : String(err) });

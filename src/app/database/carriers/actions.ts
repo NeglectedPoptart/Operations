@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { withoutAlwaysCc } from "@/lib/carrierCc";
 import { createClient } from "@/lib/supabase/server";
 import type { Broker, BrokerCategory } from "@/lib/types";
 
@@ -33,7 +34,7 @@ export interface CarrierProfileInput {
 
 const blank = (v: string) => (v.trim() === "" ? null : v.trim());
 const emails = (v: string) => {
-  const list = [...new Set(v.split(/[;,\s]+/).map((e) => e.trim()).filter(Boolean))];
+  const list = withoutAlwaysCc([...new Set(v.split(/[;,\s]+/).map((e) => e.trim()).filter(Boolean))]);
   return list.length > 0 ? list.join(", ") : null;
 };
 

@@ -315,7 +315,7 @@ function ProfileModal({ carrier, onClose, onSaved, onDeleted }: { carrier: Broke
           </div>
         </Section>
 
-        <Section title="Broker contact" hint="Who we deal with on loads. Their email is where load emails, ETA requests and rejections go.">
+        <Section title="Broker contact" hint="Who we deal with on loads. Their email is where load emails, ETA requests and rejections go. tcamph@ and ops@ are copied on all of them automatically - don't add them here.">
           <div className="grid gap-3 sm:grid-cols-3">
             <label className={label}>
               Name

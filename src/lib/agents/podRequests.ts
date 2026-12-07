@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { APP_TIMEZONE, todayISO } from "../dates";
 import { appBaseUrl } from "../carrierRates/token";
 import { awayEmails } from "../mail/away";
+import { carrierCc } from "@/lib/carrierCc";
 import { sendEmail } from "./graph";
 import type { Agent } from "./types";
 
@@ -160,7 +161,7 @@ export async function runPodRequests(db: SupabaseClient, agent: Agent, ctx: PodR
         continue;
       }
       const email = buildEmail(g, false);
-      await sendEmail({ to, subject: email.subject, body: email.body });
+      await sendEmail({ to, cc: carrierCc(to), subject: email.subject, body: email.body });
       sent++;
       await ctx.log("sent", `POD request sent to ${g.name} (${to.join(", ")}) for ${g.loads.length} load${g.loads.length === 1 ? "" : "s"}.`);
     } catch (err) {

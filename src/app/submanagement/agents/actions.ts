@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { withoutAlwaysCc } from "@/lib/carrierCc";
 import { customerKey } from "@/lib/agents/customerKey";
 import { createClient } from "@/lib/supabase/server";
 import { canOpenPage } from "@/lib/pageAccess";
@@ -165,7 +166,7 @@ export async function saveCarrierEmail(brokerId: string, email: string) {
   const supabase = await ownerClient();
   const { error } = await supabase
     .from("brokers")
-    .update({ followup_email: email.trim() === "" ? null : email.trim() })
+    .update({ followup_email: withoutAlwaysCc(email.split(/[;,\s]+/).filter(Boolean)).join(", ") || null })
     .eq("id", brokerId);
   if (error) throw new Error(error.message);
   revalidatePath("/submanagement/agents");

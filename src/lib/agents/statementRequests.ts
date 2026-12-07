@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { APP_TIMEZONE, isoDateOf, mondayOf, todayISO } from "../dates";
 import { awayEmails } from "../mail/away";
+import { carrierCc } from "@/lib/carrierCc";
 import { sendEmail } from "./graph";
 import type { Agent } from "./types";
 
@@ -190,7 +191,7 @@ export async function runStatementRequests(db: SupabaseClient, agent: Agent, ctx
       }
       const sends = (row.sends as number | undefined) ?? 0;
       const email = buildEmail(carrier, { sends, roundStart: row.round_start as string }, false);
-      await sendEmail({ to, subject: email.subject, body: email.body });
+      await sendEmail({ to, cc: carrierCc(to), subject: email.subject, body: email.body });
       const stamp = new Date().toISOString();
       await db
         .from("statement_requests")

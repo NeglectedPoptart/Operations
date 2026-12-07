@@ -1,4 +1,5 @@
 import { graphConfigured, sendEmail } from "@/lib/agents/graph";
+import { carrierCc } from "@/lib/carrierCc";
 import { appBaseUrl } from "@/lib/carrierRates/token";
 import { adminClient } from "@/lib/supabase/admin";
 
@@ -65,7 +66,7 @@ function dropLines(stops: Row[]): string[] {
 
 async function send(c: CarrierLoad, subject: string, lines: string[]): Promise<void> {
   const body = [`Hi ${c.brokerName},`, "", ...lines, "", `You can see everything on your loads in HOPS: ${appBaseUrl()}/logistics/broker-pending`, "", "Thank you,", "Harvest Best Inc."].join("\n");
-  await sendEmail({ to: c.to, subject, body });
+  await sendEmail({ to: c.to, cc: carrierCc(c.to), subject, body });
 }
 
 // A load was booked under this carrier (created with them, or reassigned to them).

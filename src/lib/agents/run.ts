@@ -14,6 +14,7 @@ import { handleQcInspectionEmail } from "./qcInspectionEmail";
 import { handleRepackEmail } from "./repackRequests";
 import { processFullPhotos } from "@/lib/lotpathFullPhotos";
 import { sendPushToTokens } from "@/lib/push";
+import { carrierCc } from "@/lib/carrierCc";
 import { SUPREME_EMAIL } from "@/lib/roles";
 import type { Load } from "@/lib/types";
 import {
@@ -373,7 +374,7 @@ async function runLoadEta(db: SupabaseClient, agent: Agent, force: boolean): Pro
 
     const tag = newTag();
     const email = carrierUpdateEmail(carrier?.name ?? "team", carrierLoads, tag, readsReplies(agent));
-    const thread = await createThread(db, agent, { tag, recordIds: carrierLoads.map((l) => l.id), to, ...email });
+    const thread = await createThread(db, agent, { tag, recordIds: carrierLoads.map((l) => l.id), to, cc: carrierCc(to), ...email });
     created++;
     if (agent.mode === "auto") await sendThread(db, thread.id);
     else await draftCreated(db, agent, thread);
@@ -824,7 +825,7 @@ export async function requestLoadUpdate(
 
   const tag = newTag();
   const email = carrierUpdateEmail(carrier?.name ?? "team", [carrierLoad], tag, readsReplies(agent));
-  const thread = await createThread(db, agent, { tag, recordIds: [loadId], to, ...email });
+  const thread = await createThread(db, agent, { tag, recordIds: [loadId], to, cc: carrierCc(to), ...email });
   await sendThread(db, thread.id);
 
   const { data: after } = await db.from("agent_threads").select("status, error").eq("id", thread.id).single();
