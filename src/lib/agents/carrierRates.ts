@@ -80,10 +80,9 @@ export async function runCarrierRates(db: SupabaseClient, agent: Agent, ctx: Car
   const pastWindow = isMonday && minutes > endMin;
   if (!ctx.force && minutes < startMin) return 0;
 
-  const { data: brokers, error: brokerError } = await db.from("brokers").select("id, name, followup_email, skip_rate_requests").eq("active", true).eq("category", "otr").order("name");
+  const { data: brokers, error: brokerError } = await db.from("brokers").select("id, name, followup_email").eq("active", true).eq("category", "otr").order("name");
   if (brokerError) throw new Error(brokerError.message);
   const carriers: Carrier[] = (brokers ?? [])
-    .filter((b) => !b.skip_rate_requests)
     .map((b) => ({ id: b.id as string, name: b.name as string, emails: splitEmails(b.followup_email as string | null) }))
     .filter((c) => c.emails.length > 0);
   if (carriers.length === 0) {
