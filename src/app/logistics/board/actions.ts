@@ -324,6 +324,52 @@ export async function updateLoad(id: string, formData: FormData) {
   await saveContractInfo(supabase, id, formData);
 }
 
+// Cancel truck: the load leaves the active lists but is kept under Canceled, with whose end it fell through on and a note.
+export async function cancelLoad(id: string, reason: "us" | "carrier", note: string): Promise<{ ok: true } | { error: string }> {
+  if (reason !== "us" && reason !== "carrier") return { error: "Pick whether it was canceled on our end or the carrier's end." };
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data: load } = await supabase.from("loads").select("status").eq("id", id).maybeSingle();
+  if (!load) return { error: "That load wasn't found." };
+  if (load.status === "canceled") return { error: "That truck is already canceled." };
+  if (load.status === "complete") return { error: "A Delivered load can't be canceled." };
+  const { error } = await supabase
+    .from("loads")
+    .update({
+      status: "canceled",
+      canceled_at: new Date().toISOString(),
+      canceled_by: user ? await personName(supabase, user) : null,
+      cancel_reason: reason,
+      cancel_note: note.trim() || null,
+      canceled_from_status: load.status,
+      pod_pending: false,
+    })
+    .eq("id", id);
+  if (error) return { error: /cancel|loads_status_check/.test(error.message) ? "Canceling trucks isn't set up yet - ask the admin to run migration 201." : error.message };
+  revalidateAll();
+  revalidatePath("/mexico/arrivals");
+  return { ok: true };
+}
+
+// Puts a canceled truck back where it was (Pending to Load or On the Road).
+export async function reinstateLoad(id: string): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  const { data: load } = await supabase.from("loads").select("status, canceled_from_status").eq("id", id).maybeSingle();
+  if (!load) return { error: "That load wasn't found." };
+  if (load.status !== "canceled") return { error: "That truck isn't canceled." };
+  const back = load.canceled_from_status === "on_the_road" ? "on_the_road" : "pending_to_load";
+  const { error } = await supabase
+    .from("loads")
+    .update({ status: back, canceled_at: null, canceled_by: null, cancel_reason: null, cancel_note: null, canceled_from_status: null })
+    .eq("id", id);
+  if (error) return { error: error.message };
+  revalidateAll();
+  revalidatePath("/mexico/arrivals");
+  return { ok: true };
+}
+
 export async function updateLoadStatus(id: string, status: LoadStatus) {
   const supabase = await createClient();
   const { data: was } = await supabase.from("loads").select("status").eq("id", id).maybeSingle();

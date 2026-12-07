@@ -1,6 +1,7 @@
 import type { Role } from "@/lib/roles";
 
-export type LoadStatus = "pending_to_load" | "on_the_road" | "complete";
+// "canceled" is never picked from a status dropdown: a truck is canceled with a reason and a note (Cancel truck on the List).
+export type LoadStatus = "pending_to_load" | "on_the_road" | "complete" | "canceled";
 
 export const LOAD_STATUSES: { value: LoadStatus; label: string }[] = [
   { value: "pending_to_load", label: "Pending to Load" },
@@ -181,6 +182,14 @@ export interface Load {
   pickup_eta_updated_by?: string | null;
   pod_submitted_at?: string | null;
   pod_rejected_note?: string | null;
+  // Cancel truck (migration 201): the load stays on the List under Canceled; nothing is deleted.
+  canceled_at?: string | null;
+  canceled_by?: string | null;
+  // Whose end it fell through on: "us" or "carrier".
+  cancel_reason?: "us" | "carrier" | null;
+  cancel_note?: string | null;
+  // The stage it was in, so Reinstate puts it back.
+  canceled_from_status?: LoadStatus | null;
   created_at: string;
   updated_at: string;
   load_stops: LoadStop[];

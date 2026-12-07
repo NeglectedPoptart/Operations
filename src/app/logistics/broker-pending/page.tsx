@@ -28,7 +28,7 @@ export default async function BrokerPendingPage({ searchParams }: { searchParams
     brokerId = (profile?.broker_id as string | null) ?? null;
   } else {
     // Staff: only companies that actually have loads on the list.
-    const { data: withLoads } = await admin.from("loads").select("broker_id").not("broker_id", "is", null).neq("status", "complete");
+    const { data: withLoads } = await admin.from("loads").select("broker_id").not("broker_id", "is", null).not("status", "in", "(complete,canceled)");
     const ids = [...new Set((withLoads ?? []).map((l) => l.broker_id as string))];
     const { data: all } = ids.length > 0 ? await admin.from("brokers").select("id, name").in("id", ids).order("name") : { data: [] };
     brokers = (all ?? []) as { id: string; name: string }[];

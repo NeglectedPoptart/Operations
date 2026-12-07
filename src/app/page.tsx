@@ -169,12 +169,12 @@ async function HomeDashboard() {
       .from("load_stops")
       .select("*, loads!inner(status)", { count: "exact", head: true })
       .is("appointment", null)
-      .neq("loads.status", "complete"),
+      .not("loads.status", "in", "(complete,canceled)"),
     supabase
       .from("loads")
       .select("*", { count: "exact", head: true })
       .eq("rate_con_sent", false)
-      .neq("status", "complete"),
+      .not("status", "in", "(complete,canceled)"),
     supabase.from("ar_invoices").select("invoice_date, due_date, balance, highlight, trouble_status"),
     supabase.from("vendors").select("*", { count: "exact", head: true }),
     supabase.from("vendors").select("*", { count: "exact", head: true }).eq("sheet_date", today),

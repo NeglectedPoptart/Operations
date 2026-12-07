@@ -22,6 +22,7 @@ export async function loadPortalLoads(admin: SupabaseClient, brokerId: string): 
     .from("loads")
     .select("*, load_stops(*), load_pickups(*)")
     .eq("broker_id", brokerId)
+    .neq("status", "canceled")
     .or(`status.neq.complete,updated_at.gte.${since}`)
     .order("loading_date", { ascending: true })
     .limit(300);

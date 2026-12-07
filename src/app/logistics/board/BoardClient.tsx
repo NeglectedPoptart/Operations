@@ -14,12 +14,16 @@ import {
 import type { Submissions } from "@/lib/brokerPortal/staffReview";
 import BrokerSubmissions from "./BrokerSubmissions";
 import BrokerOrdersPopout from "../BrokerOrdersPopout";
+import CanceledPanel from "./CanceledPanel";
 import LoadCard from "./LoadCard";
 import LoadRow from "./LoadRow";
 import { DOT_LEGEND, loadFlags } from "./loadAttention";
 import LoadModal from "./LoadModal";
 import PendingOrdersCheck from "./PendingOrdersCheck";
 import RateConfirmationImport from "./RateConfirmationImport";
+
+// The three working stages plus Canceled (trucks canceled with a reason and a note, kept rather than deleted).
+const TABS: { value: LoadStatus; label: string }[] = [...LOAD_STATUSES, { value: "canceled", label: "Canceled" }];
 
 export default function BoardClient({
   loads,
@@ -72,7 +76,7 @@ export default function BoardClient({
   const existingLoads = useMemo(
     () =>
       loads
-        .filter((l) => l.status !== "complete")
+        .filter((l) => l.status !== "complete" && l.status !== "canceled")
         .map((l) => {
           const stops = [...l.load_stops].sort((a, b) => a.position - b.position);
           const orders = stops.map((s) => (s.order_number ? `#${s.order_number}` : s.client_name)).filter(Boolean).join(" + ");
@@ -131,14 +135,18 @@ export default function BoardClient({
         open={openIds.has(load.id)}
         onToggle={() => toggleOpen(load.id)}
       >
-        <LoadCard
-          load={load}
-          onEdit={() => setEditingLoad(load)}
-          charges={chargesByLoadId[load.id]}
-          rejections={rejectionsByLoadId[load.id]}
-          selectedLotGrowers={selectedLotsByLoadId[load.id]}
-          podReview={podsByLoad.get(load.id)}
-        />
+        {load.status === "canceled" ? (
+          <CanceledPanel load={load} onEdit={() => setEditingLoad(load)} />
+        ) : (
+          <LoadCard
+            load={load}
+            onEdit={() => setEditingLoad(load)}
+            charges={chargesByLoadId[load.id]}
+            rejections={rejectionsByLoadId[load.id]}
+            selectedLotGrowers={selectedLotsByLoadId[load.id]}
+            podReview={podsByLoad.get(load.id)}
+          />
+        )}
       </LoadRow>
     );
   }
@@ -146,8 +154,13 @@ export default function BoardClient({
   const rawTabLoads = filteredLoads.filter((l) => l.status === tab);
   // Delivered loads read newest-first; everything else keeps the server's oldest-first order (loads are fetched sorted
   // ascending by loading_date, which is what Pending to Load's day-by-day grouping expects).
-  const tabLoads = tab === "complete" ? [...rawTabLoads].sort((a, b) => (b.loading_date ?? "").localeCompare(a.loading_date ?? "")) : rawTabLoads;
-  const otherHits = LOAD_STATUSES.filter((st) => st.value !== tab && countOf(st.value) > 0);
+  const tabLoads =
+    tab === "complete"
+      ? [...rawTabLoads].sort((a, b) => (b.loading_date ?? "").localeCompare(a.loading_date ?? ""))
+      : tab === "canceled"
+        ? [...rawTabLoads].sort((a, b) => (b.canceled_at ?? "").localeCompare(a.canceled_at ?? ""))
+        : rawTabLoads;
+  const otherHits = TABS.filter((st) => st.value !== tab && countOf(st.value) > 0);
 
   return (
     <div className="space-y-5">
@@ -246,7 +259,7 @@ export default function BoardClient({
         </div>
 
         <div className="flex flex-wrap gap-1.5 border-b-2 border-green-600 pb-2">
-          {LOAD_STATUSES.map((st) => (
+          {TABS.map((st) => (
             <button
               key={st.value}
               onClick={() => setTab(st.value)}
@@ -313,9 +326,11 @@ export default function BoardClient({
           </div>
         )}
 
+        {tab !== "canceled" && (
         <p className="text-[11px] text-black/50 dark:text-white/50">
           Dots, left to right: {DOT_LEGEND[tab]}. Green is done, red is not done yet (not ready, rate con not sent, not signed, not confirmed), amber is a POD waiting for your review, grey does not apply. A red bar on the left means something needs you.
         </p>
+        )}
       </div>
 
       {modalOpen && (

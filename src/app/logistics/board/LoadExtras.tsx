@@ -6,7 +6,7 @@ import { formatDate } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/client";
 import { CHARGE_KINDS, payerSummary, payerTone, type LoadCharge } from "@/lib/loadCharges";
 import type { Load, LoadStop } from "@/lib/types";
-import { addLoadCharge, deleteLoadCharge, markStopDelivered, recordLoadPod, recordStopPod, requestCarrierUpdate, sendCustomerDeliveredNotice, setLoadClaim } from "./actions";
+import { addLoadCharge, deleteLoadCharge, markStopDelivered, recordLoadPod, recordStopPod, cancelLoad, requestCarrierUpdate, sendCustomerDeliveredNotice, setLoadClaim } from "./actions";
 import ChargePayerPicker, { emptyPayer } from "./ChargePayerPicker";
 import { RejectionPanel } from "./RejectionPanel";
 
@@ -250,7 +250,9 @@ export function ClaimBanner({ load }: { load: Load }) {
 // `flags` are the load's other flag buttons, shown on the same row as the Claim one.
 export function LoadClaimCharges({ load, charges, flags }: { load: Load; charges: LoadCharge[]; flags?: ReactNode }) {
   const confirm = useConfirm();
-  const [panel, setPanel] = useState<null | "charge" | "claim" | "rejection">(null);
+  const [panel, setPanel] = useState<null | "charge" | "claim" | "rejection" | "cancel">(null);
+  const [cancelReason, setCancelReason] = useState<"" | "us" | "carrier">("");
+  const [cancelNote, setCancelNote] = useState("");
   const { busy, run } = useRun(() => setPanel(null));
   const [charge, setCharge] = useState({ kind: CHARGE_KINDS[0] as string, amount: "", note: "" });
   const [payer, setPayer] = useState(emptyPayer());
@@ -265,6 +267,11 @@ export function LoadClaimCharges({ load, charges, flags }: { load: Load; charges
           {!load.claim_flag && (
             <button onClick={() => setPanel(panel === "claim" ? null : "claim")} disabled={busy} className={`${smallBtn} text-red-700 dark:text-red-300`}>
               🚩 Flag as Claim
+            </button>
+          )}
+          {(load.status === "pending_to_load" || load.status === "on_the_road") && (
+            <button onClick={() => setPanel(panel === "cancel" ? null : "cancel")} disabled={busy} className={`${smallBtn} text-red-700 dark:text-red-300`} title="Cancel this truck without deleting it">
+              ✕ Cancel truck
             </button>
           )}
           {load.status !== "pending_to_load" && (
@@ -367,6 +374,50 @@ export function LoadClaimCharges({ load, charges, flags }: { load: Load; charges
       )}
 
       {panel === "rejection" && <RejectionPanel load={load} onDone={() => setPanel(null)} />}
+
+      {panel === "cancel" && (
+        <div className="space-y-2 rounded border border-red-300 bg-white/70 p-2 text-xs dark:border-red-800 dark:bg-white/5">
+          <p className="font-medium">Who canceled this truck?</p>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ["us", "Our end"],
+                ["carrier", "Carrier's end"],
+              ] as const
+            ).map(([value, label]) => (
+              <label key={value} className={`cursor-pointer rounded-md border px-3 py-1.5 font-medium ${cancelReason === value ? "border-red-600 bg-red-600 text-white" : "border-black/20 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"}`}>
+                <input type="radio" name={`cancel-reason-${load.id}`} value={value} checked={cancelReason === value} onChange={() => setCancelReason(value)} className="sr-only" />
+                {label}
+              </label>
+            ))}
+          </div>
+          <label className="block font-medium">
+            Note (what happened)
+            <input value={cancelNote} onChange={(e) => setCancelNote(e.target.value)} placeholder="e.g. Customer pushed the order a week, carrier had no driver..." className={`${inputClass} mt-0.5 block w-full`} />
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              disabled={busy || !cancelReason}
+              onClick={() =>
+                void run(async () => {
+                  if (!cancelReason) return { error: "Pick whose end it was first." };
+                  const result = await cancelLoad(load.id, cancelReason, cancelNote);
+                  if (!("error" in result)) {
+                    setCancelReason("");
+                    setCancelNote("");
+                  }
+                  return result;
+                })
+              }
+              title={cancelReason ? "" : "Pick whose end it was first"}
+              className="rounded-md bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              Cancel truck
+            </button>
+            <span className="text-black/55 dark:text-white/55">It moves to the Canceled tab - nothing is deleted, and you can reinstate it.</span>
+          </div>
+        </div>
+      )}
 
       {panel === "claim" && (
         <div className="flex flex-wrap items-end gap-2 rounded border border-red-300 bg-white/70 p-2 dark:bg-white/5">

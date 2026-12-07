@@ -7,6 +7,7 @@ export type LoadFlag = { text: string; level: "bad" | "warn" };
 
 export function loadFlags(load: Load, rejectionCount: number): LoadFlag[] {
   const flags: LoadFlag[] = [];
+  if (load.status === "canceled") return flags;
   const open = load.status !== "complete";
   if (load.status === "pending_to_load" && !load.ready_to_load) flags.push({ text: "Not ready", level: "bad" });
   if (open && load.load_stops.some((s) => !s.appointment?.trim())) flags.push({ text: "Missing appointment", level: "bad" });
@@ -24,6 +25,7 @@ export type DotState = "ok" | "bad" | "warn" | "off";
 export type LoadDot = { state: DotState; label: string; detail: string };
 
 export function loadDots(load: Load): LoadDot[] {
+  if (load.status === "canceled") return [];
   const hasBroker = Boolean(load.broker_id);
   const sent: LoadDot = !hasBroker
     ? { state: "off", label: "Rate con sent", detail: "no carrier on this load" }
@@ -59,4 +61,5 @@ export const DOT_LEGEND: Record<Load["status"], string> = {
   pending_to_load: "ready to load, rate con sent, carrier signed, rate confirmed",
   on_the_road: "rate con sent, carrier signed, rate confirmed, POD",
   complete: "rate con sent, carrier signed, rate confirmed",
+  canceled: "",
 };

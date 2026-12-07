@@ -41,6 +41,7 @@ export default async function HomePage() {
       .from("loads")
       .select("*, brokers(id, name), load_stops(*), load_pickups(*)")
       .eq("loading_date", today)
+      .neq("status", "canceled")
       .order("position", { foreignTable: "load_stops", ascending: true })
       .order("position", { foreignTable: "load_pickups", ascending: true }),
     supabase
@@ -54,7 +55,7 @@ export default async function HomePage() {
       .from("load_stops")
       .select("*, loads!inner(id, source, rate, notes, rate_con_sent, brokers(id, name))")
       .eq("delivery_date", today)
-      .neq("loads.status", "complete")
+      .not("loads.status", "in", "(complete,canceled)")
       .order("delivery_time", { ascending: true }),
     supabase
       .from("loads")
@@ -66,12 +67,12 @@ export default async function HomePage() {
       .from("load_stops")
       .select("*, loads!inner(status)", { count: "exact", head: true })
       .is("appointment", null)
-      .neq("loads.status", "complete"),
+      .not("loads.status", "in", "(complete,canceled)"),
     supabase
       .from("loads")
       .select("*", { count: "exact", head: true })
       .eq("rate_con_sent", false)
-      .neq("status", "complete"),
+      .not("status", "in", "(complete,canceled)"),
   ]);
 
   if (e1 || e2 || e3 || e4 || e5 || e6) {

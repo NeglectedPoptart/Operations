@@ -64,7 +64,8 @@ export default function LoadRow({
   const flags = loadFlags(load, rejectionCount);
   const bad = flags.some((f) => f.level === "bad");
   const warn = flags.some((f) => f.level === "warn");
-  const bar = bad ? "bg-red-500" : warn ? "bg-amber-400" : load.status === "complete" ? "bg-black/15 dark:bg-white/20" : "bg-green-500";
+  const canceled = load.status === "canceled";
+  const bar = canceled ? "bg-black/15 dark:bg-white/20" : bad ? "bg-red-500" : warn ? "bg-amber-400" : load.status === "complete" ? "bg-black/15 dark:bg-white/20" : "bg-green-500";
   const dots = loadDots(load);
 
   const clients = Array.from(new Set(stops.map((s) => s.client_name?.trim()).filter(Boolean) as string[]));
@@ -109,6 +110,12 @@ export default function LoadRow({
     if (load.broker_id) {
       etas.push(load.pickup_eta?.trim() ? <Pill key="p" tone="info">Carrier ETA {load.pickup_eta}</Pill> : <span key="p" className="text-[11px] text-black/45 dark:text-white/45">No carrier ETA yet</span>);
     }
+  } else if (canceled) {
+    etas.push(
+      <Pill key="c" tone="bad">
+        Canceled - {load.cancel_reason === "carrier" ? "carrier's end" : load.cancel_reason === "us" ? "our end" : "no reason given"}
+      </Pill>,
+    );
   } else if (load.status === "on_the_road") {
     etas.push(load.eta_note?.trim() ? <Pill key="d" tone="info">Delivery ETA {load.eta_note}</Pill> : <Pill key="d" tone="bad">No delivery ETA</Pill>);
   }
@@ -137,7 +144,7 @@ export default function LoadRow({
   );
 
   return (
-    <div className="border-b border-black/10 dark:border-white/10">
+    <div className={`border-b border-black/10 dark:border-white/10 ${canceled && !open ? "opacity-70" : ""}`}>
       <div
         role="button"
         tabIndex={0}
