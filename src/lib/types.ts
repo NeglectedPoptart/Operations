@@ -1756,6 +1756,8 @@ export interface Employee {
   // employee necessarily does. Identity link only, no password: Supabase
   // Auth never exposes the actual password anywhere, even to this app.
   linked_user_id: string | null;
+  // A portrait (migration 207) - also used on their email signature.
+  photo_url?: string | null;
   created_at: string;
   updated_at: string;
 }

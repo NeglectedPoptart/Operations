@@ -26,6 +26,20 @@ export default async function SignaturesPage() {
     return <p className="text-red-600">Failed to load signatures: {error.message}. If this is the first time, run migration 204 in Supabase.</p>;
   }
 
+  // Photos kept on Employee Files, matched to people by their login email (else by name) - used when someone has none here.
+  const [empRes, profRes] = await Promise.all([
+    supabase.from("employees").select("name, photo_url, linked_user_id").not("photo_url", "is", null),
+    supabase.from("profiles").select("id, email"),
+  ]);
+  const emailById = new Map((profRes.data ?? []).map((p) => [p.id as string, ((p.email as string | null) ?? "").toLowerCase()]));
+  const employeePhotos: Record<string, string> = {};
+  for (const e of empRes.error ? [] : (empRes.data ?? [])) {
+    const url = e.photo_url as string;
+    const email = e.linked_user_id ? emailById.get(e.linked_user_id as string) : "";
+    if (email) employeePhotos[email] = url;
+    employeePhotos[`name:${((e.name as string) ?? "").trim().toLowerCase()}`] = url;
+  }
+
   const templates: SignatureTemplate[] = (templatesRes.data ?? []).map((t) => ({ id: t.id as string, name: t.name as string, config: normalizeConfig(t.config), is_default: Boolean(t.is_default) }));
-  return <SignaturesClient initialTemplates={templates} initialPeople={(peopleRes.data ?? []) as SignaturePersonRow[]} base={addinBase()} />;
+  return <SignaturesClient initialTemplates={templates} initialPeople={(peopleRes.data ?? []) as SignaturePersonRow[]} employeePhotos={employeePhotos} base={addinBase()} />;
 }

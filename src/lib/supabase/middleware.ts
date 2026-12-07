@@ -137,7 +137,8 @@ export async function updateSession(request: NextRequest, background: (work: Pro
 
   const tab = tabForPath(pathname);
   // A page given to this role one at a time (User Roles) opens even without its whole section.
-  const pageGranted = isPageAllowed(access, pathname);
+  // The Database home also opens for anyone with Management, since Employee Files (which they can open) lives in it.
+  const pageGranted = isPageAllowed(access, pathname) || (pathname === "/database" && (canAccessTab(access, "management") || access.allowedPages.includes("/management/employee-files")));
   if (tab && !pageGranted && !canAccessTab(access, tab)) {
     // Logistics Oversight (Sales/Buyer-Sales/Executive): no "logistics" tab,
     // but still allowed onto a specific handful of Logistics pages - see

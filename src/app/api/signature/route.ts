@@ -16,6 +16,25 @@ const cors = {
   "Cache-Control": "no-store",
 };
 
+// A photo from Employee Files when the person has none of their own here: matched by their login email, else by name.
+async function employeePhoto(db: ReturnType<typeof adminClient>, email: string, name: string): Promise<string> {
+  try {
+    const { data: profile } = await db.from("profiles").select("id").ilike("email", email.replace(/[%_]/g, "")).maybeSingle();
+    if (profile?.id) {
+      const { data } = await db.from("employees").select("photo_url").eq("linked_user_id", profile.id).maybeSingle();
+      if (data?.photo_url) return data.photo_url as string;
+    }
+    const clean = name.trim().replace(/[%_]/g, "");
+    if (clean) {
+      const { data } = await db.from("employees").select("photo_url").ilike("name", clean).not("photo_url", "is", null).limit(1).maybeSingle();
+      if (data?.photo_url) return data.photo_url as string;
+    }
+  } catch {
+    // no employee photos set up yet
+  }
+  return "";
+}
+
 export function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: cors });
 }
@@ -50,6 +69,8 @@ export async function GET(request: Request) {
     const person: SignaturePerson = row
       ? { name: row.name || displayName, title: row.title ?? "", department: row.department ?? "", email, phone: row.phone ?? "", mobile: row.mobile ?? "", photoUrl: row.photo_url ?? "" }
       : fallbackPerson(email, displayName);
+
+    if (config.showPhoto && !person.photoUrl) person.photoUrl = await employeePhoto(db, email, person.name);
 
     let html = "";
     if (compose === "reply") {

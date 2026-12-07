@@ -298,10 +298,11 @@ export default function NavBar({
             if (category.tab === "logistics") return canAccessTab(access, "logistics") || hasLogisticsOversight(role);
             if (!category.tab) return true;
             // A section shows when the role has it, or has been given one of its pages on its own.
-            return canAccessTab(access, category.tab) || (category.items ?? []).some((item) => access.allowedPages.includes(item.href));
+            return canAccessTab(access, category.tab) || (category.orTabs ?? []).some((t) => canAccessTab(access, t)) || (category.href === "/database" && access.allowedPages.includes("/management/employee-files")) || (category.items ?? []).some((item) => access.allowedPages.includes(item.href));
           }).map((category) => ({
             ...category,
             items: category.items?.filter((item) => {
+              if (item.navHidden) return false;
               // A page given to the role on its own always shows.
               if (access.allowedPages.includes(item.href)) return true;
               // Otherwise a section the role doesn't have shows none of its pages

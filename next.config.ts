@@ -16,6 +16,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/logistics/carriers", destination: "/database/carriers", permanent: false },
       { source: "/supreme/produce", destination: "/database/produce", permanent: false },
+      { source: "/management/employee-files", destination: "/database/employee-files", permanent: false },
     ];
   },
   experimental: {

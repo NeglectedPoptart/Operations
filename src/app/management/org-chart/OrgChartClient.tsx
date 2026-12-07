@@ -97,7 +97,7 @@ function Card({ node }: { node: TreeNode }) {
   const team = node.children.length;
   return (
     <Link
-      href="/management/employee-files"
+      href="/database/employee-files"
       className="relative mx-auto block w-44 rounded-lg border border-black/15 bg-white px-3 py-2 text-center shadow-sm hover:border-green-600 dark:border-white/15 dark:bg-neutral-900 dark:hover:border-green-500"
     >
       <p className="text-sm font-semibold leading-tight">{e.name}</p>
@@ -203,7 +203,7 @@ export default function OrgChartClient({ employees }: { employees: OrgEmployee[]
           <h1 className="text-2xl font-bold">Org Chart</h1>
           <p className="text-sm text-black/60 dark:text-white/60">
             Built from &quot;Reports to&quot; in{" "}
-            <Link href="/management/employee-files" className="text-green-700 underline dark:text-green-400">
+            <Link href="/database/employee-files" className="text-green-700 underline dark:text-green-400">
               Employee Files
             </Link>
             . Someone with two managers hangs under the first one named.

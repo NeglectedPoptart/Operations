@@ -41,6 +41,7 @@ export async function updateEmployee(
       | "work_cell_number"
       | "office_number"
       | "linked_user_id"
+      | "photo_url"
     >
   >,
 ) {
@@ -240,7 +241,7 @@ export async function checkAndSendAnniversaryAlerts() {
       await sendNotification({
         tabLabel: "Management",
         subtabLabel: "Employee Files",
-        pagePath: "/management/employee-files",
+        pagePath: "/database/employee-files",
         message,
         updatedBy: null,
         lastEditedAt: upcoming.date,

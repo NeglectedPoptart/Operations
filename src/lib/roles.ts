@@ -209,19 +209,33 @@ export function canAccessTab(access: RoleAccess | null, tab: Tab): boolean {
   return !!access && access.tabs.includes(tab);
 }
 
+// Pages that moved into Database but are still governed by the section and page rules they had before (so exactly the
+// same people can open them): new path -> old path.
+const MOVED_PAGES: [string, string][] = [["/database/employee-files", "/management/employee-files"]];
+
+export function accessPath(pathname: string): string {
+  for (const [to, from] of MOVED_PAGES) {
+    if (pathname === to || pathname.startsWith(`${to}/`)) return from + pathname.slice(to.length);
+  }
+  return pathname;
+}
+
 // A page given to the role one at a time (works without its whole section).
 export function isPageAllowed(access: RoleAccess | null, pathname: string): boolean {
-  return !!access && access.allowedPages.some((a) => pathname === a || pathname.startsWith(`${a}/`));
+  const path = accessPath(pathname);
+  return !!access && access.allowedPages.some((a) => path === a || path.startsWith(`${a}/`));
 }
 
 export function isPageHidden(access: RoleAccess | null, pathname: string): boolean {
-  return !!access && access.hiddenPages.some((h) => pathname === h || pathname.startsWith(`${h}/`));
+  const path = accessPath(pathname);
+  return !!access && access.hiddenPages.some((h) => path === h || path.startsWith(`${h}/`));
 }
 
 // Maps a request path to the Tab that governs it. Returns null for paths
 // that aren't gated by a tab (Home, login) - those are open to any
 // authenticated user regardless of role.
-export function tabForPath(pathname: string): Tab | null {
+export function tabForPath(rawPathname: string): Tab | null {
+  const pathname = accessPath(rawPathname);
   if (pathname.startsWith("/logistics")) return "logistics";
   if (pathname.startsWith("/warehouse")) return "warehouse";
   if (pathname.startsWith("/qc")) return "qc";

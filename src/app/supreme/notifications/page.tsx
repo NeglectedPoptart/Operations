@@ -2,7 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getLastEditedMap } from "@/lib/notificationBreakdown";
 import { getPageStatusLog } from "@/app/actions";
 import { getFoodSafetyAlertRecipientIds } from "@/app/compliance/food-safety/actions";
-import { getEmployeeAnniversaryRecipientIds } from "@/app/management/employee-files/actions";
+import { getEmployeeAnniversaryRecipientIds } from "@/app/database/employee-files/actions";
 import type { AppNotification, NotificationRecipient, Profile, SentNotification } from "@/lib/types";
 import { loadRoles } from "@/lib/roleAccess";
 import NotificationsClient from "./NotificationsClient";

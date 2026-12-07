@@ -13,6 +13,8 @@ export interface NavItem {
   // middleware restriction, which is the real enforcement; this only
   // controls what shows in the sidebar).
   excludeRoles?: Role[];
+  // Not shown in the sidebar (the page lives somewhere else now) but still listed on User Roles and the Dashboard picker.
+  navHidden?: boolean;
   // Shown only to the Supreme account, even inside an otherwise
   // role-eligible category (see isSupremeUser in roles.ts).
   supremeOnly?: boolean;
@@ -31,6 +33,8 @@ export interface NavCategory {
   supremeOnly?: boolean;
   // Outside the Tab/role system too - visible only to the accounts canPlayGames recognizes (see roles.ts).
   gamesOnly?: boolean;
+  // Also shown to roles that have one of these other sections.
+  orTabs?: Tab[];
 }
 
 // The Logistics Oversight roles (see roles.ts) only ever have the narrower
@@ -142,7 +146,7 @@ export const NAV: NavCategory[] = [
       { href: "/management/callout-sheet", label: "Callout Sheet" },
       { href: "/management/schedules", label: "Schedules" },
       { href: "/management/performance-reviews", label: "Performance Reviews" },
-      { href: "/management/employee-files", label: "Employee Files" },
+      { href: "/management/employee-files", label: "Employee Files", navHidden: true },
       { href: "/management/org-chart", label: "Org Chart" },
       { href: "/management/employee-hours", label: "Employee Hours" },
       { href: "/management/costs", label: "Costs" },
@@ -215,7 +219,7 @@ export const NAV: NavCategory[] = [
     ],
   },
   // One menu entry, no drop-down: the Database page itself is where you pick Carriers, Produce and the rest.
-  { label: "Database", href: "/database", tab: "database" },
+  { label: "Database", href: "/database", tab: "database", orTabs: ["management"] },
   {
     label: "Games",
     gamesOnly: true,

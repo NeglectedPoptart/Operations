@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import PhoneInput from "@/components/PhoneInput";
 import PhotoCropModal from "@/components/PhotoCropModal";
 import { createClient } from "@/lib/supabase/client";
 import { formatDate, formatDateSlash, todayISO } from "@/lib/dates";
 import { nextAnniversary } from "@/lib/employeeFiles";
+import { uploadSignaturePhoto } from "@/lib/signature/photo";
 import { formatPhoneNumber } from "@/lib/phone";
 import PayHistorySection from "./PayHistorySection";
 import type { Role } from "@/lib/roles";
@@ -471,6 +472,56 @@ function PhotoSection({
   );
 }
 
+// The employee's portrait: click to upload (cropped square and shrunk automatically). It also goes on their email signature.
+function EmployeePhoto({ employee, onChange }: { employee: Employee; onChange: (url: string | null) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  async function pick(file: File) {
+    setBusy(true);
+    try {
+      onChange(await uploadSignaturePhoto(file, `employee-${employee.id}`));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Couldn't upload that photo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="flex items-center gap-3">
+      <button type="button" onClick={() => ref.current?.click()} disabled={busy} title={employee.photo_url ? "Replace photo" : "Add photo"} className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-black/15 bg-black/5 text-2xl text-black/40 hover:border-green-600 disabled:opacity-60 dark:border-white/15 dark:bg-white/5 dark:text-white/40">
+        {employee.photo_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={employee.photo_url} alt={employee.name} className="h-full w-full object-cover" />
+        ) : busy ? (
+          "..."
+        ) : (
+          "+"
+        )}
+      </button>
+      <div className="text-xs text-black/60 dark:text-white/60">
+        <p className="text-sm font-medium text-black dark:text-white">Photo</p>
+        <p>Shown on their email signature too.</p>
+        {employee.photo_url && (
+          <button type="button" onClick={() => onChange(null)} className="mt-0.5 font-medium text-red-600 hover:underline">
+            Remove photo
+          </button>
+        )}
+      </div>
+      <input
+        ref={ref}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void pick(f);
+        }}
+      />
+    </div>
+  );
+}
+
 function EmployeeDetail({
   employee,
   documents,
@@ -541,6 +592,7 @@ function EmployeeDetail({
 
   return (
     <div className="mt-4 space-y-4 border-t border-black/10 pt-4 dark:border-white/10" onClick={(e) => e.stopPropagation()}>
+      <EmployeePhoto employee={employee} onChange={(url) => onUpdate(employee.id, { photo_url: url })} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block text-sm">
           Name
@@ -1118,6 +1170,10 @@ export default function EmployeeFilesClient({
                 className="flex w-full items-start justify-between gap-2 text-left"
               >
                 <div>
+                  {employee.photo_url && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={employee.photo_url} alt="" className="mb-2 h-12 w-12 rounded-full object-cover" />
+                  )}
                   <p className="font-semibold">{employee.name}</p>
                   <p className="text-xs text-black/60 dark:text-white/60">
                     {[employee.title, employee.department].filter(Boolean).join(" · ") || "-"}

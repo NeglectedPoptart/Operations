@@ -10,7 +10,12 @@ const input = "w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 tex
 const labelCls = "block space-y-0.5 text-xs font-medium text-black/60 dark:text-white/60";
 type Tab = "designs" | "people" | "deploy";
 
-export default function SignaturesClient({ initialTemplates, initialPeople, base }: { initialTemplates: SignatureTemplate[]; initialPeople: SignaturePersonRow[]; base: string }) {
+// The photo a person gets: their own upload here, else the one on their Employee File.
+function photoFor(p: SignaturePersonRow, employeePhotos: Record<string, string>): string {
+  return p.photo_url || employeePhotos[p.email.toLowerCase()] || employeePhotos[`name:${p.name.trim().toLowerCase()}`] || "";
+}
+
+export default function SignaturesClient({ initialTemplates, initialPeople, employeePhotos, base }: { initialTemplates: SignatureTemplate[]; initialPeople: SignaturePersonRow[]; employeePhotos: Record<string, string>; base: string }) {
   const [tab, setTab] = useState<Tab>("designs");
   const [templates, setTemplates] = useState(initialTemplates);
   const [people, setPeople] = useState(initialPeople);
@@ -33,8 +38,8 @@ export default function SignaturesClient({ initialTemplates, initialPeople, base
           Deploy
         </button>
       </div>
-      {tab === "designs" && <Designs templates={templates} setTemplates={setTemplates} people={people} />}
-      {tab === "people" && <People people={people} setPeople={setPeople} templates={templates} />}
+      {tab === "designs" && <Designs templates={templates} setTemplates={setTemplates} people={people} employeePhotos={employeePhotos} />}
+      {tab === "people" && <People people={people} setPeople={setPeople} templates={templates} employeePhotos={employeePhotos} />}
       {tab === "deploy" && <Deploy people={people} base={base} />}
     </div>
   );
@@ -46,7 +51,7 @@ function previewDoc(html: string): string {
   return `<!doctype html><html><body style="margin:0;padding:16px;background:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111"><p style="margin:0 0 18px">Thanks - talk tomorrow.</p>${html}</body></html>`;
 }
 
-function Designs({ templates, setTemplates, people }: { templates: SignatureTemplate[]; setTemplates: (f: (p: SignatureTemplate[]) => SignatureTemplate[]) => void; people: SignaturePersonRow[] }) {
+function Designs({ templates, setTemplates, people, employeePhotos }: { templates: SignatureTemplate[]; setTemplates: (f: (p: SignatureTemplate[]) => SignatureTemplate[]) => void; people: SignaturePersonRow[]; employeePhotos: Record<string, string> }) {
   const confirm = useConfirm();
   const [selectedId, setSelectedId] = useState<string | "new">(templates.find((t) => t.is_default)?.id ?? templates[0]?.id ?? "new");
   const selected = templates.find((t) => t.id === selectedId) ?? null;
@@ -61,8 +66,8 @@ function Designs({ templates, setTemplates, people }: { templates: SignatureTemp
   const person: SignaturePerson = useMemo(() => {
     if (previewAs === "sample") return SAMPLE_PERSON;
     const p = people.find((x) => x.email === previewAs);
-    return p ? { name: p.name, title: p.title, department: p.department, email: p.email, phone: p.phone, mobile: p.mobile, photoUrl: p.photo_url } : fallbackPerson(previewAs, "");
-  }, [previewAs, people]);
+    return p ? { name: p.name, title: p.title, department: p.department, email: p.email, phone: p.phone, mobile: p.mobile, photoUrl: photoFor(p, employeePhotos) } : fallbackPerson(previewAs, "");
+  }, [previewAs, people, employeePhotos]);
   const html = useMemo(() => renderSignature(cfg, person, previewMode), [cfg, person, previewMode]);
   const set = <K extends keyof SignatureConfig>(k: K, v: SignatureConfig[K]) => setCfg((prev) => ({ ...prev, [k]: v }));
   const note = (text: string, ok = true) => setMessage({ text, ok });
@@ -373,7 +378,7 @@ function ago(iso: string | null): string {
   return `${Math.round(mins / 1440)} d ago`;
 }
 
-function People({ people, setPeople, templates }: { people: SignaturePersonRow[]; setPeople: React.Dispatch<React.SetStateAction<SignaturePersonRow[]>>; templates: SignatureTemplate[] }) {
+function People({ people, setPeople, templates, employeePhotos }: { people: SignaturePersonRow[]; setPeople: React.Dispatch<React.SetStateAction<SignaturePersonRow[]>>; templates: SignatureTemplate[]; employeePhotos: Record<string, string> }) {
   const confirm = useConfirm();
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
   const [newEmail, setNewEmail] = useState("");
@@ -531,7 +536,7 @@ function People({ people, setPeople, templates }: { people: SignaturePersonRow[]
             {visible.map((p) => (
               <tr key={p.email} className="border-b border-black/5 last:border-0 dark:border-white/5">
                 <td className="px-2 py-1">
-                  <PhotoCell person={p} onPick={(file) => void onePhoto(p, file)} onRemove={() => patch(p.email, { photo_url: "" })} />
+                  <PhotoCell person={p} fallbackUrl={p.photo_url ? "" : photoFor(p, employeePhotos)} onPick={(file) => void onePhoto(p, file)} onRemove={() => patch(p.email, { photo_url: "" })} />
                 </td>
                 {(["name"] as const).map((k) => (
                   <td key={k} className="px-1 py-1">
@@ -579,14 +584,14 @@ function People({ people, setPeople, templates }: { people: SignaturePersonRow[]
   );
 }
 
-function PhotoCell({ person, onPick, onRemove }: { person: SignaturePersonRow; onPick: (file: File) => void; onRemove: () => void }) {
+function PhotoCell({ person, fallbackUrl, onPick, onRemove }: { person: SignaturePersonRow; fallbackUrl: string; onPick: (file: File) => void; onRemove: () => void }) {
   const ref = useRef<HTMLInputElement>(null);
   return (
     <div className="flex items-center gap-1.5">
-      <button onClick={() => ref.current?.click()} title={person.photo_url ? "Replace photo" : "Add photo"} className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-black/15 bg-black/5 text-lg text-black/40 hover:border-green-600 dark:border-white/15 dark:bg-white/5 dark:text-white/40">
-        {person.photo_url ? (
+      <button onClick={() => ref.current?.click()} title={person.photo_url ? "Replace photo" : fallbackUrl ? "Using the photo from Employee Files - click to set a different one here" : "Add photo"} className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-black/15 bg-black/5 text-lg text-black/40 hover:border-green-600 dark:border-white/15 dark:bg-white/5 dark:text-white/40">
+        {person.photo_url || fallbackUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={person.photo_url} alt="" className="h-full w-full object-cover" />
+          <img src={person.photo_url || fallbackUrl} alt="" className="h-full w-full object-cover" />
         ) : (
           "+"
         )}

@@ -7,7 +7,7 @@ import { NOTIFY_BREAKDOWN } from "@/lib/notificationBreakdown";
 import type { Role } from "@/lib/roles";
 import type { PageStatusLogEntry } from "@/app/actions";
 import { setFoodSafetyAlertRecipient } from "@/app/compliance/food-safety/actions";
-import { setEmployeeAnniversaryRecipient } from "@/app/management/employee-files/actions";
+import { setEmployeeAnniversaryRecipient } from "@/app/database/employee-files/actions";
 import type { NotificationTargetType, Profile, SentNotification } from "@/lib/types";
 import { sendNotification } from "./actions";
 
