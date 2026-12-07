@@ -16,6 +16,7 @@ import {
 } from "@/lib/repackRequests";
 import type { RepackItem } from "@/lib/types";
 import { completeRepackRequest, deleteRepackRequest, updateRepackRequest } from "./actions";
+import NewRepackRequest from "./NewRepackRequest";
 
 const BADGE: Record<RepackRequestStatus, string> = {
   requested: "bg-yellow-100 text-yellow-800",
@@ -34,7 +35,7 @@ const toNum = (v: string): number | null => (v.trim() === "" || !Number.isFinite
 
 // Repack requests HOPS read from the emails (CC the HOP@ mailbox on the request to the warehouse). They stay up here
 // until the OUT quantity and notes are in and "Done - log it as a repack" is pressed; then they move to the log below.
-export default function RepackRequestsPanel({ requests, supplyItems }: { requests: RepackRequest[]; supplyItems: RepackItem[] }) {
+export default function RepackRequestsPanel({ requests, supplyItems, warehouseEmails }: { requests: RepackRequest[]; supplyItems: RepackItem[]; warehouseEmails: string }) {
   const [showDone, setShowDone] = useState(false);
 
   const shown = requests.filter((r) => showDone || (r.status !== "completed" && r.status !== "cancelled"));
@@ -45,7 +46,8 @@ export default function RepackRequestsPanel({ requests, supplyItems }: { request
     <section className="space-y-2 rounded-lg border border-black/10 p-3 dark:border-white/10">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-lg font-bold">Repack requests</h2>
-        <span className="text-xs text-black/50 dark:text-white/50">Copy HOP@ on the request to the warehouse - HOPS enters it, then the warehouse&apos;s price, then your confirmation.</span>
+        <NewRepackRequest defaultTo={warehouseEmails} />
+        <span className="text-xs text-black/50 dark:text-white/50">Start one here, or copy HOP@ on your own email to the warehouse - HOPS enters it, then the warehouse&apos;s price, then your confirmation.</span>
         {waiting > 0 && <span className="rounded bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-800">{waiting} priced - waiting on you</span>}
         {toLog > 0 && <span className="rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">{toLog} confirmed - add OUT and log it</span>}
         <label className="ml-auto flex items-center gap-1.5 text-xs">

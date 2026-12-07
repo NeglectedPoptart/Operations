@@ -58,7 +58,7 @@ const fromRepack = (r: Repack): Form => ({
   supplies: r.supplies.map((s) => ({ itemId: s.itemId, qty: String(s.qty) })),
 });
 
-export default function RepacksClient({ initialRepacks, supplyItems, requests }: { initialRepacks: Repack[]; supplyItems: RepackItem[]; requests: RepackRequest[] }) {
+export default function RepacksClient({ initialRepacks, supplyItems, requests, warehouseEmails }: { initialRepacks: Repack[]; supplyItems: RepackItem[]; requests: RepackRequest[]; warehouseEmails: string }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [form, setForm] = useState<Form | null>(null);
@@ -136,7 +136,7 @@ export default function RepacksClient({ initialRepacks, supplyItems, requests }:
           </button>
         </div>
 
-        <RepackRequestsPanel requests={requests} supplyItems={supplyItems} />
+        <RepackRequestsPanel requests={requests} supplyItems={supplyItems} warehouseEmails={warehouseEmails} />
         <RepackPricesPanel requests={requests} />
 
         <div className="flex flex-wrap items-end gap-3 rounded-lg border border-black/10 p-3 dark:border-white/10">

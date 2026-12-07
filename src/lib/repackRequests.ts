@@ -74,3 +74,6 @@ export function repackRefsFromSubject(subject: string): { repackNo: string | nul
 export function looksLikeRepackThread(subject: string): boolean {
   return /repack/i.test(subject) && repackRefsFromSubject(subject).repackNo !== null;
 }
+
+// Who the warehouse emails go to by default (the last list used), kept in agent_state so it needs no migration.
+export const REPACK_EMAILS_KEY = "repack_warehouse_emails";

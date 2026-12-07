@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { todayISO } from "@/lib/dates";
 import { personName } from "@/lib/displayName";
-import { sumQty, type RepackMaterial, type RepackTag } from "@/lib/repackRequests";
+import { graphConfigured, sendEmail } from "@/lib/agents/graph";
+import { buildRepackEmail } from "@/lib/repackEmail";
+import { REPACK_EMAILS_KEY, sumQty, type RepackMaterial, type RepackTag } from "@/lib/repackRequests";
 import { createClient } from "@/lib/supabase/server";
 
 function revalidateAll() {
@@ -96,6 +98,78 @@ export async function deleteRepack(id: string): Promise<{ ok: true } | { error: 
   if (error) return { error: error.message };
   revalidateAll();
   return { ok: true };
+}
+
+// ---- A new repack request entered in HOPS: saved, and emailed to the warehouse --------------------------
+
+export interface NewRepackRequestInput {
+  to: string;
+  product: string;
+  repackNo: string;
+  orderNo: string;
+  tags: RepackTag[];
+  totalCases: number | null;
+  instructions: string;
+}
+
+// Enters the request on Warehouse > Repacks and emails it to the warehouse (the signed-in user is copied). The
+// warehouse's price reply comes back to HOP@ and the Repack Requests agent adds it to this request by its REF number.
+export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{ ok: true; sentTo: string[] } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+
+  const to = [...new Set(input.to.split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  if (to.length === 0) return { error: "Add the warehouse's email address." };
+  const bad = to.find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  if (bad) return { error: `"${bad}" isn't a valid email address.` };
+  const product = input.product.trim();
+  if (!product) return { error: "Enter what is being repacked." };
+  const repackNo = input.repackNo.replace(/\D/g, "");
+  if (repackNo.length < 2) return { error: "Enter the repack number (the REF / To Repack No from iSolve) - the warehouse's reply is matched to it." };
+  const orderNo = input.orderNo.trim();
+  const tags = input.tags.filter((t) => t.tag.trim() || t.document.trim() || t.description.trim() || t.size.trim() || t.qty !== null);
+  const totalCases = sumQty(tags, "qty") ?? (input.totalCases !== null && Number.isFinite(input.totalCases) ? input.totalCases : null);
+  if (totalCases === null) return { error: "Enter the number of cases (on each tag, or the total)." };
+  if (!graphConfigured()) return { error: "Email isn't set up on this server." };
+
+  const { data: open, error: openError } = await supabase.from("repack_requests").select("id, status").eq("repack_no", repackNo).not("status", "in", "(completed,cancelled)").limit(1);
+  if (openError) return { error: /repack_requests/.test(openError.message) ? REQUESTS_MISSING : openError.message };
+  if ((open ?? []).length > 0) return { error: `There's already an open request for repack #${repackNo} on this page.` };
+
+  const requestedBy = await personName(supabase, user);
+  const instructions = input.instructions.trim() || null;
+  const email = buildRepackEmail({ product, repackNo, orderNo: orderNo || null, totalCases, tags, instructions, requestedBy });
+  let sent: { messageId: string; conversationId: string };
+  try {
+    sent = await sendEmail({ to, cc: user.email ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html });
+  } catch (err) {
+    return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
+  }
+
+  const now = new Date().toISOString();
+  const { error } = await supabase.from("repack_requests").insert({
+    repack_no: repackNo,
+    order_no: orderNo.replace(/^0+(?=\d)/, "") || null,
+    product,
+    total_cases: totalCases,
+    tags,
+    instructions,
+    warehouse: null,
+    requested_by: requestedBy,
+    requested_on: todayISO(),
+    status: "requested",
+    timeline: [{ at: now, kind: "requested", by: requestedBy, text: `Repack requested in HOPS and emailed to ${to.join(", ")}` }],
+    conversation_id: sent.conversationId,
+    request_message_id: sent.messageId,
+  });
+  if (error) return { error: `The email went out, but the request couldn't be saved here: ${/repack_requests/.test(error.message) ? REQUESTS_MISSING : error.message}` };
+
+  await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: now });
+  revalidateAll();
+  return { ok: true, sentTo: to };
 }
 
 // ---- Repack requests read from email (migration 184) ----------------------------------------------

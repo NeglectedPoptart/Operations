@@ -1,0 +1,69 @@
+import type { RepackTag } from "./repackRequests";
+
+// The email HOPS sends the warehouse for a new repack request (Warehouse > Repacks > New repack request). The subject
+// is the same shape people have always typed - "Repack Request <product> // REF <repack no> // Order <order no>" - so the
+// Repack Requests agent matches the warehouse's price reply to the request by its REF number.
+
+export interface RepackEmailInput {
+  product: string;
+  repackNo: string;
+  orderNo: string | null;
+  totalCases: number | null;
+  tags: RepackTag[];
+  instructions: string | null;
+  requestedBy: string;
+}
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+export function repackEmailSubject(i: Pick<RepackEmailInput, "product" | "repackNo" | "orderNo">): string {
+  return `Repack Request ${i.product} // REF ${i.repackNo}${i.orderNo ? ` // Order ${i.orderNo}` : ""}`;
+}
+
+export function buildRepackEmail(i: RepackEmailInput): { subject: string; html: string; text: string } {
+  const subject = repackEmailSubject(i);
+  const tags = i.tags.filter((t) => t.tag || t.document || t.description || t.size || t.qty !== null);
+  const facts: [string, string][] = [
+    ["Product", i.product],
+    ["Repack # (REF)", i.repackNo],
+    ...(i.orderNo ? ([["Order", i.orderNo]] as [string, string][]) : []),
+    ...(i.totalCases !== null ? ([["Total cases", String(i.totalCases)]] as [string, string][]) : []),
+  ];
+
+  const text = [
+    "Hi,",
+    "",
+    "Please repack the following for Harvest Best Inc.:",
+    "",
+    ...facts.map(([k, v]) => `${k}: ${v}`),
+    ...(tags.length > 0
+      ? ["", "Tags:", ...tags.map((t, n) => `${n + 1}) ${[t.tag && `Tag ${t.tag}`, t.document && `Doc ${t.document}`, t.description, t.size, t.qty !== null && `${t.qty} cases`].filter(Boolean).join(" - ")}`)]
+      : []),
+    ...(i.instructions ? ["", "Instructions:", i.instructions] : []),
+    "",
+    "Please reply with your price per case for this job. We will confirm before you start.",
+    "",
+    "Thank you,",
+    i.requestedBy,
+    "Harvest Best Inc.",
+  ].join("\n");
+
+  const cell = "padding:4px 10px;border:1px solid #d4d4d4;text-align:left;";
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.5">
+<p>Hi,</p>
+<p>Please repack the following for Harvest Best Inc.:</p>
+<table style="border-collapse:collapse;margin:0 0 12px">${facts.map(([k, v]) => `<tr><td style="padding:2px 14px 2px 0;color:#555">${esc(k)}</td><td style="padding:2px 0"><b>${esc(v)}</b></td></tr>`).join("")}</table>
+${
+  tags.length > 0
+    ? `<table style="border-collapse:collapse;margin:0 0 12px;font-size:13px"><tr style="background:#f3f4f6">${["Tag", "Document", "Description", "Size", "Cases"].map((h) => `<th style="${cell}">${h}</th>`).join("")}</tr>${tags
+        .map((t) => `<tr><td style="${cell}">${esc(t.tag)}</td><td style="${cell}">${esc(t.document)}</td><td style="${cell}">${esc(t.description)}</td><td style="${cell}">${esc(t.size)}</td><td style="${cell}text-align:right">${t.qty ?? ""}</td></tr>`)
+        .join("")}</table>`
+    : ""
+}
+${i.instructions ? `<p style="margin:0 0 12px"><b>Instructions</b><br>${esc(i.instructions).replace(/\n/g, "<br>")}</p>` : ""}
+<p>Please reply with your price per case for this job. We will confirm before you start.</p>
+<p>Thank you,<br>${esc(i.requestedBy)}<br>Harvest Best Inc.</p>
+</div>`;
+
+  return { subject, html, text };
+}
