@@ -25,6 +25,7 @@ import {
   type HbwImportResult,
   type HbwLinePatch,
 } from "./actions";
+import { downloadBlob, tableAsPng, tableAsXlsx, type ExportCell, type ExportTable } from "./hbwExport";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const monthKey = (d: string | null) => (d ? d.slice(0, 7) : "none");
@@ -192,6 +193,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
   const [panel, setPanel] = useState<"" | "add" | "rates" | "import">("");
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
 
   const cols = ledger === "hb" ? HB_COLS : HBI_COLS;
   // A purchase-order (PUR) line must carry the cost of the product.
@@ -292,6 +294,80 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
     }
     const f = feesFromRate(rate, l.cases);
     void patch(l.id, l.source === "PUR" ? { customs: null, qc: null, admin: f.admin, in_out: f.in_out } : f);
+  }
+
+  // The table as it is on screen (this ledger, month and search) for the picture and the Excel file.
+  function exportTable(): ExportTable {
+    const lead = LEAD[ledger];
+    const numeric = cols.map((c) => c.k === "calc" || (c.k === "edit" && c.kind === "num"));
+    const value = (l: HbwLine, c: Col): ExportCell => {
+      if (c.k === "calc") return l.status === "active" ? c.get(l) : null;
+      if (c.k === "select") {
+        if (c.field === "source") return l.source === "PUR" ? "PUR" : "Grower";
+        if (c.field === "rate_group") return l.rate_group ?? "";
+        return l.cooling_carton === null ? "" : l.cooling_carton ? "Yes" : "No";
+      }
+      if (ledger === "hb" && l.source === "PUR" && (c.field === "customs" || c.field === "qc")) return "n/a";
+      if ((c.field === "freight_cost" || c.field === "warehouse_cost") && l.source !== "PUR") return "n/a";
+      const v = l[c.field as keyof HbwLine] as string | number | null;
+      if (c.kind === "date") return fmtD(v as string | null);
+      return v === null || v === undefined ? "" : v;
+    };
+    const rows = groups.flatMap((g) => g.lines).map((l) => ({
+      muted: l.status !== "active",
+      cells: cols.map((c, i): ExportCell => {
+        if (l.status === "void") return i < lead ? value(l, c) : i === lead ? "VOID" : "";
+        return value(l, c);
+      }),
+    }));
+    const sums = cols.map((c): ExportCell => {
+      if (c.k === "calc") return visible.reduce((n, l) => n + (l.status === "active" ? (c.get(l) ?? 0) : 0), 0);
+      if (c.k === "edit" && c.field === "cases") return totals.cases;
+      return "";
+    });
+    sums[0] = "Total";
+    const label = ledger === "hb" ? "HB → HBW" : "HBW → HBI";
+    return {
+      title: `HBW - ${label}`,
+      subtitle: [month === "all" ? "All months" : monthLabel(month), search.trim() ? `Search: ${search.trim()}` : "", showVoid ? "" : "Voids hidden", `${rows.length} line${rows.length === 1 ? "" : "s"}`].filter(Boolean).join("  ·  "),
+      headers: cols.map((c) => c.label),
+      numeric,
+      rows,
+      totals: sums,
+    };
+  }
+  const exportName = (ext: string) => `HBW-${ledger === "hb" ? "HB-to-HBW" : "HBW-to-HBI"}-${month === "all" ? "all-months" : month}.${ext}`;
+
+  async function copyImage() {
+    setExportMsg("Making the picture...");
+    try {
+      const blob = await tableAsPng(exportTable());
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+          setExportMsg("Copied - paste it into an email or chat.");
+          return;
+        } catch {
+          // fall through to a download
+        }
+      }
+      downloadBlob(blob, exportName("png"));
+      setExportMsg("This browser wouldn't copy it, so the picture was downloaded instead.");
+    } catch (e) {
+      setExportMsg(null);
+      setError(e instanceof Error ? e.message : "Couldn't make the picture.");
+    }
+  }
+
+  async function downloadExcel() {
+    setExportMsg("Making the Excel file...");
+    try {
+      downloadBlob(await tableAsXlsx(exportTable()), exportName("xlsx"));
+      setExportMsg("Excel file downloaded.");
+    } catch (e) {
+      setExportMsg(null);
+      setError(e instanceof Error ? e.message : "Couldn't make the Excel file.");
+    }
   }
 
   const money = (v: number | null) => (v === null ? "" : fmtMoney(v));
@@ -447,6 +523,15 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
         <label className="flex items-center gap-1.5 text-sm text-gray-600">
           <input type="checkbox" checked={showVoid} onChange={(e) => setShowVoid(e.target.checked)} /> Show voids
         </label>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {exportMsg && <span className="text-xs text-gray-500">{exportMsg}</span>}
+          <button className={`${btn} border border-gray-300 hover:bg-gray-50`} onClick={() => void copyImage()} title="Copies what is on screen as a picture to paste into an email or chat">
+            Copy as image
+          </button>
+          <button className={`${btn} border border-gray-300 hover:bg-gray-50`} onClick={() => void downloadExcel()} title="Downloads what is on screen as an Excel file">
+            Download Excel
+          </button>
+        </div>
       </div>
 
       {inLedger.some(needsCost) && (
