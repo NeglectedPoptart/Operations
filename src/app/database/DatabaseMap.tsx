@@ -6,12 +6,13 @@ import { useState } from "react";
 
 export interface MapStats {
   carriers: number | null;
+  lanes: number | null;
   commodities: number | null;
   cartons: number | null;
   labels: number | null;
 }
 
-type NodeKey = "carriers" | "produce" | "growers" | "customers" | "vendors" | "warehouses";
+type NodeKey = "carriers" | "lanes" | "produce" | "growers" | "customers" | "vendors" | "warehouses";
 
 interface NodeDef {
   key: NodeKey;
@@ -24,15 +25,20 @@ interface NodeDef {
   supremeOnly?: boolean;
 }
 
-// Six tables around the center. Carriers and Produce are live; the rest are what comes next.
-const NODES: NodeDef[] = [
-  { key: "carriers", label: "Carriers", x: 250, y: 38, feeds: "Load board · Logistics invoicing · Statement requests · POD requests", href: "/database/carriers" },
-  { key: "produce", label: "Produce", x: 418, y: 90, feeds: "Orders · Inventory · Mexico arrivals · QC · Sales sheets", href: "/database/produce", supremeOnly: true },
-  { key: "growers", label: "Growers", x: 418, y: 230, feeds: "Mexico arrivals · QC · Accounting" },
-  { key: "warehouses", label: "Warehouses", x: 250, y: 282, feeds: "Inventory · Logistics · Shipping" },
-  { key: "vendors", label: "Vendors", x: 82, y: 230, feeds: "Buyers · Accounting · Inbounds" },
-  { key: "customers", label: "Customers", x: 82, y: 90, feeds: "CRM · Sales · Accounting · Deliveries" },
+// Seven tables spaced evenly around the center. Carriers, Lanes and Produce are live; the rest are what comes next.
+const TABLES: Omit<NodeDef, "x" | "y">[] = [
+  { key: "carriers", label: "Carriers", feeds: "Load board · Logistics invoicing · Statement requests · POD requests", href: "/database/carriers" },
+  { key: "lanes", label: "Lanes", feeds: "Freight Rates · Rate requests to carriers · Carrier rate portal", href: "/database/lanes" },
+  { key: "produce", label: "Produce", feeds: "Orders · Inventory · Mexico arrivals · QC · Sales sheets", href: "/database/produce", supremeOnly: true },
+  { key: "growers", label: "Growers", feeds: "Mexico arrivals · QC · Accounting" },
+  { key: "warehouses", label: "Warehouses", feeds: "Inventory · Logistics · Shipping" },
+  { key: "vendors", label: "Vendors", feeds: "Buyers · Accounting · Inbounds" },
+  { key: "customers", label: "Customers", feeds: "CRM · Sales · Accounting · Deliveries" },
 ];
+const NODES: NodeDef[] = TABLES.map((t, i) => {
+  const angle = -Math.PI / 2 + (i * 2 * Math.PI) / TABLES.length;
+  return { ...t, x: Math.round(250 + 168 * Math.cos(angle)), y: Math.round(160 + 122 * Math.sin(angle)) };
+});
 
 const n = (v: number | null) => (v === null ? "-" : v.toLocaleString("en-US"));
 
@@ -41,14 +47,16 @@ export default function DatabaseMap({ stats, isSupreme }: { stats: MapStats; isS
   const [active, setActive] = useState<NodeKey>("carriers");
   const nodes = NODES.map((d) => {
     const live = Boolean(d.href) && (!d.supremeOnly || isSupreme);
-    const sub = d.key === "carriers" ? `${n(stats.carriers)} live` : d.key === "produce" ? (live ? `${n(stats.commodities)} items live` : "restricted") : "planned";
+    const sub = d.key === "carriers" ? `${n(stats.carriers)} live` : d.key === "lanes" ? `${n(stats.lanes)} live` : d.key === "produce" ? (live ? `${n(stats.commodities)} items live` : "restricted") : "planned";
     return { ...d, live, sub };
   });
   const current = nodes.find((d) => d.key === active) ?? nodes[0];
   const detail =
     current.key === "carriers"
       ? `${n(stats.carriers)} active carriers - contacts, locations, billing address, statements`
-      : current.key === "produce"
+      : current.key === "lanes"
+        ? `${n(stats.lanes)} lanes - from hub to destination, the rows of the Freight Rates grid`
+        : current.key === "produce"
         ? `${n(stats.commodities)} commodities, varieties and sizes - ${n(stats.cartons)} carton types - ${n(stats.labels)} product labels`
         : "Not built yet. It will move here from wherever it lives today.";
 

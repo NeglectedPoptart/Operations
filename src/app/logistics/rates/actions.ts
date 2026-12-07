@@ -108,20 +108,6 @@ export async function deleteBroker(id: string) {
   revalidatePath("/");
 }
 
-export async function updateLane(id: string, fromHub: string, destination: string) {
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("lanes")
-    .update({ from_hub: fromHub, destination })
-    .eq("id", id)
-    .select()
-    .single();
-  if (error) throw new Error(error.message);
-  revalidatePath("/logistics/rates");
-  revalidatePath("/");
-  return data;
-}
-
 // Marks (or unmarks) a lane as a priority - shown highlighted to carriers on Broker Rate Entry too.
 export async function setLanePriority(id: string, priority: boolean) {
   const supabase = await createClient();
@@ -129,14 +115,6 @@ export async function setLanePriority(id: string, priority: boolean) {
   if (error) throw new Error(/priority|column/i.test(error.message) ? "Priority lanes aren't set up yet - run migration 179." : error.message);
   revalidatePath("/logistics/rates");
   revalidatePath("/logistics/broker-rate-entry");
-}
-
-export async function deleteLane(id: string) {
-  const supabase = await createClient();
-  const { error } = await supabase.from("lanes").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-  revalidatePath("/logistics/rates");
-  revalidatePath("/");
 }
 
 export async function submitWeek(weekStartDate: string, submittedByEmail: string) {
