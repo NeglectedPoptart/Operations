@@ -40,6 +40,8 @@ const INVOICE_WORDS = /invoice|inv|payment|remittance/i;
 // the notices HOPS sends a carrier (new load booked, order added, charge or credit added).
 const OWN_MAIL = /\[HOPS-[0-9A-F]{6}\]|^\s*(re|fw|fwd)\s*:\s*(new load booked|order added|charge added|credit added)/i;
 // Carriers whose PDF is a single invoice, not a statement of many. It adds a line, and doesn't count as a statement check.
+// The subject HOPS puts on its own statement requests and reminders ("Statement request - DSV Logistics LLC - 12/7/2026").
+const STATEMENT_REQUEST_SUBJECT = /statement request\s*-/i;
 const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "RAPIDO", "ROCA", "RWB"]);
 // A scanned proof-of-delivery file sent along with an invoice ("POD_Invoice_AF271B.pdf"): no text to read, not a statement.
 const POD_FILE = /(^|[^a-z])pod([^a-z]|$)|camscanner/i;
@@ -243,7 +245,7 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
   if (!agent || !agent.enabled) return false;
   // Anyone the carrier passes our request to (their accounting person, say) can answer it: a reply to a HOPS
   // "Statement request - <carrier>" email, with that email quoted underneath, counts even from an address HOPS doesn't know.
-  const repliesToOurRequest = /statement request\s*-/i.test(msg.subject) && msg.fullText.toLowerCase().includes(agentMailbox().toLowerCase());
+  const repliesToOurRequest = STATEMENT_REQUEST_SUBJECT.test(msg.subject) &&msg.fullText.toLowerCase().includes(agentMailbox().toLowerCase());
   if (!repliesToOurRequest && !(await allowedSender(db, agent, msg.fromEmail))) return false;
 
   // Each email once: the newest message is re-read on every inbox pass.
@@ -357,6 +359,12 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
   }
 
   if (outcomes.length === 0) {
+    // A reply on a HOPS "Statement request" thread with nothing to read in it ("thanks", "will send tomorrow", someone
+    // copied in): no complaint, no email back - it is just conversation, and stays in the mailbox for a person.
+    if (STATEMENT_REQUEST_SUBJECT.test(msg.subject)) {
+      await remember("not_statement");
+      return false;
+    }
     outcomes.push({ label: msg.subject || "your email", error: `I couldn't find a statement in it. Attach the carrier's PDF, Excel or CSV (${SUPPORTED}).` });
   }
 
