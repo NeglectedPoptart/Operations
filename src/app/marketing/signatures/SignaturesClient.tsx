@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
+import { matchPhotos, uploadSignaturePhoto } from "@/lib/signature/photo";
 import { DEFAULT_CONFIG, FONTS, LAYOUTS, SAMPLE_PERSON, fallbackPerson, renderSignature, type ReplyMode, type SignatureConfig, type SignaturePerson } from "@/lib/signature/render";
 import { deletePerson, deleteTemplate, importHopsUsers, savePerson, saveTemplate, sendSignatureTest, setDefaultTemplate, syncFromMicrosoft, type SignaturePersonRow, type SignatureTemplate } from "./actions";
 
@@ -60,7 +61,7 @@ function Designs({ templates, setTemplates, people }: { templates: SignatureTemp
   const person: SignaturePerson = useMemo(() => {
     if (previewAs === "sample") return SAMPLE_PERSON;
     const p = people.find((x) => x.email === previewAs);
-    return p ? { name: p.name, title: p.title, department: p.department, email: p.email, phone: p.phone, mobile: p.mobile } : fallbackPerson(previewAs, "");
+    return p ? { name: p.name, title: p.title, department: p.department, email: p.email, phone: p.phone, mobile: p.mobile, photoUrl: p.photo_url } : fallbackPerson(previewAs, "");
   }, [previewAs, people]);
   const html = useMemo(() => renderSignature(cfg, person, previewMode), [cfg, person, previewMode]);
   const set = <K extends keyof SignatureConfig>(k: K, v: SignatureConfig[K]) => setCfg((prev) => ({ ...prev, [k]: v }));
@@ -180,6 +181,27 @@ function Designs({ templates, setTemplates, people }: { templates: SignatureTemp
                   {FONTS.map((f) => (
                     <option key={f}>{f}</option>
                   ))}
+                </select>
+              </label>
+            </div>
+          </Group>
+
+          <Group title="Photo" hint="Each person's own photo, uploaded on the People tab. People without one just show the rest of the signature.">
+            <div className="grid grid-cols-3 gap-3">
+              <label className="flex items-center gap-2 self-end pb-1.5 text-sm">
+                <input type="checkbox" checked={cfg.showPhoto} onChange={(e) => set("showPhoto", e.target.checked)} />
+                Show photos
+              </label>
+              <label className={labelCls}>
+                Size (px)
+                <input className={input} type="number" min={40} max={200} value={cfg.photoSize} onChange={(e) => set("photoSize", Number(e.target.value) || 90)} />
+              </label>
+              <label className={labelCls}>
+                Shape
+                <select className={input} value={cfg.photoShape} onChange={(e) => set("photoShape", e.target.value as SignatureConfig["photoShape"])}>
+                  <option value="circle">Circle</option>
+                  <option value="rounded">Rounded square</option>
+                  <option value="square">Square</option>
                 </select>
               </label>
             </div>
@@ -369,7 +391,7 @@ function People({ people, setPeople, templates }: { people: SignaturePersonRow[]
     const next = { ...p, ...change };
     setPeople((prev) => prev.map((x) => (x.email === email ? next : x)));
     startTransition(async () => {
-      const r = await savePerson({ email, name: next.name, title: next.title, department: next.department, phone: next.phone, mobile: next.mobile, template_id: next.template_id, active: next.active });
+      const r = await savePerson({ email, name: next.name, title: next.title, department: next.department, phone: next.phone, mobile: next.mobile, photo_url: next.photo_url, template_id: next.template_id, active: next.active });
       if ("error" in r) {
         setPeople((prev) => prev.map((x) => (x.email === email ? p : x)));
         return setMessage({ text: r.error, ok: false });
@@ -384,7 +406,7 @@ function People({ people, setPeople, templates }: { people: SignaturePersonRow[]
     if (!email) return;
     startTransition(async () => {
       const name = email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
-      const r = await savePerson({ email, name, title: "", department: "", phone: "", mobile: "", template_id: null, active: true });
+      const r = await savePerson({ email, name, title: "", department: "", phone: "", mobile: "", photo_url: "", template_id: null, active: true });
       if ("error" in r) return setMessage({ text: r.error, ok: false });
       setPeople((prev) => [...prev.filter((p) => p.email !== r.person.email), r.person].sort((a, b) => a.name.localeCompare(b.name)));
       setNewEmail("");
@@ -399,6 +421,44 @@ function People({ people, setPeople, templates }: { people: SignaturePersonRow[]
       if ("error" in r) return setMessage({ text: r.error, ok: false });
       setPeople((prev) => prev.filter((x) => x.email !== p.email));
     });
+  }
+
+  const bulkRef = useRef<HTMLInputElement>(null);
+
+  async function onePhoto(p: SignaturePersonRow, file: File) {
+    setMessage({ text: `Uploading ${file.name}...`, ok: true });
+    try {
+      const url = await uploadSignaturePhoto(file, p.email);
+      patch(p.email, { photo_url: url });
+      setMessage({ text: `Photo set for ${p.name || p.email}.`, ok: true });
+    } catch (err) {
+      setMessage({ text: err instanceof Error ? err.message : "Upload failed.", ok: false });
+    }
+  }
+
+  // Several pictures at once: each is matched to a person by its file name (e.g. "Alex Rivera.jpg").
+  async function bulkUpload(files: File[], input: HTMLInputElement) {
+    input.value = "";
+    if (files.length === 0) return;
+    const { matched, unmatched } = matchPhotos(files, people);
+    let done = 0;
+    const errors: string[] = [];
+    for (const { file, person } of matched) {
+      setMessage({ text: `Uploading ${done + 1} of ${matched.length}: ${person.name || person.email}...`, ok: true });
+      try {
+        const url = await uploadSignaturePhoto(file, person.email);
+        const r = await savePerson({ email: person.email, name: person.name, title: person.title, department: person.department, phone: person.phone, mobile: person.mobile, photo_url: url, template_id: person.template_id, active: person.active });
+        if ("error" in r) throw new Error(r.error);
+        setPeople((prev) => prev.map((x) => (x.email === r.person.email ? r.person : x)));
+        done++;
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : `${file.name} failed`);
+      }
+    }
+    const parts = [`${done} photo${done === 1 ? "" : "s"} uploaded.`];
+    if (unmatched.length > 0) parts.push(`No match for: ${unmatched.join(", ")} (name the file like the person - "Alex Rivera.jpg" - or use the photo box on their row).`);
+    if (errors.length > 0) parts.push(errors.join(" "));
+    setMessage({ text: parts.join(" "), ok: unmatched.length === 0 && errors.length === 0 });
   }
 
   function reload() {
@@ -436,6 +496,10 @@ function People({ people, setPeople, templates }: { people: SignaturePersonRow[]
         <button disabled={pending} onClick={importHops} className="rounded-md border border-black/20 px-3 py-1.5 text-sm font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/5">
           Add HOPS users
         </button>
+        <button disabled={pending} onClick={() => bulkRef.current?.click()} className="rounded-md border border-black/20 px-3 py-1.5 text-sm font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/5">
+          Upload photos
+        </button>
+        <input ref={bulkRef} type="file" accept="image/*" multiple hidden onChange={(e) => void bulkUpload(Array.from(e.target.files ?? []), e.target)} />
         <span className="ml-auto flex items-center gap-1.5">
           <input className={`${input} w-56`} value={newEmail} onChange={(e) => setNewEmail(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="someone@harvestbestinc.com" aria-label="Add a person by email" />
           <button disabled={pending} onClick={add} className="rounded-md border border-black/20 px-3 py-1.5 text-sm font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/5">
@@ -450,6 +514,7 @@ function People({ people, setPeople, templates }: { people: SignaturePersonRow[]
         <table className="w-full min-w-[60rem] text-sm">
           <thead>
             <tr className="border-b border-black/10 text-left text-xs text-black/50 dark:border-white/10 dark:text-white/50">
+              <th className="px-2 py-2 font-medium">Photo</th>
               <th className="px-2 py-2 font-medium">Name</th>
               <th className="px-2 py-2 font-medium">Email</th>
               <th className="px-2 py-2 font-medium">Title</th>
@@ -465,6 +530,9 @@ function People({ people, setPeople, templates }: { people: SignaturePersonRow[]
           <tbody>
             {visible.map((p) => (
               <tr key={p.email} className="border-b border-black/5 last:border-0 dark:border-white/5">
+                <td className="px-2 py-1">
+                  <PhotoCell person={p} onPick={(file) => void onePhoto(p, file)} onRemove={() => patch(p.email, { photo_url: "" })} />
+                </td>
                 {(["name"] as const).map((k) => (
                   <td key={k} className="px-1 py-1">
                     <input className={cell} defaultValue={p[k]} onBlur={(e) => e.target.value !== p[k] && patch(p.email, { [k]: e.target.value })} aria-label={k} />
@@ -507,6 +575,38 @@ function People({ people, setPeople, templates }: { people: SignaturePersonRow[]
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+function PhotoCell({ person, onPick, onRemove }: { person: SignaturePersonRow; onPick: (file: File) => void; onRemove: () => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <div className="flex items-center gap-1.5">
+      <button onClick={() => ref.current?.click()} title={person.photo_url ? "Replace photo" : "Add photo"} className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-black/15 bg-black/5 text-lg text-black/40 hover:border-green-600 dark:border-white/15 dark:bg-white/5 dark:text-white/40">
+        {person.photo_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={person.photo_url} alt="" className="h-full w-full object-cover" />
+        ) : (
+          "+"
+        )}
+      </button>
+      {person.photo_url && (
+        <button onClick={onRemove} title="Remove photo" className="text-xs text-red-600 hover:underline">
+          x
+        </button>
+      )}
+      <input
+        ref={ref}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) onPick(f);
+        }}
+      />
     </div>
   );
 }

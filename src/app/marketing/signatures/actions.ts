@@ -21,6 +21,7 @@ export interface SignaturePersonRow {
   department: string;
   phone: string;
   mobile: string;
+  photo_url: string;
   template_id: string | null;
   active: boolean;
   source: "manual" | "microsoft" | "hops";
@@ -97,6 +98,7 @@ export async function savePerson(input: {
   department: string;
   phone: string;
   mobile: string;
+  photo_url: string;
   template_id: string | null;
   active: boolean;
 }): Promise<{ ok: true; person: SignaturePersonRow } | { error: string }> {
@@ -115,6 +117,7 @@ export async function savePerson(input: {
         department: input.department.trim(),
         phone: input.phone.trim(),
         mobile: input.mobile.trim(),
+        photo_url: input.photo_url.trim(),
         template_id: input.template_id || null,
         active: input.active,
         source: "manual",

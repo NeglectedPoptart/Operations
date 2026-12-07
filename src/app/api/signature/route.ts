@@ -48,7 +48,7 @@ export async function GET(request: Request) {
 
     const config = normalizeConfig(templateRow.config);
     const person: SignaturePerson = row
-      ? { name: row.name || displayName, title: row.title ?? "", department: row.department ?? "", email, phone: row.phone ?? "", mobile: row.mobile ?? "" }
+      ? { name: row.name || displayName, title: row.title ?? "", department: row.department ?? "", email, phone: row.phone ?? "", mobile: row.mobile ?? "", photoUrl: row.photo_url ?? "" }
       : fallbackPerson(email, displayName);
 
     let html = "";

@@ -28,6 +28,10 @@ export interface SignatureConfig {
   instagram: string;
   disclaimer: string;
   replyMode: ReplyMode;
+  // Show each person's photo (uploaded on the People tab) when they have one.
+  showPhoto: boolean;
+  photoSize: number;
+  photoShape: "circle" | "rounded" | "square";
 }
 
 export interface SignaturePerson {
@@ -37,6 +41,7 @@ export interface SignaturePerson {
   email: string;
   phone: string;
   mobile: string;
+  photoUrl?: string;
 }
 
 export const LAYOUTS: { value: SignatureLayout; label: string; hint: string }[] = [
@@ -68,7 +73,14 @@ export const DEFAULT_CONFIG: SignatureConfig = {
   instagram: "",
   disclaimer: "",
   replyMode: "compact",
+  showPhoto: true,
+  photoSize: 90,
+  photoShape: "circle",
 };
+
+// A grey placeholder head-and-shoulders so the designer can show where a photo goes (preview only - mail apps don't
+// load data: images, and real photos are always https links).
+const PLACEHOLDER_PHOTO = `data:image/svg+xml;base64,${typeof btoa === "function" ? btoa('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#d1d5db"/><circle cx="100" cy="78" r="38" fill="#9ca3af"/><ellipse cx="100" cy="190" rx="70" ry="58" fill="#9ca3af"/></svg>') : ""}`;
 
 export const SAMPLE_PERSON: SignaturePerson = {
   name: "Alex Rivera",
@@ -77,6 +89,7 @@ export const SAMPLE_PERSON: SignaturePerson = {
   email: "alex.rivera@harvestbestinc.com",
   phone: "(956) 555-0142",
   mobile: "(956) 555-0188",
+  photoUrl: PLACEHOLDER_PHOTO,
 };
 
 // Fills in anything missing so an old or half-saved design still renders.
@@ -111,6 +124,9 @@ export function normalizeConfig(raw: unknown): SignatureConfig {
     facebook: str("facebook"),
     instagram: str("instagram"),
     disclaimer: str("disclaimer"),
+    showPhoto: typeof c.showPhoto === "boolean" ? c.showPhoto : DEFAULT_CONFIG.showPhoto,
+    photoSize: num("photoSize", 40, 200),
+    photoShape: c.photoShape === "rounded" || c.photoShape === "square" || c.photoShape === "circle" ? c.photoShape : DEFAULT_CONFIG.photoShape,
   };
 }
 
@@ -169,6 +185,16 @@ function logoImg(c: SignatureConfig): string {
   return `<img src="${esc(src)}" width="${c.logoWidth}" alt="${esc(c.company.trim() || "Logo")}" style="display:block;border:0;outline:none;width:${c.logoWidth}px;max-width:${c.logoWidth}px;height:auto">`;
 }
 
+// A person's photo: an https link (their upload), or the grey placeholder used in the designer preview.
+function photoImg(c: SignatureConfig, p: SignaturePerson): string {
+  if (!c.showPhoto) return "";
+  const raw = (p.photoUrl ?? "").trim();
+  const src = raw.startsWith("data:image/svg+xml;base64,") ? raw : safeUrl(raw);
+  if (!src) return "";
+  const radius = c.photoShape === "circle" ? "50%" : c.photoShape === "rounded" ? "12px" : "0";
+  return `<img src="${esc(src)}" width="${c.photoSize}" height="${c.photoSize}" alt="${esc(p.name.trim() || "Photo")}" style="display:block;border:0;outline:none;width:${c.photoSize}px;height:${c.photoSize}px;border-radius:${radius}">`;
+}
+
 function banner(c: SignatureConfig): string {
   const src = safeUrl(c.bannerUrl);
   if (!src) return "";
@@ -206,15 +232,22 @@ export function renderSignature(config: SignatureConfig, person: SignaturePerson
   const soc = socials(c);
   const socRow = soc ? `<div style="font-size:12px;padding-top:6px">${soc}</div>` : "";
   const logo = logoImg(c);
+  const photo = photoImg(c, person);
+  const text = `${nameBlock(c, person)}<div style="height:6px;line-height:6px">&nbsp;</div>${detail}${addr}${tag}${socRow}`;
 
   let body: string;
-  if (c.layout === "classic" && logo) {
-    body = `<tr><td style="padding:0 16px 0 0;vertical-align:top;border-right:2px solid ${c.accent}">${logo}</td><td style="padding:0 0 0 16px;vertical-align:top">${nameBlock(c, person)}<div style="height:6px;line-height:6px">&nbsp;</div>${detail}${addr}${tag}${socRow}</td></tr>`;
+  if (c.layout === "classic" && (logo || photo)) {
+    // photo on top, logo underneath, then the divider and the details
+    const left = [photo, logo].filter(Boolean).join(`<div style="height:10px;line-height:10px">&nbsp;</div>`);
+    body = `<tr><td style="padding:0 16px 0 0;vertical-align:top;border-right:2px solid ${c.accent}">${left}</td><td style="padding:0 0 0 16px;vertical-align:top">${text}</td></tr>`;
   } else if (c.layout === "stacked") {
-    body = `<tr><td style="vertical-align:top">${nameBlock(c, person)}<div style="height:6px;border-bottom:2px solid ${c.accent};line-height:6px;width:60px">&nbsp;</div><div style="height:6px;line-height:6px">&nbsp;</div>${detail}${addr}${tag}${socRow}${logo ? `<div style="padding-top:10px">${logo}</div>` : ""}</td></tr>`;
+    body = `<tr><td style="vertical-align:top">${photo ? `<div style="padding-bottom:8px">${photo}</div>` : ""}${nameBlock(c, person)}<div style="height:6px;border-bottom:2px solid ${c.accent};line-height:6px;width:60px">&nbsp;</div><div style="height:6px;line-height:6px">&nbsp;</div>${detail}${addr}${tag}${socRow}${logo ? `<div style="padding-top:10px">${logo}</div>` : ""}</td></tr>`;
+  } else if (photo) {
+    // minimal with a photo: photo, then the details with the accent bar
+    body = `<tr><td style="padding:0 12px 0 0;vertical-align:top">${photo}</td><td style="vertical-align:top;border-left:3px solid ${c.accent};padding-left:12px">${text}</td></tr>`;
   } else {
-    // minimal, and classic when there is no logo to put on the left
-    body = `<tr><td style="vertical-align:top;${c.layout === "minimal" ? `border-left:3px solid ${c.accent};padding-left:12px` : ""}">${nameBlock(c, person)}<div style="height:6px;line-height:6px">&nbsp;</div>${detail}${addr}${tag}${socRow}</td></tr>`;
+    // minimal, and classic when there is no logo or photo to put on the left
+    body = `<tr><td style="vertical-align:top;${c.layout === "minimal" ? `border-left:3px solid ${c.accent};padding-left:12px` : ""}">${text}</td></tr>`;
   }
 
   return `<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-family:${c.font},Helvetica,sans-serif;font-size:13px;color:${c.textColor}">${body}${banner(c)}${disclaimer(c)}</table>`;
