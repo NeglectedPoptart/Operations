@@ -337,6 +337,9 @@ async function runLoadEta(db: SupabaseClient, agent: Agent, force: boolean): Pro
   type CarrierLoad = Load & { brokers: (Load["brokers"] & { followup_email?: string | null }) | null };
   const byCarrier = new Map<string, CarrierLoad[]>();
   for (const load of (loads ?? []) as CarrierLoad[]) {
+    // The carrier already uploaded its POD and it is waiting on our approval: nothing to ask. If the POD is rejected
+    // the upload is cleared (pod_submitted_at back to empty), and the load is asked about again.
+    if (load.pod_submitted_at) continue;
     // Someone updated the load by hand this slot - no need to ask. A load
     // waiting on its POD is always asked.
     if (slot && !load.pod_pending && new Date(load.updated_at) >= slot) continue;
