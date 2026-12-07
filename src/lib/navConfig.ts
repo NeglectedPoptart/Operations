@@ -184,6 +184,7 @@ export const NAV: NavCategory[] = [
     items: [
       { href: "/marketing/assets", label: "Brand Assets" },
       { href: "/marketing/email", label: "Email Campaigns" },
+      { href: "/marketing/signatures", label: "Email Signatures" },
     ],
   },
   {

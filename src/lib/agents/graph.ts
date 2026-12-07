@@ -56,6 +56,11 @@ async function graph(path: string, init: RequestInit = {}): Promise<Response> {
   return res;
 }
 
+// A read-only Graph lookup (the company directory, for the email signature sync).
+export async function graphJson<T>(path: string): Promise<T> {
+  return (await graph(path)).json() as Promise<T>;
+}
+
 // Created as a draft first (rather than a single sendMail call) because
 // that's the only way Graph hands back the conversationId replies will
 // carry - the key used to match a reply back to its thread.
