@@ -86,7 +86,7 @@ const LOOKS: Record<string, Look> = {
     shirt: "#0d9488",
     pants: "#134e4a",
     gear: ["headset", "clipboard", "pricetag"],
-    intro: "Monday mornings are mine. I email every carrier asking them to log in and update their rates, and I keep nudging them every hour until the rates are in.",
+    intro: "Monday mornings are mine. I email every carrier asking them to log in and update their rates, and I keep nudging them every 2 hours until 6 PM, until the rates are in.",
     errand: "chasing rates",
   },
   freight_statements: {
@@ -884,7 +884,7 @@ export function AgentChat({ agent, events, waiting, renderSettings, onClose }: {
           return r.created > 0 ? `Done - ${r.created} statement request${r.created === 1 ? "" : "s"} sent.` : r.skipped.length > 0 ? r.skipped.join(" ") : "Nothing to send - every carrier has either sent a statement or was asked within the last 2 hours.";
         }
         if (a.key === "carrier_rates") {
-          return r.created > 0 ? `Done - ${r.created} rate request${r.created === 1 ? "" : "s"} sent.` : r.skipped.length > 0 ? r.skipped.join(" ") : "Nothing to send - every carrier has either updated or was emailed within the hour.";
+          return r.created > 0 ? `Done - ${r.created} rate request${r.created === 1 ? "" : "s"} sent.` : r.skipped.length > 0 ? r.skipped.join(" ") : "Nothing to send - every carrier has either updated or was emailed within the last 2 hours.";
         }
         if (a.key === "fob_campaign") {
           return r.created > 0 ? "Done - today's FOB price sheet email is out." : r.skipped.length > 0 ? r.skipped.join(" ") : "Nothing to send - it goes out once a day, and today's may already have gone.";

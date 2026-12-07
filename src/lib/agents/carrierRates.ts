@@ -8,7 +8,7 @@ import type { Agent } from "./types";
 
 // The Weekly Rate Requests agent: every Monday from the start time (7:00 AM Central by default) it emails each
 // active OTR carrier asking them to log in and update their lane rates - with a button to the rate portal and an
-// "I've submitted my rates" button. A carrier who hasn't updated gets the email again every hour (until the end
+// "I've submitted my rates" button. A carrier who hasn't updated gets the email again every 2 hours (until the end
 // of the window, 5:00 PM by default). It stops for a carrier as soon as they have entered rates this week or
 // tapped the done button; at the end of the window it tells you who is still missing.
 
@@ -68,8 +68,8 @@ export async function runCarrierRates(db: SupabaseClient, agent: Agent, ctx: Car
   const now = new Date();
   const { weekday, minutes } = centralNow(now);
   const startMin = minutesOf(agent.config.window_start, 7 * 60);
-  const endMin = minutesOf(agent.config.window_end, 17 * 60);
-  const repeatMs = Math.max(15, agent.config.repeat_minutes ?? 60) * 60_000;
+  const endMin = minutesOf(agent.config.window_end, 18 * 60);
+  const repeatMs = Math.max(15, agent.config.repeat_minutes ?? 120) * 60_000;
   const weekStart = currentWeekStart();
   const today = todayISO();
   const testTo = (agent.config.test_to ?? []).filter((e) => e.includes("@"));

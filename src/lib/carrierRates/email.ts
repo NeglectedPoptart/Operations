@@ -39,7 +39,7 @@ export function buildRateEmail(input: {
   const alert =
     input.reminder > 0
       ? `<tr><td style="padding:0 28px 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#fef3c7" style="border-left:6px solid #f59e0b;border-radius:8px;padding:14px 16px;font-family:Arial,sans-serif;font-size:15px;line-height:21px;color:#78350f;">
-<b>&#9200; Reminder ${input.reminder}</b> &mdash; we haven&rsquo;t seen your rates yet this week. We&rsquo;ll send a friendly reminder every hour until they&rsquo;re in.</td></tr></table></td></tr>`
+<b>&#9200; Reminder ${input.reminder}</b> &mdash; we haven&rsquo;t seen your rates yet this week. We&rsquo;ll send a friendly reminder every 2 hours until they&rsquo;re in.</td></tr></table></td></tr>`
       : "";
 
   const html = `<!doctype html>

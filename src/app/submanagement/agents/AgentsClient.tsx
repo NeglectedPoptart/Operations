@@ -195,7 +195,7 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
     : isStmtReq
     ? `Mondays from ${fmtTime(agent.config.window_start ?? "07:00")}, every ${agent.config.repeat_minutes ?? 120} min until ${fmtTime(agent.config.window_end ?? "18:00")}, each weekday until they send it`
     : isRates
-    ? `Mondays from ${fmtTime(agent.config.window_start ?? "07:00")}, then every ${agent.config.repeat_minutes ?? 60} min until updated`
+    ? `Mondays from ${fmtTime(agent.config.window_start ?? "07:00")}, then every ${agent.config.repeat_minutes ?? 120} min until ${fmtTime(agent.config.window_end ?? "18:00")}, until updated`
     : isSheets || isFobMail
     ? "As soon as today's FOB prices are applied"
     : isSlotAgent
@@ -543,7 +543,7 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
           <p className="text-black/60 dark:text-white/60">
             Every Monday this emails each active OTR carrier (one with a follow-up email under Carrier emails) a nicely designed request to log in and
             update their rates, with a button to the rate portal and a big &ldquo;I&apos;ve submitted my rates&rdquo; button. A carrier who hasn&apos;t entered rates
-            gets it again every hour until they have, or tap the done button, which also notifies you. Nothing goes out on other days.
+            gets it again every 2 hours until 6:00 PM, until they have, or tap the done button, which also notifies you. Nothing goes out on other days.
           </p>
           )}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -554,13 +554,13 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
             {!isPodReq && (
             <label className="space-y-0.5">
               <span className="block text-black/60 dark:text-white/60">Stop reminding at</span>
-              <input type="time" className={field} defaultValue={agent.config.window_end ?? (isStmtReq ? "18:00" : "17:00")} onBlur={(e) => e.target.value && save({ window_end: e.target.value })} />
+              <input type="time" className={field} defaultValue={agent.config.window_end ?? "18:00"} onBlur={(e) => e.target.value && save({ window_end: e.target.value })} />
             </label>
             )}
             {!isPodReq && (
             <label className="space-y-0.5">
               <span className="block text-black/60 dark:text-white/60">Remind every (minutes)</span>
-              <input type="number" min={15} className={field} defaultValue={agent.config.repeat_minutes ?? (isStmtReq ? 120 : 60)} onBlur={(e) => Number(e.target.value) >= 15 && save({ repeat_minutes: Number(e.target.value) })} />
+              <input type="number" min={15} className={field} defaultValue={agent.config.repeat_minutes ?? 120} onBlur={(e) => Number(e.target.value) >= 15 && save({ repeat_minutes: Number(e.target.value) })} />
             </label>
             )}
           </div>
@@ -804,7 +804,7 @@ function AgentCard({ agent, roleOptions, people, orderLabels }: { agent: Agent; 
                     ? `${r.created} rate request${r.created === 1 ? "" : "s"} sent.`
                     : r.skipped.length > 0
                       ? r.skipped.join(" ")
-                      : "Nothing to send - every carrier has either updated or was emailed within the hour."
+                      : "Nothing to send - every carrier has either updated or was emailed within the last 2 hours."
                   : isFobMail
                   ? r.created > 0
                     ? "FOB price sheet email sent."
