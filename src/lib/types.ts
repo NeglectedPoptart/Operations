@@ -45,6 +45,8 @@ export interface Broker {
   // Carrier profile (Logistics > Carriers, migration 198). The broker contact's email is followup_email above.
   broker_contact_name?: string | null;
   broker_contact_phone?: string | null;
+  // Never sent rate request emails (migration 205).
+  skip_rate_requests?: boolean;
   // Statement requests go to the accounting contact (several addresses comma separated), else to the broker contact.
   accounting_contact_name?: string | null;
   accounting_contact_email?: string | null;

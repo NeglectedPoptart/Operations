@@ -12,6 +12,7 @@ export interface CarrierProfileInput {
   name: string;
   category: BrokerCategory;
   active: boolean;
+  skip_rate_requests: boolean;
   mc_number: string;
   dot_number: string;
   payment_terms: string;
@@ -60,6 +61,7 @@ export async function saveCarrierProfile(id: string, input: CarrierProfileInput)
     name,
     category: input.category,
     active: input.active,
+    skip_rate_requests: input.skip_rate_requests,
     mc_number: blank(input.mc_number),
     dot_number: blank(input.dot_number),
     payment_terms: blank(input.payment_terms),

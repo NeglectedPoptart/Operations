@@ -582,7 +582,9 @@ function RequestRatesModal({
   onSent: () => void;
 }) {
   const hasEmail = (b: Broker) => (b.followup_email ?? "").includes("@");
-  const [chosen, setChosen] = useState<Set<string>>(() => new Set(carriers.filter(hasEmail).map((b) => b.id)));
+  // Carriers marked "don't send rate requests" start unticked (you can still tick one for this send).
+  const preChosen = (b: Broker) => hasEmail(b) && !b.skip_rate_requests;
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(carriers.filter(preChosen).map((b) => b.id)));
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<LaneRateRequestResult | null>(null);
@@ -661,7 +663,7 @@ function RequestRatesModal({
               <div className="mb-1 flex items-center justify-between text-xs font-semibold uppercase text-gray-500">
                 <span>Carriers - each gets its own email</span>
                 <span className="flex gap-3 normal-case">
-                  <button onClick={() => setChosen(new Set(carriers.filter(hasEmail).map((b) => b.id)))} className="font-medium text-green-700 hover:underline">
+                  <button onClick={() => setChosen(new Set(carriers.filter(preChosen).map((b) => b.id)))} className="font-medium text-green-700 hover:underline">
                     All
                   </button>
                   <button onClick={() => setChosen(new Set())} className="font-medium text-green-700 hover:underline">
@@ -685,7 +687,10 @@ function RequestRatesModal({
                         })
                       }
                     />
-                    <span className="flex-1">{b.name}</span>
+                    <span className="flex-1">
+                      {b.name}
+                      {b.skip_rate_requests && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">skipped by default</span>}
+                    </span>
                     <span className="text-xs">{hasEmail(b) ? (b.followup_email ?? "").split(/[;,\s]+/).filter((e) => e.includes("@")).join(", ") : "no email - add it under Agents > Carrier emails"}</span>
                   </label>
                 ))}

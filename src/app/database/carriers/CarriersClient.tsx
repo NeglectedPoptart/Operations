@@ -14,6 +14,7 @@ function toForm(b: Broker): CarrierProfileInput {
     name: b.name,
     category: b.category,
     active: b.active,
+    skip_rate_requests: Boolean(b.skip_rate_requests),
     mc_number: b.mc_number ?? "",
     dot_number: b.dot_number ?? "",
     payment_terms: b.payment_terms ?? "",
@@ -171,6 +172,7 @@ function CarrierCard({ c, loads, invoices, onOpen }: { c: Broker; loads: number;
         <p className="min-w-0 font-semibold">{c.name}</p>
         <div className="flex shrink-0 flex-wrap justify-end gap-1">
           <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-800 dark:bg-blue-900/40 dark:text-blue-200">{catLabel}</span>
+          {c.skip_rate_requests && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">No rate requests</span>}
           {!c.active && <span className="rounded bg-black/10 px-1.5 py-0.5 text-[11px] font-medium dark:bg-white/15">Inactive</span>}
           {c.needs_review && <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[11px] font-medium text-purple-800 dark:bg-purple-900/40 dark:text-purple-200">Needs review</span>}
         </div>
@@ -299,6 +301,10 @@ function ProfileModal({ carrier, onClose, onSaved, onDeleted }: { carrier: Broke
             <label className="flex items-center gap-2 self-end pb-1.5 text-sm">
               <input type="checkbox" checked={f.active} onChange={(e) => set("active", e.target.checked)} />
               Active (we use this carrier)
+            </label>
+            <label className="flex items-center gap-2 self-end pb-1.5 text-sm sm:col-span-2">
+              <input type="checkbox" checked={f.skip_rate_requests} onChange={(e) => set("skip_rate_requests", e.target.checked)} />
+              Don&apos;t send rate request emails (weekly or on the spot)
             </label>
             <label className={label}>
               MC number
