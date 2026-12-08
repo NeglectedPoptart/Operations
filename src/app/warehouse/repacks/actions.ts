@@ -104,12 +104,17 @@ export async function deleteRepack(id: string): Promise<{ ok: true } | { error: 
 
 export interface NewRepackRequestInput {
   to: string;
+  // The kind of repack movement (saved as the request's name, so it lands in What we pay per service).
+  movement: string;
+  // What is being repacked.
   product: string;
   repackNo: string;
   orderNo: string;
   tags: RepackTag[];
   totalCases: number | null;
   instructions: string;
+  // Screenshots of the tags, sent as base64 (no "data:" prefix) and shown in the email.
+  screenshots?: { name: string; contentType: string; base64: string }[];
 }
 
 // Enters the request on Warehouse > Repacks and emails it to the warehouse (the signed-in user is copied). The
@@ -125,8 +130,11 @@ export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{
   if (to.length === 0) return { error: "Add the warehouse's email address." };
   const bad = to.find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
   if (bad) return { error: `"${bad}" isn't a valid email address.` };
+  const movement = input.movement.trim();
+  if (!movement) return { error: "Choose the kind of repack movement." };
   const product = input.product.trim();
-  if (!product) return { error: "Enter what is being repacked." };
+  if (!product) return { error: "Enter a description of what is being repacked." };
+  const screenshots = (input.screenshots ?? []).slice(0, 4).filter((f) => /^image\//.test(f.contentType) && f.base64);
   const repackNo = input.repackNo.replace(/\D/g, "");
   if (repackNo.length < 2) return { error: "Enter the repack number (the REF / To Repack No from iSolve) - the warehouse's reply is matched to it." };
   const orderNo = input.orderNo.trim();
@@ -141,10 +149,10 @@ export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{
 
   const requestedBy = await personName(supabase, user);
   const instructions = input.instructions.trim() || null;
-  const email = buildRepackEmail({ product, repackNo, orderNo: orderNo || null, totalCases, tags, instructions, requestedBy });
+  const email = buildRepackEmail({ movement, product, repackNo, orderNo: orderNo || null, totalCases, tags, instructions, requestedBy, screenshots: screenshots.map((f, n) => ({ name: f.name || `tags-${n + 1}.png`, contentType: f.contentType, data: new Uint8Array(Buffer.from(f.base64, "base64")) })) });
   let sent: { messageId: string; conversationId: string };
   try {
-    sent = await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html });
+    sent = await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html, attachments: email.screenshots.map((f, n) => ({ ...f, contentId: `repack-tags-${n + 1}` })) });
   } catch (err) {
     return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
   }
@@ -153,6 +161,7 @@ export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{
   const { error } = await supabase.from("repack_requests").insert({
     repack_no: repackNo,
     order_no: orderNo.replace(/^0+(?=\d)/, "") || null,
+    name: movement,
     product,
     total_cases: totalCases,
     tags,

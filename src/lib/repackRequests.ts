@@ -95,3 +95,21 @@ export const REPACK_WAREHOUSES: { name: string; emails: string[] }[] = [
     ],
   },
 ];
+
+// The kinds of repack movement already named on requests (what "What we pay per service" is built from), with the latest
+// price the warehouse charged for each - the choices on the new request form.
+export function repackMovements(requests: Pick<RepackRequest, "name" | "price_per_case" | "requested_on" | "status">[]): { name: string; latest: number | null }[] {
+  const by = new Map<string, { name: string; latest: number | null; on: string }>();
+  for (const r of requests) {
+    const name = r.name?.trim();
+    if (!name || r.status === "cancelled") continue;
+    const key = name.toLowerCase();
+    const cur = by.get(key);
+    if (!cur) by.set(key, { name, latest: r.price_per_case, on: r.requested_on });
+    else if (r.price_per_case !== null && (cur.latest === null || r.requested_on >= cur.on)) {
+      cur.latest = r.price_per_case;
+      cur.on = r.requested_on;
+    }
+  }
+  return [...by.values()].map(({ name, latest }) => ({ name, latest })).sort((a, b) => a.name.localeCompare(b.name));
+}

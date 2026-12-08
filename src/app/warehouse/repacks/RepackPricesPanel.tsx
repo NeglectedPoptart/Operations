@@ -69,7 +69,7 @@ function FragmentRows({ g, open, onToggle }: { g: { name: string; rows: RepackRe
         g.rows.map((r) => (
           <tr key={r.id} className="text-xs text-black/70 dark:text-white/70">
             <td className="py-0.5 pl-4" colSpan={2}>
-              REF {r.repack_no ?? "?"}
+              <b className="font-mono">REF {r.repack_no ?? "?"}</b>
               {r.order_no ? ` - order ${r.order_no}` : ""} - {r.product}
             </td>
             <td>{money(Number(r.price_per_case))}/case</td>

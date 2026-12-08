@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { REPACK_WAREHOUSES, sumQty, type RepackTag } from "@/lib/repackRequests";
+import { REPACK_WAREHOUSES, repackMovements, sumQty, type RepackRequest, type RepackTag } from "@/lib/repackRequests";
 import { sendRepackRequest } from "./actions";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-sm text-black placeholder:text-black/40";
@@ -13,7 +13,22 @@ const toNum = (v: string): number | null => (v.trim() === "" || !Number.isFinite
 
 // "New repack request": enter how the repack should be done and HOPS emails it to the warehouse, saves it under
 // Repack requests, and the warehouse's price reply is added to it automatically.
-export default function NewRepackRequest({ defaultTo }: { defaultTo: string }) {
+const NEW_MOVEMENT = "__new__";
+type Shot = { name: string; contentType: string; base64: string; url: string };
+
+function readShot(file: File): Promise<Shot> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result);
+      resolve({ name: file.name || "tags.png", contentType: file.type || "image/png", base64: url.slice(url.indexOf(",") + 1), url });
+    };
+    reader.onerror = () => reject(new Error("Couldn't read that image."));
+    reader.readAsDataURL(file);
+  });
+}
+
+export default function NewRepackRequest({ defaultTo, requests }: { defaultTo: string; requests: RepackRequest[] }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState(() => {
@@ -21,6 +36,10 @@ export default function NewRepackRequest({ defaultTo }: { defaultTo: string }) {
     const match = REPACK_WAREHOUSES.find((w) => [...w.emails].sort().join(",") === last);
     return (match ?? REPACK_WAREHOUSES[0]).emails.join(", ");
   });
+  const movements = repackMovements(requests);
+  const [movementPick, setMovementPick] = useState("");
+  const [newMovement, setNewMovement] = useState("");
+  const [shots, setShots] = useState<Shot[]>([]);
   const [product, setProduct] = useState("");
   const [repackNo, setRepackNo] = useState("");
   const [orderNo, setOrderNo] = useState("");
@@ -38,7 +57,24 @@ export default function NewRepackRequest({ defaultTo }: { defaultTo: string }) {
     setTags((prev) => prev.map((t, n) => (n === i ? { ...t, ...patch } : t)));
   }
 
+  const movement = movementPick === NEW_MOVEMENT ? newMovement.trim() : movementPick;
+  const picked = movements.find((m) => m.name === movementPick);
+
+  async function addShots(files: File[]) {
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    if (images.length === 0) return;
+    try {
+      const read = await Promise.all(images.map(readShot));
+      setShots((prev) => [...prev, ...read].slice(0, 4));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't read that image.");
+    }
+  }
+
   function reset() {
+    setMovementPick("");
+    setNewMovement("");
+    setShots([]);
     setProduct("");
     setRepackNo("");
     setOrderNo("");
@@ -52,7 +88,7 @@ export default function NewRepackRequest({ defaultTo }: { defaultTo: string }) {
     setBusy(true);
     setError(null);
     try {
-      const result = await sendRepackRequest({ to, product, repackNo, orderNo, tags: parsedTags, totalCases: toNum(totalCases), instructions });
+      const result = await sendRepackRequest({ to, movement, screenshots: shots.map(({ name, contentType, base64 }) => ({ name, contentType, base64 })), product, repackNo, orderNo, tags: parsedTags, totalCases: toNum(totalCases), instructions });
       if ("error" in result) {
         setError(result.error);
         return;
@@ -79,7 +115,17 @@ export default function NewRepackRequest({ defaultTo }: { defaultTo: string }) {
 
       {open && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-10" onClick={() => !busy && setOpen(false)}>
-          <div className="w-full max-w-3xl space-y-4 rounded-xl bg-white p-5 text-black shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="w-full max-w-3xl space-y-4 rounded-xl bg-white p-5 text-black shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+            onPaste={(e) => {
+              const files = [...e.clipboardData.files];
+              if (files.some((f) => f.type.startsWith("image/"))) {
+                e.preventDefault();
+                void addShots(files);
+              }
+            }}
+          >
             <div>
               <h2 className="text-lg font-bold">New repack request</h2>
               <p className="text-xs text-black/60">Fill this in and HOPS emails it to the warehouse (you are copied). Their price reply is added to the request on this page.</p>
@@ -98,26 +144,70 @@ export default function NewRepackRequest({ defaultTo }: { defaultTo: string }) {
             </label>
 
             <div className="grid gap-3 sm:grid-cols-3">
-              <label className={`${label} sm:col-span-3`}>
-                What is being repacked
-                <input className={field} value={product} onChange={(e) => setProduct(e.target.value)} placeholder="e.g. 25lb Bell quality" />
-              </label>
               <label className={label}>
-                Repack # (REF from iSolve)
-                <input className={field} value={repackNo} onChange={(e) => setRepackNo(e.target.value)} placeholder="e.g. 1840" inputMode="numeric" />
+                REF # (the To Repack No from iSolve)
+                <input className={`${field} font-mono text-base font-bold`} value={repackNo} onChange={(e) => setRepackNo(e.target.value)} placeholder="e.g. 1840" inputMode="numeric" />
+              </label>
+              <label className={`${label} sm:col-span-2`}>
+                Kind of repack movement
+                <select className={field} value={movementPick} onChange={(e) => setMovementPick(e.target.value)}>
+                  <option value="">Select...</option>
+                  {movements.map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name}
+                      {m.latest !== null ? ` - last $${m.latest.toFixed(2)}/case` : ""}
+                    </option>
+                  ))}
+                  <option value={NEW_MOVEMENT}>+ A new kind of movement...</option>
+                </select>
+                {movementPick === NEW_MOVEMENT && <input className={field} value={newMovement} onChange={(e) => setNewMovement(e.target.value)} placeholder="e.g. Sleeving" autoFocus />}
+                {picked && picked.latest === null && <span className="block text-[11px] font-normal text-black/50">No price saved for this one yet.</span>}
+              </label>
+              <label className={`${label} sm:col-span-3`}>
+                Description (what is being repacked)
+                <input className={field} value={product} onChange={(e) => setProduct(e.target.value)} placeholder="e.g. 30ct Celery Sleeving" />
               </label>
               <label className={label}>
                 Order # it loads on (optional)
                 <input className={field} value={orderNo} onChange={(e) => setOrderNo(e.target.value)} placeholder="e.g. 0036283" />
               </label>
               <label className={label}>
-                Total cases {tagSum !== null ? "(from the tags)" : ""}
+                Total cases {tagSum !== null ? "(from the tags)" : "(from the screenshot / tags)"}
                 <input className={field} value={tagSum !== null ? String(tagSum) : totalCases} disabled={tagSum !== null} onChange={(e) => setTotalCases(e.target.value)} inputMode="numeric" />
               </label>
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-xs font-medium text-black/60">Tags being repacked</p>
+              <p className="text-xs font-medium text-black/60">Tags being repacked - add a screenshot of the To Repack screen, type them in, or both</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="cursor-pointer rounded-md border border-black/20 px-2.5 py-1 text-xs font-medium hover:bg-black/5">
+                  + Add screenshot
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      void addShots([...(e.target.files ?? [])]);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <span className="text-[11px] text-black/50">or paste one here (Ctrl+V). It goes in the email under the tags.</span>
+              </div>
+              {shots.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {shots.map((sh, n) => (
+                    <div key={n} className="relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={sh.url} alt="Tags screenshot" className="max-h-40 max-w-full rounded border border-black/20" />
+                      <button onClick={() => setShots((prev) => prev.filter((_, i) => i !== n))} aria-label="Remove screenshot" className="absolute right-1 top-1 rounded bg-white/90 px-1.5 text-sm text-red-600 shadow">
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="hidden grid-cols-[1fr_1fr_1.4fr_.8fr_.7fr_24px] gap-2 text-[11px] font-medium text-black/50 sm:grid">
                 <span>Tag</span>
                 <span>Document</span>

@@ -46,7 +46,7 @@ export default function RepackRequestsPanel({ requests, supplyItems, warehouseEm
     <section className="space-y-2 rounded-lg border border-black/10 p-3 dark:border-white/10">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-lg font-bold">Repack requests</h2>
-        <NewRepackRequest defaultTo={warehouseEmails} />
+        <NewRepackRequest defaultTo={warehouseEmails} requests={requests} />
         <span className="text-xs text-black/50 dark:text-white/50">Start one here, or copy HOP@ on your own email to the warehouse - HOPS enters it, then the warehouse&apos;s price, then your confirmation.</span>
         {waiting > 0 && <span className="rounded bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-800">{waiting} priced - waiting on you</span>}
         {toLog > 0 && <span className="rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">{toLog} confirmed - add OUT and log it</span>}
@@ -146,9 +146,9 @@ function RequestCard({ r, supplyItems }: { r: RepackRequest; supplyItems: Repack
     <div className="rounded-md border border-black/10 dark:border-white/10">
       <button onClick={() => setOpen(!open)} className="flex w-full flex-wrap items-center gap-2 px-3 py-2 text-left text-sm">
         <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${BADGE[r.status]}`}>{REPACK_REQUEST_STATUSES.find((s) => s.value === r.status)?.label}</span>
-        <span className="font-semibold">REF {r.repack_no ?? "?"}</span>
+        <span className="rounded bg-blue-500/15 px-2 py-0.5 font-mono text-base font-bold text-blue-700 dark:text-blue-300">REF {r.repack_no ?? "?"}</span>
         {r.order_no && <span className="text-black/60 dark:text-white/60">order {r.order_no}</span>}
-        <span>{label}</span>
+        <span className="font-medium">{label}</span>
         {r.name?.trim() && r.product && <span className="text-xs text-black/50 dark:text-white/50">{r.product}</span>}
         <span className="text-black/50 dark:text-white/50">
           {inTotal !== null || r.total_cases !== null ? `${qtyText(inTotal ?? r.total_cases ?? 0)} in` : ""}
