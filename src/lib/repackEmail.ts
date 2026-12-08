@@ -18,6 +18,8 @@ export interface RepackEmailInput {
   repackNo: string;
   orderNo: string | null;
   totalCases: number | null;
+  // Cases needed OUT - null means run all of the IN.
+  outTarget: number | null;
   tags: RepackTag[];
   instructions: string | null;
   requestedBy: string;
@@ -40,7 +42,8 @@ export function buildRepackEmail(i: RepackEmailInput): { subject: string; html: 
     ["Repack type", i.movement],
     ["Description", i.product],
     ...(i.orderNo ? ([["Order", i.orderNo]] as [string, string][]) : []),
-    ...(i.totalCases !== null ? ([["Total cases", String(i.totalCases)]] as [string, string][]) : []),
+    ...(i.totalCases !== null ? ([["Total cases IN", String(i.totalCases)]] as [string, string][]) : []),
+    ...(i.outTarget !== null ? ([["Total cases needed OUT", String(i.outTarget)]] as [string, string][]) : []),
   ];
 
   const text = [
@@ -49,6 +52,10 @@ export function buildRepackEmail(i: RepackEmailInput): { subject: string; html: 
     "Please repack the following for Harvest Best Inc.:",
     "",
     ...facts.map(([k, v]) => `${k}: ${v}`),
+    "",
+    ...(i.outTarget !== null
+      ? ["[ ] Run all of the IN", `[X] RUN A SPECIFIC OUT QUANTITY - STOP AT ${i.outTarget} CASES OUT (of ${i.totalCases ?? "?"} in). Do not run more than ${i.outTarget} out.`]
+      : [`[X] RUN ALL OF THE IN${i.totalCases !== null ? ` (${i.totalCases} cases)` : ""}`, "[ ] Run a specific OUT quantity"]),
     ...(tags.length > 0
       ? ["", "Tags:", ...tags.map((t, n) => `${n + 1}) ${[t.tag && `Tag ${t.tag}`, t.document && `Doc ${t.document}`, t.description, t.size, t.qty !== null && `${t.qty} cases`].filter(Boolean).join(" - ")}`)]
       : []),
@@ -74,6 +81,11 @@ ${
         .map((t) => `<tr><td style="${cell}">${esc(t.tag)}</td><td style="${cell}">${esc(t.document)}</td><td style="${cell}">${esc(t.description)}</td><td style="${cell}">${esc(t.size)}</td><td style="${cell}text-align:right">${t.qty ?? ""}</td></tr>`)
         .join("")}</table>`
     : ""
+}
+${
+  i.outTarget !== null
+    ? `<div style="margin:0 0 12px;padding:10px 14px;background:#fff3cd;border:2px solid #e0a800;font-size:16px"><div style="color:#555;font-size:13px">&#9744; Run all of the IN</div><div><b>&#9745; RUN A SPECIFIC OUT QUANTITY &mdash; STOP AT ${i.outTarget} CASES OUT</b>${i.totalCases !== null ? ` (${i.totalCases} cases in)` : ""}</div></div>`
+    : `<div style="margin:0 0 12px;font-size:14px"><b>&#9745; Run all of the IN${i.totalCases !== null ? ` (${i.totalCases} cases)` : ""}</b><br><span style="color:#555">&#9744; Run a specific OUT quantity</span></div>`
 }
 ${shots.map((_, n) => `<p style="margin:0 0 12px"><img src="cid:repack-tags-${n + 1}" alt="Tags" style="max-width:900px;border:1px solid #d4d4d4"></p>`).join("")}
 ${i.instructions ? `<p style="margin:0 0 12px"><b>Instructions</b><br>${esc(i.instructions).replace(/\n/g, "<br>")}</p>` : ""}

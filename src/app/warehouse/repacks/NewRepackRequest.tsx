@@ -45,6 +45,8 @@ export default function NewRepackRequest({ defaultTo, requests }: { defaultTo: s
   const [orderNo, setOrderNo] = useState("");
   const [tags, setTags] = useState([emptyTag()]);
   const [totalCases, setTotalCases] = useState("");
+  const [specificOut, setSpecificOut] = useState(false);
+  const [outQty, setOutQty] = useState("");
   const [instructions, setInstructions] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +82,8 @@ export default function NewRepackRequest({ defaultTo, requests }: { defaultTo: s
     setOrderNo("");
     setTags([emptyTag()]);
     setTotalCases("");
+    setSpecificOut(false);
+    setOutQty("");
     setInstructions("");
     setError(null);
   }
@@ -88,7 +92,7 @@ export default function NewRepackRequest({ defaultTo, requests }: { defaultTo: s
     setBusy(true);
     setError(null);
     try {
-      const result = await sendRepackRequest({ to, movement, screenshots: shots.map(({ name, contentType, base64 }) => ({ name, contentType, base64 })), product, repackNo, orderNo, tags: parsedTags, totalCases: toNum(totalCases), instructions });
+      const result = await sendRepackRequest({ to, movement, screenshots: shots.map(({ name, contentType, base64 }) => ({ name, contentType, base64 })), product, repackNo, orderNo, tags: parsedTags, totalCases: toNum(totalCases), outTarget: specificOut ? toNum(outQty) ?? 0 : null, instructions });
       if ("error" in result) {
         setError(result.error);
         return;
@@ -172,9 +176,25 @@ export default function NewRepackRequest({ defaultTo, requests }: { defaultTo: s
                 <input className={field} value={orderNo} onChange={(e) => setOrderNo(e.target.value)} placeholder="e.g. 0036283" />
               </label>
               <label className={label}>
-                Total cases {tagSum !== null ? "(from the tags)" : "(from the screenshot / tags)"}
+                Total cases IN {tagSum !== null ? "(from the tags)" : "(from the screenshot / tags)"}
                 <input className={field} value={tagSum !== null ? String(tagSum) : totalCases} disabled={tagSum !== null} onChange={(e) => setTotalCases(e.target.value)} inputMode="numeric" />
               </label>
+            </div>
+
+            <div className={`rounded-md border-2 p-3 ${specificOut ? "border-amber-500 bg-amber-50" : "border-black/10"}`}>
+              <label className="flex items-center gap-2 text-sm font-semibold">
+                <input type="checkbox" checked={specificOut} onChange={(e) => setSpecificOut(e.target.checked)} className="h-4 w-4" />
+                Run a specific OUT quantity (the warehouse stops when it is reached)
+              </label>
+              {specificOut ? (
+                <label className="mt-2 flex items-center gap-2 text-xs font-medium text-black/70">
+                  Total cases needed OUT
+                  <input className={`${field} w-28 font-bold`} value={outQty} onChange={(e) => setOutQty(e.target.value)} inputMode="numeric" placeholder="e.g. 60" autoFocus />
+                  <span className="font-normal text-black/60">The email tells them to STOP at this number.</span>
+                </label>
+              ) : (
+                <p className="mt-1 text-xs text-black/60">Not ticked: run all of the IN{tagSum !== null || toNum(totalCases) !== null ? ` (${tagSum ?? toNum(totalCases)} cases)` : ""}.</p>
+              )}
             </div>
 
             <div className="space-y-1.5">

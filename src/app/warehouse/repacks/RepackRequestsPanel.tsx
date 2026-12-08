@@ -154,6 +154,11 @@ function RequestCard({ r, supplyItems }: { r: RepackRequest; supplyItems: Repack
           {inTotal !== null || r.total_cases !== null ? `${qtyText(inTotal ?? r.total_cases ?? 0)} in` : ""}
           {outTotal !== null ? ` / ${qtyText(outTotal)} out` : ""}
         </span>
+        {r.out_qty_target != null && r.out_qty_target > 0 ? (
+          <span className="rounded bg-amber-300 px-2 py-0.5 text-xs font-bold text-amber-950">STOP AT {qtyText(r.out_qty_target)} OUT</span>
+        ) : (
+          <span className="text-xs text-black/50 dark:text-white/50">&#10003; run all the IN</span>
+        )}
         <span className="ml-auto flex items-center gap-3 text-xs">
           {r.price_per_case !== null && (
             <span className="font-medium">

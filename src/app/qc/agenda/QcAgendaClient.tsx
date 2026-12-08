@@ -99,7 +99,8 @@ function repackRequestRow(r: RepackRequest, i: number): QcAgendaRepack {
   const total = repackRequestTotal(r);
   const status = REPACK_REQUEST_STATUSES.find((x) => x.value === r.status)?.label ?? r.status;
   const notes = [
-    r.total_cases !== null ? `${r.total_cases.toLocaleString("en-US")} cases` : null,
+    r.total_cases !== null ? `${r.total_cases.toLocaleString("en-US")} cases in` : null,
+    r.out_qty_target != null && r.out_qty_target > 0 ? `STOP AT ${r.out_qty_target.toLocaleString("en-US")} OUT` : null,
     r.price_per_case !== null ? `${money(r.price_per_case)}/case${total !== null ? ` = ${money(total)}` : ""}` : null,
     r.warehouse,
     r.instructions,

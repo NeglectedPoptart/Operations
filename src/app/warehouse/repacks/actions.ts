@@ -112,6 +112,8 @@ export interface NewRepackRequestInput {
   orderNo: string;
   tags: RepackTag[];
   totalCases: number | null;
+  // Cases needed OUT; null = run all of the IN (stop when it's all out).
+  outTarget: number | null;
   instructions: string;
   // Screenshots of the tags, sent as base64 (no "data:" prefix) and shown in the email.
   screenshots?: { name: string; contentType: string; base64: string }[];
@@ -141,6 +143,8 @@ export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{
   const tags = input.tags.filter((t) => t.tag.trim() || t.document.trim() || t.description.trim() || t.size.trim() || t.qty !== null);
   const totalCases = sumQty(tags, "qty") ?? (input.totalCases !== null && Number.isFinite(input.totalCases) ? input.totalCases : null);
   if (totalCases === null) return { error: "Enter the number of cases (on each tag, or the total)." };
+  const outTarget = input.outTarget;
+  if (outTarget !== null && (!Number.isFinite(outTarget) || outTarget <= 0)) return { error: "Enter the number of cases needed OUT, or untick the specific OUT quantity." };
   if (!graphConfigured()) return { error: "Email isn't set up on this server." };
 
   const { data: open, error: openError } = await supabase.from("repack_requests").select("id, status").eq("repack_no", repackNo).not("status", "in", "(completed,cancelled)").limit(1);
@@ -149,7 +153,7 @@ export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{
 
   const requestedBy = await personName(supabase, user);
   const instructions = input.instructions.trim() || null;
-  const email = buildRepackEmail({ movement, product, repackNo, orderNo: orderNo || null, totalCases, tags, instructions, requestedBy, screenshots: screenshots.map((f, n) => ({ name: f.name || `tags-${n + 1}.png`, contentType: f.contentType, data: new Uint8Array(Buffer.from(f.base64, "base64")) })) });
+  const email = buildRepackEmail({ movement, product, repackNo, orderNo: orderNo || null, totalCases, outTarget, tags, instructions, requestedBy, screenshots: screenshots.map((f, n) => ({ name: f.name || `tags-${n + 1}.png`, contentType: f.contentType, data: new Uint8Array(Buffer.from(f.base64, "base64")) })) });
   let sent: { messageId: string; conversationId: string };
   try {
     sent = await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html, attachments: email.screenshots.map((f, n) => ({ ...f, contentId: `repack-tags-${n + 1}` })) });
@@ -164,6 +168,7 @@ export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{
     name: movement,
     product,
     total_cases: totalCases,
+    ...(outTarget !== null ? { out_qty_target: outTarget } : {}),
     tags,
     instructions,
     warehouse: null,

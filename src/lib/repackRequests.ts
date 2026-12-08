@@ -55,6 +55,8 @@ export interface RepackRequest {
   name?: string | null;
   out_notes?: string | null;
   materials?: RepackMaterial[] | null;
+  // migration 208: cases needed OUT. null = run all of the IN.
+  out_qty_target?: number | null;
 }
 
 // The job total: the warehouse's price per case times the cases being repacked.
