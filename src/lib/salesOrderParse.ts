@@ -60,7 +60,19 @@ export function parseSalesOrderText(raw: string): ParseSalesOrderResult {
 
   const rows: SalesOrderRow[] = [];
   const warnings: string[] = [];
+  // The report totals each ship date ("9 2,028Total for Ship Date: ..."): the rows read for that day have to add up to it.
+  let dayStart = 0;
   for (const line of lines) {
+    const dayTotal = line.match(/^(\d+)\s+([\d,]+)\s*Total for Ship Date.*?(\d{1,2}\/\d{1,2}\/\d{4})/i);
+    if (dayTotal) {
+      const expected = parseNum(dayTotal[2]);
+      const got = rows.slice(dayStart).reduce((n, r) => n + r.shipped, 0);
+      if (Number.isFinite(expected) && got !== expected) {
+        warnings.push(`Ship date ${dayTotal[3]}: the orders read add up to ${got.toLocaleString("en-US")} cases but the report says ${expected.toLocaleString("en-US")} - check that day's orders.`);
+      }
+      dayStart = rows.length;
+      continue;
+    }
     const match = line.match(ROW_RE);
     if (!match) continue;
     const [, orderNo, status, salespersonRaw, terms, remainder] = match;
@@ -70,9 +82,18 @@ export function parseSalesOrderText(raw: string): ParseSalesOrderResult {
     let ordered: number | null = null;
 
     if (numberMatches.length >= 2) {
-      const [shippedMatch, orderedMatch] = numberMatches.slice(-2);
+      // Shipped is the first number after Freight and Ordered the last; a truck name between them can hold digits
+      // of its own ("A22 INC", "5 BROTHERS"), so the two are not just the last two numbers on the line.
+      const shippedMatch = numberMatches[0];
+      const orderedMatch = numberMatches[numberMatches.length - 1];
       shipped = parseNum(shippedMatch[0]);
       ordered = parseNum(orderedMatch[0]);
+      // A truck whose name starts with a number ("22 FARMS", "5 BROTHERS") glues its digits onto the end of Shipped:
+      // 280 shipped + "22 FARMS" reads as 28022. When the Shipped run is just the Ordered figure with extra digits
+      // after it, the order shipped what was ordered and the extra digits belong to the truck.
+      const sd = shippedMatch[0].replace(/,/g, "");
+      const od = orderedMatch[0].replace(/,/g, "");
+      if (sd.length > od.length && sd.startsWith(od) && !shippedMatch[0].includes(",")) shipped = ordered;
     } else if (numberMatches.length === 1) {
       // Freight and Truck were both blank, so Shipped and Ordered sit
       // glued together with nothing between them at all.
