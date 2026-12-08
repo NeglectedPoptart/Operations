@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import UpdateStatusButton from "@/components/UpdateStatusButton";
 import { createClient } from "@/lib/supabase/client";
@@ -13,6 +13,7 @@ import {
   type CanvasBlock,
   type MonoRow,
 } from "@/lib/fobPricing";
+import { REPACK_REQUEST_STATUSES, repackRequestTotal, type RepackRequest } from "@/lib/repackRequests";
 import {
   QC_INBOUND_STATUSES,
   type QcAgendaFloorAging,
@@ -90,6 +91,32 @@ function holdoverRowValues(r: QcAgendaHoldover): string[] {
 const REPACK_HEADERS = ["Reference", "Pack Format", "Priority", "Notes"];
 function repackRowValues(r: QcAgendaRepack): string[] {
   return [r.reference ?? "", r.pack_format ?? "", r.priority ?? "", r.notes ?? ""];
+}
+
+// An open request from Warehouse > Repacks, as a row of the agenda's repack table.
+function repackRequestRow(r: RepackRequest, i: number): QcAgendaRepack {
+  const money = (v: number) => `${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const total = repackRequestTotal(r);
+  const status = REPACK_REQUEST_STATUSES.find((x) => x.value === r.status)?.label ?? r.status;
+  const notes = [
+    r.total_cases !== null ? `${r.total_cases.toLocaleString("en-US")} cases` : null,
+    r.price_per_case !== null ? `${money(r.price_per_case)}/case${total !== null ? ` = ${money(total)}` : ""}` : null,
+    r.warehouse,
+    r.instructions,
+  ]
+    .filter(Boolean)
+    .join(" - ");
+  return {
+    id: `req-${r.id}`,
+    entry_date: "",
+    position: -1000 + i,
+    reference: [r.repack_no ? `REF ${r.repack_no}` : null, r.order_no ? `order ${r.order_no}` : null].filter(Boolean).join(" ") || "-",
+    pack_format: r.name || r.product,
+    priority: status,
+    notes: notes || null,
+    created_at: r.requested_on,
+    updated_at: r.requested_on,
+  };
 }
 
 function buildMetaHtml(date: string, meta: QcAgendaMeta | null): string {
@@ -209,6 +236,7 @@ export default function QcAgendaClient({
   initialFloorAging,
   initialHoldovers,
   initialRepack,
+  repackRequests,
 }: {
   initialDate: string;
   initialMeta: QcAgendaMeta | null;
@@ -216,6 +244,7 @@ export default function QcAgendaClient({
   initialFloorAging: QcAgendaFloorAging[];
   initialHoldovers: QcAgendaHoldover[];
   initialRepack: QcAgendaRepack[];
+  repackRequests: RepackRequest[];
 }) {
   const confirm = useConfirm();
   const [date, setDate] = useState(initialDate);
@@ -236,6 +265,9 @@ export default function QcAgendaClient({
   const [imageStatus, setImageStatus] = useState<string | null>(null);
 
   const day = cache[date] ?? { meta: null, inbounds: [], floorAging: [], holdovers: [], repack: [] };
+  const pulledRepack = useMemo(() => repackRequests.map(repackRequestRow), [repackRequests]);
+  // What the agenda prints / copies: the open repack requests, then the rows typed in by hand.
+  const repackAll = useMemo(() => [...pulledRepack, ...day.repack], [pulledRepack, day.repack]);
   const loading = !(date in cache);
   const isToday = date === todayISO();
 
@@ -376,8 +408,8 @@ export default function QcAgendaClient({
   }
 
   async function handleCopyEmail() {
-    const html = buildFullEmailHtml(date, day.meta, day.inbounds, day.floorAging, day.holdovers, day.repack);
-    const text = buildPlainText(date, day.meta, day.inbounds, day.floorAging, day.holdovers, day.repack);
+    const html = buildFullEmailHtml(date, day.meta, day.inbounds, day.floorAging, day.holdovers, repackAll);
+    const text = buildPlainText(date, day.meta, day.inbounds, day.floorAging, day.holdovers, repackAll);
     try {
       if (typeof ClipboardItem !== "undefined") {
         await navigator.clipboard.write([
@@ -397,7 +429,7 @@ export default function QcAgendaClient({
   }
 
   async function handleCopyWhatsApp() {
-    const text = buildWhatsAppMessage(date, day.meta, day.inbounds, day.floorAging, day.holdovers, day.repack);
+    const text = buildWhatsAppMessage(date, day.meta, day.inbounds, day.floorAging, day.holdovers, repackAll);
     try {
       await navigator.clipboard.writeText(text);
       setCopiedWhatsApp(true);
@@ -432,7 +464,7 @@ export default function QcAgendaClient({
           title: "Repack Management & Supply Needs",
           headerColor: "#64B5F6",
           columnHeaders: REPACK_HEADERS,
-          rows: toCanvasRows(day.repack.map(repackRowValues), REPACK_HEADERS.length),
+          rows: toCanvasRows(repackAll.map(repackRowValues), REPACK_HEADERS.length),
         },
       ];
       const blob = await renderPriceSheetPng({
@@ -874,6 +906,15 @@ export default function QcAgendaClient({
               </tr>
             </thead>
             <tbody>
+              {pulledRepack.map((row) => (
+                <tr key={row.id} className="border-t border-black/10 bg-blue-500/5 dark:border-white/10">
+                  <td className="px-2 py-1.5 font-medium print:p-0.5">{row.reference}</td>
+                  <td className="px-2 py-1.5 print:p-0.5">{row.pack_format}</td>
+                  <td className="px-2 py-1.5 print:p-0.5">{row.priority}</td>
+                  <td className="px-2 py-1.5 print:p-0.5">{row.notes}</td>
+                  <td className="px-2 py-1.5 text-xs text-black/40 dark:text-white/40 print:hidden">Repacks</td>
+                </tr>
+              ))}
               {day.repack.map((row) => (
                 <tr key={row.id} className="border-t border-black/10 dark:border-white/10">
                   <td className="min-w-[6rem] px-1 py-1 print:min-w-0 print:p-0.5">
@@ -911,7 +952,7 @@ export default function QcAgendaClient({
                   </td>
                 </tr>
               ))}
-              {day.repack.length === 0 && (
+              {repackAll.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-3 py-4 text-center text-black/40 dark:text-white/40">
                     Nothing logged yet.
@@ -921,6 +962,7 @@ export default function QcAgendaClient({
             </tbody>
           </table>
         </div>
+        <p className="text-xs text-black/50 dark:text-white/50 print:hidden">The shaded rows are the open requests on Warehouse &gt; Repacks (they leave this list when completed or cancelled). Add a row for anything else.</p>
         <button
           onClick={handleAddRepack}
           className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 print:hidden"

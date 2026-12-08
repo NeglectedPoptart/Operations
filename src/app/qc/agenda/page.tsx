@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { todayISO } from "@/lib/dates";
+import type { RepackRequest } from "@/lib/repackRequests";
 import type { QcAgendaFloorAging, QcAgendaHoldover, QcAgendaInbound, QcAgendaMeta, QcAgendaRepack } from "@/lib/types";
 import QcAgendaClient from "./QcAgendaClient";
 
@@ -23,6 +24,13 @@ export default async function QcAgendaPage() {
     supabase.from("qc_agenda_repack").select("*").eq("entry_date", today).order("position", { ascending: true }),
   ]);
 
+  // The open repack requests (Warehouse > Repacks) - the Repack section of the agenda lists them.
+  const { data: repackRequests } = await supabase
+    .from("repack_requests")
+    .select("*")
+    .in("status", ["requested", "priced", "confirmed"])
+    .order("created_at", { ascending: true });
+
   if (metaError || inboundsError || floorAgingError || holdoversError || repackError) {
     return (
       <p className="text-red-600">
@@ -40,6 +48,7 @@ export default async function QcAgendaPage() {
       initialFloorAging={(floorAging ?? []) as QcAgendaFloorAging[]}
       initialHoldovers={(holdovers ?? []) as QcAgendaHoldover[]}
       initialRepack={(repack ?? []) as QcAgendaRepack[]}
+      repackRequests={(repackRequests ?? []) as RepackRequest[]}
     />
   );
 }
