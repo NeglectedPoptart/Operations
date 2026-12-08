@@ -7,7 +7,7 @@ import { CHARGE_KINDS } from "@/lib/loadCharges";
 import type { LoadRejection } from "@/lib/loadRejections";
 import { createClient } from "@/lib/supabase/client";
 import type { Load } from "@/lib/types";
-import { addLoadCharge, recordLoadDeliveryBol, recordRejection } from "./actions";
+import { addLoadCharge, recordLoadDeliveryBol, recordRejection, updateRejection } from "./actions";
 import ChargePayerPicker, { emptyPayer } from "./ChargePayerPicker";
 import { inputClass } from "./LoadExtras";
 
@@ -28,18 +28,21 @@ async function uploadBols(loadId: string, stopId: string, files: File[]): Promis
 
 // "A customer rejected part of a delivery": which drop, what and why, the new order it is going to, its Delivery BOL
 // (always needed) and any charges for the rejection / redelivery.
-export function RejectionPanel({ load, onDone }: { load: Load; onDone: () => void }) {
+// With `rejection` it edits one already saved (the new order's fields are that drop's own).
+export function RejectionPanel({ load, onDone, rejection }: { load: Load; onDone: () => void; rejection?: LoadRejection }) {
+  const editing = !!rejection;
   const stops = [...load.load_stops].sort((a, b) => a.position - b.position);
-  const [stopId, setStopId] = useState(stops.length === 1 ? stops[0].id : "");
-  const [what, setWhat] = useState("");
-  const [reason, setReason] = useState("");
-  const [rejectedOn, setRejectedOn] = useState(today());
-  const [customer, setCustomer] = useState("");
-  const [orderNo, setOrderNo] = useState("");
-  const [po, setPo] = useState("");
-  const [destination, setDestination] = useState("");
-  const [deliveryDate, setDeliveryDate] = useState("");
-  const [appointment, setAppointment] = useState("");
+  const redelivery = rejection ? stops.find((s) => s.id === rejection.redelivery_stop_id) : undefined;
+  const [stopId, setStopId] = useState(rejection ? (rejection.stop_id ?? "") : stops.length === 1 ? stops[0].id : "");
+  const [what, setWhat] = useState(rejection?.what ?? "");
+  const [reason, setReason] = useState(rejection?.reason ?? "");
+  const [rejectedOn, setRejectedOn] = useState(rejection?.rejected_on ?? today());
+  const [customer, setCustomer] = useState(redelivery?.client_name ?? rejection?.redelivery_customer ?? "");
+  const [orderNo, setOrderNo] = useState(redelivery?.order_number ?? rejection?.redelivery_order ?? "");
+  const [po, setPo] = useState(redelivery?.po_number ?? "");
+  const [destination, setDestination] = useState(redelivery?.destination_city ? `${redelivery.destination_city}${redelivery.destination_state ? `, ${redelivery.destination_state}` : ""}` : "");
+  const [deliveryDate, setDeliveryDate] = useState(redelivery?.delivery_date ?? "");
+  const [appointment, setAppointment] = useState(redelivery?.appointment ?? "");
   const [files, setFiles] = useState<File[]>([]);
   const [chargeKind, setChargeKind] = useState<string>("Reconsignment / redelivery");
   const [chargeAmount, setChargeAmount] = useState("");
@@ -60,6 +63,32 @@ export function RejectionPanel({ load, onDone }: { load: Load; onDone: () => voi
     setBusy(true);
     try {
       const { city, state } = splitDestinationLabel(destination);
+      if (rejection) {
+        const u = await updateRejection({
+          rejectionId: rejection.id,
+          stopId: stopId || null,
+          what,
+          reason,
+          rejectedOn,
+          newStop: {
+            order_number: orderNo.trim() || null,
+            po_number: po.trim() || null,
+            client_name: customer.trim(),
+            destination_city: city || null,
+            destination_state: state || null,
+            delivery_date: deliveryDate || null,
+            delivery_time: redelivery?.delivery_time ?? null,
+            appointment: appointment.trim() || null,
+          },
+        });
+        if ("error" in u) return setError(u.error);
+        if (files.length > 0 && rejection.redelivery_stop_id) {
+          const bolError = await uploadBols(load.id, rejection.redelivery_stop_id, files);
+          if (bolError) return setError(`Saved, but the Delivery BOL didn't upload (${bolError}).`);
+        }
+        onDone();
+        return;
+      }
       const r = await recordRejection({
         loadId: load.id,
         stopId: stopId || null,
@@ -101,7 +130,7 @@ export function RejectionPanel({ load, onDone }: { load: Load; onDone: () => voi
 
   return (
     <div className="space-y-3 rounded border-2 border-orange-400 bg-orange-50/60 p-3 dark:bg-orange-900/10">
-      <p className="text-sm font-bold text-orange-800 dark:text-orange-300">↩ Process a rejection</p>
+      <p className="text-sm font-bold text-orange-800 dark:text-orange-300">{editing ? "↩ Edit rejection" : "↩ Process a rejection"}</p>
 
       <div className="grid gap-2 sm:grid-cols-2">
         {stops.length > 1 && (
@@ -188,6 +217,7 @@ export function RejectionPanel({ load, onDone }: { load: Load; onDone: () => voi
         </div>
       </div>
 
+      {!editing && (
       <div className="space-y-2 rounded border border-black/10 bg-white/70 p-2 dark:border-white/10 dark:bg-white/5">
         <p className="text-xs font-bold">Charges for the rejection / redelivery (optional - more can be added with + Add charge)</p>
         <div className="flex flex-wrap items-end gap-2">
@@ -210,8 +240,9 @@ export function RejectionPanel({ load, onDone }: { load: Load; onDone: () => voi
         </div>
         {hasCharge && <ChargePayerPicker value={payer} onChange={setPayer} carrierName={load.brokers?.name} warehouseHint={load.source} />}
       </div>
+      )}
 
-      {load.status === "complete" && (
+      {!editing && load.status === "complete" && (
         <label className="flex items-center gap-2 text-xs">
           <input type="checkbox" checked={reopen} onChange={(e) => setReopen(e.target.checked)} />
           Move this load back to On the Road while the freight is redelivered
@@ -220,22 +251,33 @@ export function RejectionPanel({ load, onDone }: { load: Load; onDone: () => voi
       {error && <p className="text-xs font-semibold text-red-600">{error}</p>}
       <div className="flex gap-2">
         <button disabled={busy} onClick={() => void save()} className="rounded-md bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-700 disabled:opacity-50">
-          {busy ? "Saving..." : "Save rejection"}
+          {busy ? "Saving..." : editing ? "Save changes" : "Save rejection"}
         </button>
         <button disabled={busy} onClick={onDone} className="rounded-md px-3 py-1.5 text-xs font-medium text-black/60 hover:bg-black/5 dark:text-white/60">
           Cancel
         </button>
       </div>
-      <p className="text-xs text-black/50 dark:text-white/50">The new order is added to this load as another drop. The carrier is emailed about the redelivery.</p>
+      <p className="text-xs text-black/50 dark:text-white/50">
+        {editing ? "Changes update the redelivery drop on this load too. The carrier is not emailed again." : "The new order is added to this load as another drop. The carrier is emailed about the redelivery."}
+      </p>
     </div>
   );
 }
 
 // The rejection on the tile: what was rejected, where it went, and whether its Delivery BOL is on file.
-export function RejectionBanner({ rejection: r, loadId }: { rejection: LoadRejection; loadId: string }) {
+// Names and order numbers come from the drops themselves, so editing a drop updates the banner.
+export function RejectionBanner({ rejection: r, load }: { rejection: LoadRejection; load: Load }) {
+  const loadId = load.id;
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const hasBol = r.has_bol || done;
+  const rejectedStop = r.stop_id ? load.load_stops.find((s) => s.id === r.stop_id) : undefined;
+  const redeliveryStop = r.redelivery_stop_id ? load.load_stops.find((s) => s.id === r.redelivery_stop_id) : undefined;
+  const rejectedCustomer = rejectedStop ? rejectedStop.client_name : r.rejected_customer;
+  const rejectedOrder = rejectedStop ? rejectedStop.order_number : r.rejected_order;
+  const redeliveryCustomer = redeliveryStop ? redeliveryStop.client_name : r.redelivery_customer;
+  const redeliveryOrder = redeliveryStop ? redeliveryStop.order_number : r.redelivery_order;
 
   async function attach(files: File[]) {
     if (!r.redelivery_stop_id || files.length === 0) return;
@@ -246,15 +288,21 @@ export function RejectionBanner({ rejection: r, loadId }: { rejection: LoadRejec
     else setDone(true);
   }
 
+  if (editOpen) return <RejectionPanel load={load} rejection={r} onDone={() => setEditOpen(false)} />;
+
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded border-l-4 border-orange-500 bg-orange-100 px-2.5 py-1.5 text-xs text-orange-950 dark:bg-orange-900/30 dark:text-orange-100">
       <span>
-        <b>↩ REJECTED</b> {formatDate(r.rejected_on)}: {r.rejected_customer ?? "a drop"}
-        {r.rejected_order ? ` #${r.rejected_order}` : ""}
+        <b>↩ REJECTED</b> {formatDate(r.rejected_on)}: {rejectedCustomer ?? "a drop"}
+        {rejectedOrder ? ` #${rejectedOrder}` : ""}
         {r.what ? ` - ${r.what}` : ""}
-        {r.reason ? ` (${r.reason})` : ""} → redelivering to <b>{r.redelivery_customer}</b>
-        {r.redelivery_order ? ` #${r.redelivery_order}` : ""}
+        {r.reason ? ` (${r.reason})` : ""} → redelivering to <b>{redeliveryCustomer}</b>
+        {redeliveryOrder ? ` #${redeliveryOrder}` : ""}
       </span>
+      <span className="flex items-center gap-1.5">
+      <button type="button" onClick={() => setEditOpen(true)} className="rounded border border-orange-700/40 px-2 py-0.5 font-semibold hover:bg-orange-200 dark:border-orange-300/40 dark:hover:bg-orange-900/50">
+        ✎ Edit
+      </button>
       {hasBol ? (
         <span className="rounded bg-green-200 px-1.5 py-0.5 font-semibold text-green-900">✓ Delivery BOL attached</span>
       ) : (
@@ -274,6 +322,7 @@ export function RejectionBanner({ rejection: r, loadId }: { rejection: LoadRejec
           />
         </label>
       )}
+      </span>
     </div>
   );
 }

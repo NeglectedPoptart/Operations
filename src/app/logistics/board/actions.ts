@@ -587,6 +587,47 @@ export async function recordRejection(input: {
   return { ok: true, rejectionId: rejection.id as string, stopId: stop.id as string };
 }
 
+// Fixes a rejection after it was saved: what / why / date, which drop rejected it, and the new order it went to (the
+// redelivery drop is edited in place, so the tile and the drop stay in step). The load note line written when it was
+// first recorded is left alone.
+export async function updateRejection(input: {
+  rejectionId: string;
+  stopId: string | null;
+  what: string;
+  reason: string;
+  rejectedOn: string;
+  newStop: StopInput;
+}): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  if (!input.newStop.client_name?.trim()) return { error: "Enter the customer the freight is being redelivered to." };
+  const { data: rej, error: rejError } = await supabase.from("load_rejections").select("id, load_id, redelivery_stop_id").eq("id", input.rejectionId).maybeSingle();
+  if (rejError || !rej) return { error: rejError?.message ?? "Rejection not found." };
+
+  const { data: stops } = await supabase.from("load_stops").select("id, client_name, order_number").eq("load_id", rej.load_id as string);
+  const rejected = (stops ?? []).find((s) => s.id === input.stopId) ?? null;
+
+  if (rej.redelivery_stop_id) {
+    const { error: stopError } = await supabase.from("load_stops").update(input.newStop).eq("id", rej.redelivery_stop_id as string);
+    if (stopError) return { error: stopError.message };
+  }
+  const { error } = await supabase
+    .from("load_rejections")
+    .update({
+      stop_id: rejected?.id ?? null,
+      rejected_customer: (rejected?.client_name as string | null) ?? null,
+      rejected_order: (rejected?.order_number as string | null) ?? null,
+      what: input.what.trim() || null,
+      reason: input.reason.trim() || null,
+      rejected_on: input.rejectedOn || todayISO(),
+      redelivery_customer: input.newStop.client_name,
+      redelivery_order: input.newStop.order_number,
+    })
+    .eq("id", input.rejectionId);
+  if (error) return { error: error.message };
+  revalidateAll();
+  return { ok: true };
+}
+
 export interface LoadDocumentLink {
   id: string;
   file_name: string;

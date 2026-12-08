@@ -208,7 +208,7 @@ export default function LoadCard({
             )}
             {rejections.map((r) => (
               <div key={r.id} className="mb-1">
-                <RejectionBanner rejection={r} loadId={load.id} />
+                <RejectionBanner rejection={r} load={load} />
               </div>
             ))}
             <LoadSummary load={load} dateFirst={dateFirst} compact chargeTotal={chargeTotal} />
@@ -257,7 +257,7 @@ export default function LoadCard({
       )}
       {rejections.map((r) => (
         <div key={r.id} className="mb-2">
-          <RejectionBanner rejection={r} loadId={load.id} />
+          <RejectionBanner rejection={r} load={load} />
         </div>
       ))}
       <LoadSummary load={load} dateFirst={dateFirst} chargeTotal={chargeTotal} stopActions={(stop) => <StopPodControls stop={stop} loadId={load.id} />} />
