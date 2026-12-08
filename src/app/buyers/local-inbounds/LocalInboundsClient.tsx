@@ -4,343 +4,184 @@ import { useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import UpdateStatusButton from "@/components/UpdateStatusButton";
 import { formatDate } from "@/lib/dates";
-import {
-  copyOrDownloadPng,
-  renderPriceSheetPng,
-  type CanvasBlock,
-  type MonoRow,
-} from "@/lib/fobPricing";
+import { copyOrDownloadPng, renderPriceSheetPng, type CanvasBlock, type MonoRow } from "@/lib/fobPricing";
 import type { LocalInbound } from "@/lib/types";
-import {
-  addLocalInboundRow,
-  deleteLocalInboundRow,
-  updateLocalInboundRow,
-} from "./actions";
+import { addLocalInboundRow, deleteLocalInboundRow, updateLocalInboundRow } from "./actions";
 
-const LOCAL_INBOUND_HEADERS = [
-  "PO",
-  "PU",
-  "Vendor",
-  "Loading Warehouse",
-  "ETA",
-  "Notes",
-];
+const LOCAL_INBOUND_HEADERS = ["PO", "PU", "Vendor", "Loading Warehouse", "ETA", "Notes"];
 
 function localInboundRowValues(r: LocalInbound): string[] {
-  return [
-    r.po ?? "",
-    r.pu_info ?? "",
-    r.vendor ?? "",
-    r.loading_warehouse ?? "",
-    r.eta ?? "",
-    r.notes ?? "",
-  ];
+  return [r.po ?? "", r.pu_info ?? "", r.vendor ?? "", r.loading_warehouse ?? "", r.eta ?? "", r.notes ?? ""];
 }
 
 function toCanvasRows(items: LocalInbound[]): MonoRow[] {
-  if (items.length === 0)
-    return [{ cells: ["Nothing here yet.", "", "", "", "", ""] }];
+  if (items.length === 0) return [{ cells: ["Nothing here yet.", "", "", "", "", ""] }];
   return items.map((item) => ({ cells: localInboundRowValues(item) }));
 }
 
 type Status = LocalInbound["status"];
 
-const STATUS_STYLE: Record<
-  Status,
-  { label: string; bar: string; chip: string; tile: string }
-> = {
-  pending: {
-    label: "Pending",
-    bar: "border-l-amber-500",
-    chip: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-    tile: "text-amber-600 dark:text-amber-300",
-  },
-  loading_direct: {
-    label: "Loading Direct",
-    bar: "border-l-sky-500",
-    chip: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
-    tile: "text-sky-600 dark:text-sky-300",
-  },
-  arrived: {
-    label: "Arrived",
-    bar: "border-l-green-600",
-    chip: "bg-green-500/15 text-green-700 dark:text-green-300",
-    tile: "text-green-600 dark:text-green-300",
-  },
+const TABS: { value: Status; label: string }[] = [
+  { value: "pending", label: "Pending" },
+  { value: "loading_direct", label: "Loading Direct" },
+  { value: "arrived", label: "Arrived" },
+];
+
+const MOVES: Record<Status, { label: string; status: Status }[]> = {
+  pending: [
+    { label: "→ Loading Direct", status: "loading_direct" },
+    { label: "Mark Arrived", status: "arrived" },
+  ],
+  loading_direct: [
+    { label: "→ Pending", status: "pending" },
+    { label: "Mark Arrived", status: "arrived" },
+  ],
+  arrived: [{ label: "← Back to Pending", status: "pending" }],
 };
 
-// Looks like text until you point at it; click to edit, saves when you leave the box.
-const cellInput =
-  "w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-sm placeholder:text-black/25 hover:border-black/15 focus:border-green-500 focus:bg-white focus:text-black focus:outline-none dark:placeholder:text-white/25 dark:hover:border-white/20";
-const tinyLabel =
-  "px-2 text-[10px] font-semibold uppercase tracking-wide text-black/45 dark:text-white/45";
+const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
+const fieldLabel = "block space-y-0.5 text-[11px] font-medium text-black/55 dark:text-white/55";
 
-function StatTile({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: number;
-  tone?: string;
-}) {
-  return (
-    <div className="rounded-lg border border-black/10 px-4 py-3 dark:border-white/10">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-black/50 dark:text-white/50">
-        {label}
-      </p>
-      <p className={`text-3xl font-bold leading-tight ${tone ?? ""}`}>
-        {value}
-      </p>
-    </div>
-  );
-}
+const PILL = {
+  ok: "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200",
+  warn: "bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200",
+  quiet: "bg-black/5 text-black/60 dark:bg-white/10 dark:text-white/60",
+};
 
-function Summary({
-  total,
-  pending,
-  loadingDirect,
-  arrived,
-}: {
-  total: number;
-  pending: number;
-  loadingDirect: number;
-  arrived: number;
-}) {
-  const pct = (n: number) => (total > 0 ? (n / total) * 100 : 0);
-  return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <StatTile label="Total inbounds" value={total} />
-        <StatTile
-          label="Pending"
-          value={pending}
-          tone={STATUS_STYLE.pending.tile}
-        />
-        <StatTile
-          label="Loading direct"
-          value={loadingDirect}
-          tone={STATUS_STYLE.loading_direct.tile}
-        />
-        <StatTile
-          label="Arrived"
-          value={arrived}
-          tone={STATUS_STYLE.arrived.tile}
-        />
-      </div>
-      <div
-        className="flex h-2.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
-        title={`${arrived} of ${total} arrived`}
-      >
-        <div
-          className="bg-green-500 transition-all"
-          style={{ width: `${pct(arrived)}%` }}
-        />
-        <div
-          className="bg-sky-500 transition-all"
-          style={{ width: `${pct(loadingDirect)}%` }}
-        />
-        <div
-          className="bg-amber-500 transition-all"
-          style={{ width: `${pct(pending)}%` }}
-        />
-      </div>
-    </div>
-  );
-}
+const quiet = "text-black/45 dark:text-white/45";
 
-function InboundCard({
+// One inbound as a single line (like the Logistics list). Clicking it opens every field and button underneath.
+function InboundRow({
   item,
-  moveActions,
+  open,
+  onToggle,
   onFieldSave,
   onChangeStatus,
   onDelete,
 }: {
   item: LocalInbound;
-  moveActions: { label: string; status: Status }[];
+  open: boolean;
+  onToggle: () => void;
   onFieldSave: (id: string, patch: Partial<LocalInbound>) => void;
   onChangeStatus: (id: string, status: Status) => void;
   onDelete: (id: string) => void;
 }) {
-  const st = STATUS_STYLE[item.status];
-  const text = (
-    key: "po" | "pu_info" | "vendor" | "loading_warehouse" | "eta" | "notes",
-    placeholder: string,
-    extra = "",
-  ) => (
-    <input
-      defaultValue={item[key] ?? ""}
-      onBlur={(e) => {
-        if (e.target.value !== (item[key] ?? ""))
-          onFieldSave(item.id, { [key]: e.target.value });
-      }}
-      placeholder={placeholder}
-      className={`${cellInput} ${extra}`}
-    />
+  const arrived = item.status === "arrived";
+  const bar = item.quality_checked ? "bg-green-500" : arrived ? "bg-black/15 dark:bg-white/20" : "bg-amber-400";
+
+  const edit = (key: "po" | "pu_info" | "vendor" | "loading_warehouse" | "eta" | "notes", label: string, extra = "") => (
+    <label className={`${fieldLabel} ${extra}`}>
+      {label}
+      <input defaultValue={item[key] ?? ""} onBlur={(e) => e.target.value !== (item[key] ?? "") && onFieldSave(item.id, { [key]: e.target.value })} className={field} />
+    </label>
   );
+
+  const chevron = (
+    <svg viewBox="0 0 24 24" className={`h-3.5 w-3.5 shrink-0 text-black/40 transition-transform dark:text-white/40 ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 6l6 6-6 6" />
+    </svg>
+  );
+  const qc = (
+    <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-medium leading-tight ${item.quality_checked ? PILL.ok : arrived ? PILL.quiet : PILL.warn}`}>
+      {item.quality_checked ? "QC done" : arrived ? "No QC" : "QC pending"}
+    </span>
+  );
+
   return (
-    <div
-      className={`rounded-lg border border-l-4 border-black/10 p-3 shadow-sm dark:border-white/10 ${st.bar} ${
-        item.quality_checked ? "bg-green-500/10" : ""
-      }`}
-    >
-      <div className="grid items-end gap-x-4 gap-y-2 sm:grid-cols-[7rem_1fr_8rem] lg:grid-cols-[7rem_1fr_8rem_24rem]">
-        <label className="block">
-          <span className={tinyLabel}>PO</span>
-          {text("po", "PO #", "text-base font-bold")}
-        </label>
-        <label className="block">
-          <span className={tinyLabel}>Vendor</span>
-          {text("vendor", "Vendor", "text-base font-semibold")}
-        </label>
-        <label className="block">
-          <span className={tinyLabel}>ETA</span>
-          {text("eta", "ETA")}
-        </label>
-        <div className="flex items-center gap-2 sm:col-span-3 lg:col-span-1 lg:justify-end">
-          <button
-            onClick={() =>
-              onFieldSave(item.id, { quality_checked: !item.quality_checked })
-            }
-            title="Quality inspected"
-            className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-              item.quality_checked
-                ? "border-green-600 bg-green-600 text-white"
-                : "border-black/20 text-black/60 hover:bg-black/5 dark:border-white/20 dark:text-white/60 dark:hover:bg-white/10"
-            }`}
-          >
-            {item.quality_checked ? "✓ QC done" : "QC"}
-          </button>
-          <div className="flex items-center gap-1.5">
-            {moveActions.map((a) => (
+    <div className={`border-b border-black/10 dark:border-white/10 ${arrived && !open ? "opacity-70" : ""}`}>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={onToggle}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onToggle();
+          }
+        }}
+        className={`cursor-pointer py-2 pr-2 hover:bg-black/[0.03] dark:hover:bg-white/5 ${open ? "bg-black/[0.03] dark:bg-white/5" : ""}`}
+      >
+        {/* Wide: every column on one line */}
+        <div className="hidden items-center gap-x-3 @3xl:grid @3xl:grid-cols-[3px_.9fr_1.2fr_1.3fr_.8fr_1.6fr_5.5rem_14px]">
+          <span className={`self-stretch rounded-sm ${bar}`} />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium">{item.po?.trim() || <span className={quiet}>(no PO)</span>}</p>
+            <p className="truncate text-[11px] text-black/55 dark:text-white/55">{item.pu_info?.trim() ? `PU ${item.pu_info}` : "no PU info"}</p>
+          </div>
+          <p className="truncate text-xs">{item.vendor?.trim() || <span className={quiet}>No vendor</span>}</p>
+          <p className="truncate text-xs">{item.loading_warehouse?.trim() || <span className={quiet}>No warehouse</span>}</p>
+          <p className="truncate text-xs">{item.eta?.trim() ? `ETA ${item.eta}` : <span className={quiet}>No ETA</span>}</p>
+          <p className="truncate text-xs text-black/70 dark:text-white/70">{item.notes}</p>
+          <span className="justify-self-end">{qc}</span>
+          {chevron}
+        </div>
+
+        {/* Narrow: the same facts over three short lines */}
+        <div className="flex items-stretch gap-2 @3xl:hidden">
+          <span className={`w-[3px] shrink-0 rounded-sm ${bar}`} />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="truncate text-sm font-medium">
+                {item.po?.trim() || <span className={quiet}>(no PO)</span>} <span className="text-[11px] font-normal text-black/55 dark:text-white/55">{item.pu_info ? `PU ${item.pu_info}` : ""}</span>
+              </p>
+              {qc}
+            </div>
+            <p className="truncate text-xs text-black/70 dark:text-white/70">
+              {[item.vendor?.trim(), item.loading_warehouse?.trim()].filter(Boolean).join(" · ") || "No vendor or warehouse"}
+            </p>
+            <p className="truncate text-xs">
+              {item.eta?.trim() ? `ETA ${item.eta}` : <span className={quiet}>No ETA</span>}
+              {item.notes ? <span className="text-black/60 dark:text-white/60"> · {item.notes}</span> : null}
+            </p>
+          </div>
+          {chevron}
+        </div>
+      </div>
+
+      {open && (
+        <div className="space-y-3 pb-3 pl-3 pt-2">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {edit("po", "PO")}
+            {edit("pu_info", "PU")}
+            {edit("vendor", "Vendor")}
+            {edit("loading_warehouse", "Loading warehouse")}
+            {edit("eta", "ETA")}
+            {edit("notes", "Notes")}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex cursor-pointer items-center gap-1.5 text-sm font-medium">
+              <input type="checkbox" checked={item.quality_checked} onChange={(e) => onFieldSave(item.id, { quality_checked: e.target.checked })} className="h-4 w-4 accent-green-600" />
+              Quality inspected
+            </label>
+            <span className="flex-1" />
+            {MOVES[item.status].map((a) => (
               <button
                 key={a.status}
                 onClick={() => onChangeStatus(item.id, a.status)}
-                className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
-                  a.status === "arrived"
-                    ? "bg-green-600 text-white hover:bg-green-700"
-                    : "border border-black/20 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
+                className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                  a.status === "arrived" ? "bg-green-600 text-white hover:bg-green-700" : "border border-black/20 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
                 }`}
               >
                 {a.label}
               </button>
             ))}
-            <button
-              onClick={() => onDelete(item.id)}
-              aria-label="Delete"
-              title="Delete"
-              className="rounded-md px-2 py-1 text-sm text-black/35 hover:bg-red-500/10 hover:text-red-600 dark:text-white/35"
-            >
-              ✕
+            <button onClick={() => onDelete(item.id)} className="text-xs font-medium text-red-600 hover:underline">
+              Delete
             </button>
           </div>
         </div>
-      </div>
-      <div className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.5fr]">
-        <label className="block">
-          <span className={tinyLabel}>Pickup info</span>
-          {text("pu_info", "PU info")}
-        </label>
-        <label className="block">
-          <span className={tinyLabel}>Loading warehouse</span>
-          {text("loading_warehouse", "Warehouse")}
-        </label>
-        <label className="block sm:col-span-2 lg:col-span-1">
-          <span className={tinyLabel}>Notes</span>
-          {text("notes", "Notes")}
-        </label>
-      </div>
+      )}
     </div>
   );
 }
 
-function InboundSection({
-  status,
-  items,
-  total,
-  moveActions,
-  onAddRow,
-  adding,
-  onFieldSave,
-  onChangeStatus,
-  onDelete,
-  collapsible,
-}: {
-  status: Status;
-  items: LocalInbound[];
-  total: number;
-  moveActions: { label: string; status: Status }[];
-  onAddRow?: () => void;
-  adding?: boolean;
-  onFieldSave: (id: string, patch: Partial<LocalInbound>) => void;
-  onChangeStatus: (id: string, status: Status) => void;
-  onDelete: (id: string) => void;
-  collapsible?: boolean;
-}) {
-  const [open, setOpen] = useState(true);
-  const st = STATUS_STYLE[status];
-  const filtered = items.length !== total;
-  return (
-    <section className="space-y-2">
-      <div className="flex items-center gap-2">
-        <h2 className="text-lg font-bold">{st.label}</h2>
-        <span
-          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${st.chip}`}
-        >
-          {filtered ? `${items.length} of ${total}` : items.length}
-        </span>
-        {collapsible && (
-          <button
-            onClick={() => setOpen(!open)}
-            className="text-xs font-medium text-black/50 hover:underline dark:text-white/50"
-          >
-            {open ? "Hide" : "Show"}
-          </button>
-        )}
-        {onAddRow && (
-          <button
-            onClick={onAddRow}
-            disabled={adding}
-            className="ml-auto rounded-md bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60"
-          >
-            {adding ? "Adding..." : "+ Add inbound"}
-          </button>
-        )}
-      </div>
-      {open && (
-        <div className="space-y-2">
-          {items.map((item) => (
-            <InboundCard
-              key={item.id}
-              item={item}
-              moveActions={moveActions}
-              onFieldSave={onFieldSave}
-              onChangeStatus={onChangeStatus}
-              onDelete={onDelete}
-            />
-          ))}
-          {items.length === 0 && (
-            <p className="rounded-lg border border-dashed border-black/15 px-3 py-5 text-center text-sm text-black/40 dark:border-white/15 dark:text-white/40">
-              {filtered ? "No matches." : "Nothing here yet."}
-            </p>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
-export default function LocalInboundsClient({
-  initialItems,
-  entryDate,
-}: {
-  initialItems: LocalInbound[];
-  entryDate: string;
-}) {
+export default function LocalInboundsClient({ initialItems, entryDate }: { initialItems: LocalInbound[]; entryDate: string }) {
   const confirm = useConfirm();
   const [items, setItems] = useState(initialItems);
-  const [addingPending, setAddingPending] = useState(false);
-  const [addingLoadingDirect, setAddingLoadingDirect] = useState(false);
+  const [tab, setTab] = useState<Status>("pending");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const [imageStatus, setImageStatus] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
@@ -349,34 +190,22 @@ export default function LocalInboundsClient({
   const arrived = items.filter((i) => i.status === "arrived");
 
   const q = search.trim().toLowerCase();
-  const match = (list: LocalInbound[]) =>
-    q
-      ? list.filter((i) =>
-          localInboundRowValues(i).some((v) => v.toLowerCase().includes(q)),
-        )
-      : list;
+  const hits = (i: LocalInbound) => !q || localInboundRowValues(i).some((v) => v.toLowerCase().includes(q));
+  const countOf = (s: Status) => items.filter((i) => i.status === s && hits(i)).length;
+  const tabItems = items.filter((i) => i.status === tab && hits(i));
+  const otherHits = TABS.filter((t) => t.value !== tab && countOf(t.value) > 0);
 
   async function handleCopyImage() {
     try {
       const blocks: CanvasBlock[] = [
-        {
-          title: "Pending",
-          headerColor: "#8DC63F",
-          columnHeaders: LOCAL_INBOUND_HEADERS,
-          rows: toCanvasRows(pending),
-        },
+        { title: "Pending", headerColor: "#8DC63F", columnHeaders: LOCAL_INBOUND_HEADERS, rows: toCanvasRows(pending) },
         {
           title: "Loading Direct",
           headerColor: "#64B5F6",
           columnHeaders: LOCAL_INBOUND_HEADERS,
           rows: toCanvasRows(loadingDirect),
         },
-        {
-          title: "Arrived",
-          headerColor: "#BDBDBD",
-          columnHeaders: LOCAL_INBOUND_HEADERS,
-          rows: toCanvasRows(arrived),
-        },
+        { title: "Arrived", headerColor: "#BDBDBD", columnHeaders: LOCAL_INBOUND_HEADERS, rows: toCanvasRows(arrived) },
       ];
       const blob = await renderPriceSheetPng({
         title: `Local Inbounds - ${formatDate(entryDate)}`,
@@ -384,41 +213,37 @@ export default function LocalInboundsClient({
         blocks,
         direction: "column",
       });
-      const result = await copyOrDownloadPng(
-        blob,
-        `local-inbounds-${entryDate}.png`,
-      );
-      setImageStatus(
-        result === "copied" ? "Image copied!" : "Image downloaded!",
-      );
+      const result = await copyOrDownloadPng(blob, `local-inbounds-${entryDate}.png`);
+      setImageStatus(result === "copied" ? "Image copied!" : "Image downloaded!");
       setTimeout(() => setImageStatus(null), 2500);
     } catch {
       alert("Could not create the image - try again.");
     }
   }
 
-  function updateLocal(id: string, patch: Partial<LocalInbound>) {
-    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
-  }
-
   function handleFieldSave(id: string, patch: Partial<LocalInbound>) {
-    updateLocal(id, patch);
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
     updateLocalInboundRow(id, patch).catch(() => {});
   }
 
   function handleChangeStatus(id: string, status: Status) {
     handleFieldSave(id, { status });
+    setOpenId(null);
   }
 
-  async function handleAddRow(status: Status, setBusy: (b: boolean) => void) {
-    setBusy(true);
+  async function handleAddRow() {
+    // New inbounds start Pending (or Loading Direct when that tab is open).
+    const status: Status = tab === "loading_direct" ? "loading_direct" : "pending";
+    setAdding(true);
     try {
-      const nextPosition =
-        items.length > 0 ? Math.max(...items.map((i) => i.position)) + 1 : 1;
-      const row = await addLocalInboundRow(entryDate, nextPosition, status);
-      setItems((prev) => [...prev, row as LocalInbound]);
+      const nextPosition = items.length > 0 ? Math.max(...items.map((i) => i.position)) + 1 : 1;
+      const row = (await addLocalInboundRow(entryDate, nextPosition, status)) as LocalInbound;
+      setItems((prev) => [...prev, row]);
+      setSearch("");
+      setTab(status);
+      setOpenId(row.id);
     } finally {
-      setBusy(false);
+      setAdding(false);
     }
   }
 
@@ -430,80 +255,94 @@ export default function LocalInboundsClient({
 
   return (
     <div className="relative left-1/2 right-1/2 -mx-[50vw] w-screen lg:mx-[calc(7.5rem-50vw)] lg:w-[calc(100vw-15rem)] px-4 sm:px-8">
-      <div className="mx-auto max-w-6xl space-y-6">
+      <div className="space-y-5">
         <UpdateStatusButton pageKey="local-inbounds" />
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold">Local Inbounds</h1>
-            <p className="text-sm text-black/50 dark:text-white/50">
-              {formatDate(entryDate)}
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl font-bold">Local Inbounds</h1>
+          <button onClick={handleCopyImage} className="rounded-md bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800">
+            {imageStatus ?? "Copy as Image"}
+          </button>
+        </div>
+
+        <div className="@container space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search PO, vendor, warehouse..."
-              className="w-64 rounded-md border border-black/15 bg-transparent px-3 py-1.5 text-sm dark:border-white/20"
+              placeholder="Search PO, vendor, warehouse, notes..."
+              aria-label="Search inbounds"
+              className="w-64 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black placeholder:text-black/40"
             />
+            {q && (
+              <button onClick={() => setSearch("")} className="text-xs font-medium text-black/50 hover:underline dark:text-white/50">
+                Clear filters
+              </button>
+            )}
+            <span className="flex-1" />
             <button
-              onClick={handleCopyImage}
-              className="rounded-md bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800"
+              onClick={handleAddRow}
+              disabled={adding}
+              className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60"
             >
-              {imageStatus ?? "Copy as Image"}
+              {adding ? "Adding..." : "+ Add Inbound"}
             </button>
           </div>
+
+          <div className="flex flex-wrap gap-1.5 border-b-2 border-green-600 pb-2">
+            {TABS.map((t) => (
+              <button
+                key={t.value}
+                onClick={() => {
+                  setTab(t.value);
+                  setOpenId(null);
+                }}
+                aria-pressed={tab === t.value}
+                className={`rounded-md border px-3 py-1.5 text-sm font-medium ${
+                  tab === t.value ? "border-green-600 bg-green-600 text-white" : "border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
+                }`}
+              >
+                {t.label} <span className={tab === t.value ? "opacity-80" : "text-black/45 dark:text-white/45"}>{countOf(t.value)}</span>
+              </button>
+            ))}
+          </div>
+
+          {tabItems.length === 0 ? (
+            <div className="py-6 text-sm text-black/50 dark:text-white/50">
+              <p>{q ? "No inbounds here match the search." : "No inbounds here."}</p>
+              {otherHits.length > 0 && (
+                <p className="mt-1">
+                  Matches in:{" "}
+                  {otherHits.map((t, i) => (
+                    <span key={t.value}>
+                      {i > 0 && ", "}
+                      <button onClick={() => setTab(t.value)} className="font-medium text-green-700 hover:underline dark:text-green-400">
+                        {t.label} ({countOf(t.value)})
+                      </button>
+                    </span>
+                  ))}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="border-t border-black/10 dark:border-white/10">
+              {tabItems.map((item) => (
+                <InboundRow
+                  key={item.id}
+                  item={item}
+                  open={openId === item.id}
+                  onToggle={() => setOpenId(openId === item.id ? null : item.id)}
+                  onFieldSave={handleFieldSave}
+                  onChangeStatus={handleChangeStatus}
+                  onDelete={handleDelete}
+                />
+              ))}
+            </div>
+          )}
+
+          <p className="text-[11px] text-black/50 dark:text-white/50">
+            Click a line to edit it, check it off for quality, or move it to Loading Direct / Arrived. A green bar on the left means quality is done; amber means it is still waiting on QC.
+          </p>
         </div>
-
-        <Summary
-          total={items.length}
-          pending={pending.length}
-          loadingDirect={loadingDirect.length}
-          arrived={arrived.length}
-        />
-
-        <InboundSection
-          status="pending"
-          items={match(pending)}
-          total={pending.length}
-          moveActions={[
-            { label: "→ Loading Direct", status: "loading_direct" },
-            { label: "Mark Arrived", status: "arrived" },
-          ]}
-          adding={addingPending}
-          onAddRow={() => handleAddRow("pending", setAddingPending)}
-          onFieldSave={handleFieldSave}
-          onChangeStatus={handleChangeStatus}
-          onDelete={handleDelete}
-        />
-
-        <InboundSection
-          status="loading_direct"
-          items={match(loadingDirect)}
-          total={loadingDirect.length}
-          moveActions={[
-            { label: "→ Pending", status: "pending" },
-            { label: "Mark Arrived", status: "arrived" },
-          ]}
-          adding={addingLoadingDirect}
-          onAddRow={() =>
-            handleAddRow("loading_direct", setAddingLoadingDirect)
-          }
-          onFieldSave={handleFieldSave}
-          onChangeStatus={handleChangeStatus}
-          onDelete={handleDelete}
-        />
-
-        <InboundSection
-          status="arrived"
-          items={match(arrived)}
-          total={arrived.length}
-          moveActions={[{ label: "← Back to Pending", status: "pending" }]}
-          onFieldSave={handleFieldSave}
-          onChangeStatus={handleChangeStatus}
-          onDelete={handleDelete}
-          collapsible
-        />
       </div>
     </div>
   );
