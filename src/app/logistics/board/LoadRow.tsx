@@ -75,7 +75,7 @@ export default function LoadRow({
 
   const dests = Array.from(new Set(stops.map((s) => cityLabel(s.destination_city, s.destination_state)).filter(Boolean)));
   const dest = dests.length === 0 ? "?" : dests.length === 1 ? dests[0] : `${dests[0]} +${dests.length - 1}`;
-  const picks = (load.source_is_pickup === false ? 0 : 1) + load.load_pickups.length;
+  const picks = load.load_pickups.length;
   const route = `${load.source || "?"} → ${dest}`;
   const routeSub = `${picks} ${picks === 1 ? "pick" : "picks"} · ${stops.length} ${stops.length === 1 ? "drop" : "drops"}`;
 

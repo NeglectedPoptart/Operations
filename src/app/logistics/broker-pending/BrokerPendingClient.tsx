@@ -326,7 +326,6 @@ function LoadTile({ load: l, readOnly, onSign, onMessage }: { load: PortalLoad; 
         <div className="space-y-1">
           <p className="text-xs font-semibold uppercase text-black/50 dark:text-white/50">Pick up</p>
           {l.pickups.length === 0 && <p>{l.source ?? "-"}</p>}
-          {l.source && l.pickups.length > 0 && <p>{l.source}</p>}
           {l.pickups.map((p, i) => (
             <p key={i}>
               <b>PU# {p.puNumber || "-"}</b>

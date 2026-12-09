@@ -72,13 +72,10 @@ function loadFieldsFromForm(formData: FormData) {
   };
 }
 
-// "Buying from vendors" box: the Source City isn't counted as a pickup (migration 176). Kept out of the main
-// insert/update so saving a load never depends on that column existing; turning it on before the migration is
-// run says so, turning it off (the default) is silently skipped.
-async function saveSourceIsPickup(supabase: SupabaseClient, id: string, formData: FormData): Promise<void> {
-  const vendorBuy = formData.get("source_is_pickup") === "1";
-  const { error } = await supabase.from("loads").update({ source_is_pickup: !vendorBuy }).eq("id", id);
-  if (error && vendorBuy) throw new Error("The load was saved, but 'Buying from vendors' needs migration 176 run first.");
+// The Source City is only the lane; the pickups are the load's own list (migration 209 moved the old "source counts as a
+// pickup" loads over). Kept out of the main insert/update so saving a load never depends on that column existing.
+async function saveSourceIsPickup(supabase: SupabaseClient, id: string): Promise<void> {
+  await supabase.from("loads").update({ source_is_pickup: false }).eq("id", id);
 }
 
 // The load form's "Ready to load" box, the "ready ETA" (when it will be ready, if it isn't) and the carrier's ETA to the
@@ -163,11 +160,13 @@ function pickupsFromForm(formData: FormData): PickupInput[] {
     return [];
   }
   if (!Array.isArray(parsed)) return [];
-  return parsed.map((p) => ({
-    pu_number: cleanStr(p?.pu_number),
-    vendor: cleanStr(p?.vendor),
-    location: cleanStr(p?.location),
-  }));
+  return parsed
+    .map((p) => ({
+      pu_number: cleanStr(p?.pu_number),
+      vendor: cleanStr(p?.vendor),
+      location: cleanStr(p?.location),
+    }))
+    .filter((p) => p.pu_number || p.vendor || p.location);
 }
 
 function revalidateAll() {
@@ -291,7 +290,7 @@ export async function createLoad(formData: FormData): Promise<string> {
   // Booked under a carrier: tell them (after the response, so saving isn't slowed by the email).
   if (fields.broker_id) after(() => notifyCarrierNewLoad(data.id));
   revalidateAll();
-  if (formData.get("source_is_pickup") === "1") await saveSourceIsPickup(supabase, data.id, formData);
+  await saveSourceIsPickup(supabase, data.id);
   await saveReadyInfo(supabase, data.id, formData);
   await saveContractInfo(supabase, data.id, formData);
   return data.id;
@@ -319,7 +318,7 @@ export async function updateLoad(id: string, formData: FormData) {
   // Newly On the Road (not just saved again, and not the same email as a brand-new booking): tell the carrier.
   else if (fields.broker_id && fields.status === "on_the_road" && before?.status !== "on_the_road") after(() => notifyCarrierOnTheRoad(id));
   revalidateAll();
-  await saveSourceIsPickup(supabase, id, formData);
+  await saveSourceIsPickup(supabase, id);
   await saveReadyInfo(supabase, id, formData);
   await saveContractInfo(supabase, id, formData);
 }

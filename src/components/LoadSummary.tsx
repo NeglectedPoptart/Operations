@@ -52,8 +52,7 @@ export default function LoadSummary({
   const firstStop = stops[0];
   const multiDrop = stops.length > 1;
   const manyDrops = stops.length > DROP_LIST_COLLAPSE_THRESHOLD;
-  // The Source City counts as the first pickup unless the load is marked as bought entirely from vendors.
-  const totalPicks = (load.source_is_pickup === false ? 0 : 1) + pickups.length;
+  const totalPicks = pickups.length;
 
   return (
     <>

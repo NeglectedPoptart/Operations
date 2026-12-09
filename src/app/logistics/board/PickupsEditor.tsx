@@ -11,9 +11,7 @@ export const emptyPickup: PickupFormState = { pu_number: "", vendor: "", locatio
 const field = "w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black";
 const label = "text-xs font-medium text-black/60 dark:text-white/60";
 
-// The truck's primary pickup is always loads.source (the hub) - this is
-// only for EXTRA pickups on the same truck, so it starts empty rather than
-// with one row like Stops/Drops does.
+// Every load has at least one pickup (loads.source is only the lane), and can have more - same as Stops/Drops.
 export default function PickupsEditor({
   pickups,
   onChange,
@@ -36,9 +34,9 @@ export default function PickupsEditor({
   return (
     <div className="col-span-2 space-y-3 sm:col-span-4">
       <div className="flex items-center justify-between">
-        <label className={label}>Pickups {pickups.length > 0 && <span>({pickups.length})</span>}</label>
+        <label className={label}>Pickups {pickups.length > 1 && <span>({pickups.length})</span>}</label>
         <button type="button" onClick={addPickup} className="text-xs font-medium text-green-600 hover:underline">
-          + Pickup
+          + Add Pickup
         </button>
       </div>
 
@@ -46,13 +44,15 @@ export default function PickupsEditor({
         <div key={i} className="rounded-md border border-black/10 p-3 dark:border-white/10">
           <div className="mb-2 flex items-center justify-between">
             <p className="text-xs font-semibold text-black/50 dark:text-white/50">Pickup {i + 1}</p>
-            <button
-              type="button"
-              onClick={() => removePickup(i)}
-              className="text-xs font-medium text-red-600 hover:underline"
-            >
-              Remove
-            </button>
+            {pickups.length > 1 && (
+              <button
+                type="button"
+                onClick={() => removePickup(i)}
+                className="text-xs font-medium text-red-600 hover:underline"
+              >
+                Remove
+              </button>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>

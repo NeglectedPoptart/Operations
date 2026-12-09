@@ -24,7 +24,7 @@ import { listActiveContracts } from "../contracts/actions";
 import NewContractForm from "../contracts/NewContractForm";
 import LockedCombobox from "@/components/LockedCombobox";
 import { StopPodControls } from "./LoadExtras";
-import PickupsEditor, { type PickupFormState } from "./PickupsEditor";
+import PickupsEditor, { emptyPickup, type PickupFormState } from "./PickupsEditor";
 import StopsEditor, { emptyStop, type StopFormState } from "./StopsEditor";
 
 function stopsFromLoad(load: Load | null): StopFormState[] {
@@ -43,7 +43,7 @@ function stopsFromLoad(load: Load | null): StopFormState[] {
 }
 
 function pickupsFromLoad(load: Load | null): PickupFormState[] {
-  if (!load) return [];
+  if (!load || load.load_pickups.length === 0) return [{ ...emptyPickup }];
   return [...load.load_pickups]
     .sort((a, b) => a.position - b.position)
     .map((p) => ({
@@ -325,20 +325,6 @@ export default function LoadModal({
                 ))}
             </select>
           </div>
-
-          <label className="col-span-2 flex items-start gap-2 text-xs text-black/70 dark:text-white/70 sm:col-span-4">
-            <input
-              type="checkbox"
-              name="source_is_pickup"
-              value="1"
-              defaultChecked={load?.source_is_pickup === false}
-              className="mt-0.5 h-4 w-4"
-            />
-            <span>
-              Buying from vendors - the Source City is only the lane, not a pickup. The tile counts just the pickups below
-              (PU # = the vendor&apos;s pickup number, separate from the order #).
-            </span>
-          </label>
 
           <div className="col-span-2 space-y-2 rounded-md border border-blue-300 bg-blue-50/50 p-3 dark:border-blue-800 dark:bg-blue-900/10 sm:col-span-4">
             <input type="hidden" name="contract_present" value="1" />

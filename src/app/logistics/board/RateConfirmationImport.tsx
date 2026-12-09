@@ -8,7 +8,7 @@ import { formatMilitaryInput } from "@/lib/dates";
 import { LOAD_STATUSES, type Broker, type LoadContract, type LoadStatus } from "@/lib/types";
 import { listActiveContracts } from "../contracts/actions";
 import NewContractForm from "../contracts/NewContractForm";
-import PickupsEditor, { type PickupFormState } from "./PickupsEditor";
+import PickupsEditor, { emptyPickup, type PickupFormState } from "./PickupsEditor";
 import { createClient } from "@/lib/supabase/client";
 import {
   createBroker,
@@ -73,7 +73,6 @@ interface LoadDraft {
   notes: string;
   // Same options as Add Load: its status, buying from vendors (the source isn't a pickup) and extra pickups.
   status: LoadStatus;
-  vendorBuy: boolean;
   pickups: PickupFormState[];
   // The rest of the Edit Load options: ready / ETAs, contract truck, delivery ETA note and the Delivery BOL.
   ready: boolean;
@@ -180,8 +179,7 @@ export default function RateConfirmationImport({
       rate: parsed.rate !== null ? String(parsed.rate) : "",
       notes: parsed.notes ?? "",
       status: "pending_to_load",
-      vendorBuy: false,
-      pickups: [],
+      pickups: [{ ...emptyPickup }],
       ready: false,
       readyEta: "",
       pickupEta: "",
@@ -368,7 +366,6 @@ export default function RateConfirmationImport({
     formData.set("source", draft.source);
     formData.set("status", draft.status);
     formData.set("pickups_json", JSON.stringify(draft.pickups));
-    if (draft.vendorBuy) formData.set("source_is_pickup", "1");
     formData.set("rate", draft.rate);
     formData.set("broker_id", brokerId);
     formData.set("notes", draft.notes);
@@ -621,10 +618,6 @@ export default function RateConfirmationImport({
                       </select>
                     </div>
                   </div>
-                  <label className="flex items-start gap-2 text-xs text-black/70 dark:text-white/70">
-                    <input type="checkbox" checked={draft.vendorBuy} onChange={(e) => updateDraft(draft.id, { vendorBuy: e.target.checked })} className="mt-0.5 h-4 w-4" />
-                    <span>Buying from vendors - the Source City is only the lane, not a pickup. The tile counts just the pickups below.</span>
-                  </label>
                   <div className="space-y-2 rounded-md border border-blue-300 bg-blue-50/50 p-3 dark:border-blue-800 dark:bg-blue-900/10">
                     <label className="flex items-center gap-2 text-sm font-medium">
                       <input

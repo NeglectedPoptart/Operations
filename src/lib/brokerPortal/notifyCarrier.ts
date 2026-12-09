@@ -69,6 +69,13 @@ async function send(c: CarrierLoad, subject: string, lines: string[]): Promise<v
   await sendEmail({ to: c.to, cc: carrierCc(c.to), subject, body });
 }
 
+// The load's pickups as short labels (PU # - vendor - location); the Source City is only the lane, so it is the fallback
+// when no pickup has been filled in.
+function pickupLabels(pickups: Row[], source: string | null): string[] {
+  const labels = pickups.map((p) => [p.pu_number ? `PU# ${p.pu_number}` : null, p.vendor, p.location].filter(Boolean).join(" - ")).filter(Boolean);
+  return labels.length > 0 ? labels : source ? [source] : [];
+}
+
 // A load was booked under this carrier (created with them, or reassigned to them).
 export async function notifyCarrierNewLoad(loadId: string): Promise<void> {
   try {
@@ -76,7 +83,7 @@ export async function notifyCarrierNewLoad(loadId: string): Promise<void> {
     const c = await carrierLoad(loadId);
     if (!c) return;
     const l = c.load;
-    const pickup = [l.source as string | null, ...c.pickups.map((p) => [p.vendor, p.location].filter(Boolean).join(" - ") || null)].filter(Boolean);
+    const pickup = pickupLabels(c.pickups, l.source as string | null);
     const lines = [
       "We've booked a new load with you.",
       "",
@@ -100,7 +107,7 @@ export async function notifyCarrierLoadReady(loadId: string): Promise<void> {
     const c = await carrierLoad(loadId);
     if (!c || c.load.status !== "pending_to_load" || !c.load.ready_to_load) return;
     const l = c.load;
-    const pickup = [l.source as string | null, ...c.pickups.map((p) => [p.vendor, p.location].filter(Boolean).join(" - ") || null)].filter(Boolean);
+    const pickup = pickupLabels(c.pickups, l.source as string | null);
     const lines = [
       `Your load ${c.ref} is ready to load.`,
       "",
