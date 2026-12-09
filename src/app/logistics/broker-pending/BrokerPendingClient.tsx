@@ -354,6 +354,13 @@ function LoadTile({ load: l, readOnly, onSign, onMessage }: { load: PortalLoad; 
         </div>
       </div>
 
+      {l.notes && (
+        <div className="rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-sm text-sky-950 dark:border-sky-700 dark:bg-sky-900/20 dark:text-sky-100">
+          <p className="text-xs font-semibold uppercase text-sky-800 dark:text-sky-300">Notes from Harvest Best</p>
+          <p className="whitespace-pre-wrap">{l.notes}</p>
+        </div>
+      )}
+
       {l.status === "complete" && tasks.length > 0 && (
         <p className="rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
           Harvest Best has marked this load delivered, but it is still waiting on you: {tasks.join(" and ").toLowerCase()}.

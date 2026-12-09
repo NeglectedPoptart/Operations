@@ -90,6 +90,7 @@ export async function loadPortalLoads(admin: SupabaseClient, brokerId: string): 
       status: l.status as PortalLoad["status"],
       loadingDate: (l.loading_date as string | null) ?? null,
       source: (l.source as string | null) ?? null,
+      notes: ((l.notes as string | null) ?? "").trim() || null,
       ready: Boolean(l.ready_to_load),
       rate: l.rate === null || l.rate === undefined ? null : Number(l.rate),
       rateConSent: Boolean(l.rate_con_sent),

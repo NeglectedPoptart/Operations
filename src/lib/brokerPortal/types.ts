@@ -1,5 +1,5 @@
 // What the Broker Pending List shows for one load. Built on the server from the carrier's own loads
-// only; internal fields (notes, claims, charges staff added) are never included.
+// only; internal fields (claims, charges staff added) are never included. The load's Notes are shown to the carrier.
 
 export interface PortalDoc {
   id: string;
@@ -47,6 +47,8 @@ export interface PortalLoad {
   status: "pending_to_load" | "on_the_road" | "complete";
   loadingDate: string | null;
   source: string | null;
+  // The Notes box on the load - Harvest Best's instructions / details for the carrier.
+  notes: string | null;
   ready: boolean;
   rate: number | null;
   rateConSent: boolean;
