@@ -42,10 +42,10 @@ const OWN_MAIL = /\[HOPS-[0-9A-F]{6}\]|^\s*(re|fw|fwd)\s*:\s*(new load booked|or
 // Carriers whose PDF is a single invoice, not a statement of many. It adds a line, and doesn't count as a statement check.
 // The subject HOPS puts on its own statement requests and reminders ("Statement request - DSV Logistics LLC - 12/7/2026").
 const STATEMENT_REQUEST_SUBJECT = /statement request\s*-/i;
-const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "RAPIDO", "ROCA", "RWB"]);
+const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "FREIGHTUP", "RAPIDO", "ROCA", "RWB"]);
 // A scanned proof-of-delivery file sent along with an invoice ("POD_Invoice_AF271B.pdf"): no text to read, not a statement.
 const POD_FILE = /(^|[^a-z])pod([^a-z]|$)|camscanner/i;
-const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Griffith, Jear, Jerue, PGTrans, Primary Freight, Profreight, Rapido y Furioso (statements and invoices), Ro-Ca (invoices, typed or scanned), RWB and Vita Transport";
+const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Freightup (statements and invoices), Griffith, Jear, Jerue, PGTrans, Primary Freight, Profreight, Rapido y Furioso (statements and invoices), Ro-Ca (invoices, typed or scanned), RWB and Vita Transport";
 
 // ---- reading the files -----------------------------------------------------------------------------
 
@@ -322,7 +322,7 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
     const names = (brokers ?? []) as { id: string; name: string }[];
     const exact = names.find((b) => String(b.name).trim().toLowerCase() === carrier.toLowerCase());
     const starts = names.filter((b) => String(b.name).trim().toLowerCase().startsWith(carrier.toLowerCase()));
-    // Or a broker row under another name for the same carrier (Primary Freight's can be "FreightUp").
+    // Or a broker row under another name for the same carrier.
     const aliased = names.filter((b) => carrierKeyForBrokerName(String(b.name)) === carrier);
     const broker = exact ?? (starts.length === 1 ? starts[0] : aliased.length === 1 ? aliased[0] : undefined);
     if (!broker) {

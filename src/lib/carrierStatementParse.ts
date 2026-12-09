@@ -466,6 +466,7 @@ export function parseAlimatInvoicePdfText(text: string): ParseResult {
 // Whether a PDF from a carrier that sends single invoices is a STATEMENT (many invoices, counts as checking the carrier)
 // rather than one invoice.
 export function isCarrierStatementPdf(carrier: string, text: string): boolean {
+  if (carrier === "FREIGHTUP") return isFreightupStatementText(text);
   if (carrier === "RAPIDO") return isRapidoStatementText(text);
   if (carrier === "AFNIN") return isAfninStatementText(text);
   // AMP's statement is its QuickBooks "A/R Aging QuickZoom" report.
@@ -485,6 +486,34 @@ export function parseAlimatPdfText(text: string): ParseResult {
     return { rows: [], error: "Couldn't find any invoice rows in this Ali-Mat statement or invoice - make sure it is the carrier's statement or invoice PDF." };
   }
   return { rows };
+}
+
+// Freightup Logistics Inc (QuickBooks): its statement lists "DATE  Invoice #4304  AMOUNT  BALANCE  View and pay" per line,
+//   11/25/2026 Invoice #4304 4,550.00 4,550.00 View and pay
+// and its invoice PDF is one labelled page: "INVOICE 4355 / DATE 12/01/2026 / ... / BALANCE DUE $2,050.00".
+// Amount is the invoiced amount (not the running balance). A credit memo line is kept as a negative amount.
+const FREIGHTUP_STATEMENT_ROW = /^(\d{1,2}\/\d{1,2}\/\d{4})\s+(Invoice|Credit Memo)\s*#\s*(\S+)\s+(-?\$?\s?[\d,]+\.\d{2})\s+-?\$?\s?[\d,]+\.\d{2}(?:\s|$)/i;
+export function isFreightupStatementText(text: string): boolean {
+  return text.split(/\r?\n/).some((l) => FREIGHTUP_STATEMENT_ROW.test(l.trim()));
+}
+
+export function parseFreightupPdfText(text: string): ParseResult {
+  if (isFreightupStatementText(text)) {
+    const rows: ParsedInvoiceRow[] = [];
+    for (const raw of text.split(/\r?\n/)) {
+      const m = raw.trim().match(FREIGHTUP_STATEMENT_ROW);
+      if (!m) continue;
+      let amount = parseMoney(m[4].replace(/[\s$]/g, ""));
+      if (amount !== null && /credit/i.test(m[2]) && amount > 0) amount = -amount;
+      rows.push({ invoice_no: m[3], invoice_date: parseUsDateToIso(m[1]), customer_po: "", amount });
+    }
+    return { rows };
+  }
+  const invoiceNo = text.match(/^INVOICE[ \t]+(\w+)/im)?.[1];
+  const invoiceDate = text.match(/^DATE[ \t]+(\d{1,2}\/\d{1,2}\/\d{4})/im)?.[1];
+  const amount = text.match(/BALANCE DUE[ \t]+\$?\s*([\d,]+\.\d{2})/i)?.[1];
+  if (!invoiceNo || amount === undefined) return { rows: [], error: "Couldn't find an invoice number and Balance Due in this Freightup invoice." };
+  return { rows: [{ invoice_no: invoiceNo, invoice_date: invoiceDate ? parseUsDateToIso(invoiceDate) : null, customer_po: "", amount: parseMoney(amount) }] };
 }
 
 // The STATEMENT PDF carriers billing through the same freight-billing system send (RWB Trucking, Primary Freight):
@@ -705,6 +734,7 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
   ["ALIMAT", parseAlimatPdfText],
   ["AMP", parseAmpPdfText],
   ["DSV Logistics LLC", parseDsvPdfText],
+  ["FREIGHTUP", parseFreightupPdfText],
   ["GRIFFITH", parseGriffithPdfText],
   ["JEAR", parseJearPastedTable],
   ["JERUE", parseJeruePdfText],
@@ -715,13 +745,13 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
   ["U&P", parseUpPdfText],
   // Matched to the broker whose name starts with "RWB" (its full name is "RWB Trucking, LLC./Wintrust Bank").
   ["RWB", parseFreightBillingPdfText],
-  // Primary Freight, LLC (its broker row can be named Primary Freight or FreightUp - see carrierKeyForBrokerName).
+  // Primary Freight, LLC (a different carrier from Freightup Logistics Inc).
   ["PRIMARY FREIGHT", parseFreightBillingPdfText],
   ["VITA", parseVitaStatementPdfText],
 ]);
 
 // Only these carriers send an actual PDF - Jear's is an emailed Excel table and PGTrans's is a spreadsheet export.
-export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "GRIFFITH", "JERUE", "PRIMARY FREIGHT", "PROFREIGHT", "RAPIDO", "ROCA", "RWB", "U&P", "VITA"]);
+export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "FREIGHTUP", "GRIFFITH", "JERUE", "PRIMARY FREIGHT", "PROFREIGHT", "RAPIDO", "ROCA", "RWB", "U&P", "VITA"]);
 
 // Jear also sends a separate weekly CSV export ("Weekly SOA") with its own due-date-to-invoice-date terms.
 export const CSV_CARRIERS = new Map<string, StatementParser>([["JEAR", parseJearStatementCsv]]);
@@ -737,7 +767,8 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
   ["JEAR", /(?<![a-z])jear(?![a-z])/i],
   ["JERUE", /jerue/i],
   ["PGTRANS", /pg[\s_-]?trans/i],
-  ["PRIMARY FREIGHT", /primary[\s_-]?freight|freight[\s_-]?up/i],
+  ["FREIGHTUP", /freight[\s_-]?up/i],
+  ["PRIMARY FREIGHT", /primary[\s_-]?freight/i],
   ["PROFREIGHT", /pro[\s_-]?freight/i],
   ["RAPIDO", /rapido/i],
   ["ROCA", ROCA_NAME],
@@ -755,7 +786,7 @@ const BROKER_NAME_ALIASES: [string, RegExp][] = [
   ["AMP", /^a\.?\s?m\.?\s?p\.?(?![a-z])/i],
   ["RAPIDO", /^rapido/i],
   ["ROCA", /^ro[\s._-]?ca(?![a-z])/i],
-  ["PRIMARY FREIGHT", /^primary|freight[\s_-]?up/i],
+  ["PRIMARY FREIGHT", /^primary/i],
   ["U&P", /^u\s?(?:&|and)\s?p(?![a-z])/i],
 ];
 
