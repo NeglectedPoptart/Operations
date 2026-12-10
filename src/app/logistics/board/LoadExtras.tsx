@@ -6,7 +6,7 @@ import { formatDate } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/client";
 import { CHARGE_KINDS, payerSummary, payerTone, type LoadCharge } from "@/lib/loadCharges";
 import type { Load, LoadStop } from "@/lib/types";
-import { addLoadCharge, deleteLoadCharge, markStopDelivered, recordLoadPod, recordStopPod, cancelLoad, requestCarrierUpdate, sendCustomerDeliveredNotice, sendCustomerUpdate, setLoadClaim } from "./actions";
+import { addLoadCharge, deleteLoadCharge, markStopDelivered, recordLoadPod, recordStopPod, cancelLoad, requestCarrierUpdate, sendCustomerDeliveredNotice, previewCustomerUpdate, sendCustomerUpdate, setLoadClaim } from "./actions";
 import ChargePayerPicker, { emptyPayer } from "./ChargePayerPicker";
 import { RejectionPanel } from "./RejectionPanel";
 
@@ -73,38 +73,106 @@ export function RequestUpdateButton({ load, className = smallBtn }: { load: Load
   );
 }
 
-// "Update customer" on an On the Road load: emails the customer(s) the carrier's latest ETA, right now.
+// "Update customer" on an On the Road load: opens the email(s) the customer(s) would get - To, CC, subject and
+// message, all editable - and Send emails them right now. No agent approval needed.
+type CustomerDraft = { customer: string; to: string[]; cc: string[]; subject: string; body: string };
+
 export function SendCustomerUpdateButton({ load, className = smallBtn }: { load: Load; className?: string }) {
-  const confirm = useConfirm();
-  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [state, setState] = useState<"idle" | "loading" | "sent">("idle");
+  const [drafts, setDrafts] = useState<CustomerDraft[] | null>(null);
+  const [sending, setSending] = useState(false);
+
+  async function openPreview() {
+    setState("loading");
+    try {
+      const r = await previewCustomerUpdate(load.id);
+      if ("error" in r) {
+        alert(r.error);
+        setState("idle");
+        return;
+      }
+      setDrafts(r.drafts);
+      setState("idle");
+    } catch {
+      alert("Couldn't prepare the email - try again.");
+      setState("idle");
+    }
+  }
+
+  function edit(i: number, patch: Partial<CustomerDraft>) {
+    setDrafts((prev) => (prev ? prev.map((d, j) => (j === i ? { ...d, ...patch } : d)) : prev));
+  }
+  const list = (s: string) => s.split(/[;,\s]+/).filter(Boolean);
 
   async function send() {
-    if (!(await confirm("Email the customer the latest ETA on this load?"))) return;
-    setState("sending");
+    if (!drafts) return;
+    setSending(true);
     try {
-      const result = await sendCustomerUpdate(load.id);
-      if ("error" in result) {
-        alert(result.error);
-        setState("idle");
+      const r = await sendCustomerUpdate(load.id, drafts);
+      if ("error" in r) {
+        alert(r.error);
       } else {
+        setDrafts(null);
         setState("sent");
         setTimeout(() => setState("idle"), 8000);
       }
     } catch {
       alert("Couldn't send the email - try again.");
-      setState("idle");
+    } finally {
+      setSending(false);
     }
   }
 
+  const box = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
   return (
-    <button
-      onClick={() => void send()}
-      disabled={state === "sending"}
-      title="Email the customer the carrier's latest ETA on this load"
-      className={`${className} ${state === "sent" ? "!border-green-600 !text-green-700" : ""}`}
-    >
-      {state === "sending" ? "Sending..." : state === "sent" ? "✓ Customer updated" : "✉ Update customer"}
-    </button>
+    <>
+      <button
+        onClick={() => void openPreview()}
+        disabled={state === "loading"}
+        title="Preview and send the customer the carrier's latest ETA on this load"
+        className={`${className} ${state === "sent" ? "!border-green-600 !text-green-700" : ""}`}
+      >
+        {state === "loading" ? "Preparing..." : state === "sent" ? "✓ Customer updated" : "✉ Update customer"}
+      </button>
+      {drafts && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => !sending && setDrafts(null)}>
+          <div className="max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-lg border border-white/15 bg-[#1f2329] p-4 text-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <p className="text-base font-semibold">Update customer - preview</p>
+            {drafts.map((d, i) => (
+              <div key={i} className="space-y-2 rounded-md border border-white/15 p-3">
+                {drafts.length > 1 && <p className="text-xs font-semibold text-white/60">{d.customer}</p>}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="text-xs text-white/60">To</label>
+                    <input value={d.to.join(", ")} onChange={(e) => edit(i, { to: list(e.target.value) })} className={box} />
+                  </div>
+                  <div>
+                    <label className="text-xs text-white/60">CC</label>
+                    <input value={d.cc.join(", ")} onChange={(e) => edit(i, { cc: list(e.target.value) })} className={box} />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs text-white/60">Subject</label>
+                  <input value={d.subject} onChange={(e) => edit(i, { subject: e.target.value })} className={box} />
+                </div>
+                <div>
+                  <label className="text-xs text-white/60">Message</label>
+                  <textarea value={d.body} onChange={(e) => edit(i, { body: e.target.value })} rows={11} className={`${box} font-mono`} />
+                </div>
+              </div>
+            ))}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setDrafts(null)} disabled={sending} className="rounded-md px-3 py-1.5 text-sm text-white/70 hover:bg-white/10">
+                Cancel
+              </button>
+              <button onClick={() => void send()} disabled={sending} className="rounded-md bg-green-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50">
+                {sending ? "Sending..." : drafts.length > 1 ? `Send ${drafts.length} emails` : "Send"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 

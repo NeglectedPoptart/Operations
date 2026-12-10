@@ -9,7 +9,7 @@ import { notifyCarrierCharge, notifyCarrierLoadReady, notifyCarrierNewLoad, noti
 import { extractText, getDocumentProxy } from "unpdf";
 import zipcodes from "zipcodes";
 import { createClient } from "@/lib/supabase/server";
-import { requestLoadUpdate, sendCustomerEtaUpdate, sendDeliveredNotice, serviceClient, triggerCustomerDelivered } from "@/lib/agents/run";
+import { draftCustomerEtaUpdate, requestLoadUpdate, sendCustomerEtaUpdate, type CustomerEtaDraft, sendDeliveredNotice, serviceClient, triggerCustomerDelivered } from "@/lib/agents/run";
 import { personName } from "@/lib/displayName";
 import { ensureCustomers } from "@/lib/customers";
 import { isChargeCause } from "@/lib/loadCharges";
@@ -686,15 +686,29 @@ export async function requestCarrierUpdate(loadId: string): Promise<{ sent: stri
   }
 }
 
-// Emails the customer(s) on an On the Road load the carrier's latest ETA, now.
-export async function sendCustomerUpdate(loadId: string): Promise<{ sent: string } | { error: string }> {
+// The customer ETA email(s) for an On the Road load, for the preview window (nothing is sent).
+export async function previewCustomerUpdate(loadId: string): Promise<{ drafts: CustomerEtaDraft[] } | { error: string }> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { error: "Not signed in." };
   try {
-    const result = await sendCustomerEtaUpdate(supabase, loadId);
+    return await draftCustomerEtaUpdate(supabase, loadId);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Couldn't prepare the email." };
+  }
+}
+
+// Sends the previewed (and possibly edited) customer ETA email(s) now.
+export async function sendCustomerUpdate(loadId: string, drafts: CustomerEtaDraft[]): Promise<{ sent: string } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  try {
+    const result = await sendCustomerEtaUpdate(supabase, loadId, drafts);
     if ("error" in result) return result;
     revalidateAll();
     return { sent: `Update sent to ${result.sentTo.join(", ")}.` };

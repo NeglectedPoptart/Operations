@@ -787,17 +787,18 @@ export async function sendDeliveredNotice(
   return { sentTo };
 }
 
-// A person clicking "Update customer" on an On the Road load: emails the customer(s) on it the
-// carrier's latest ETA now, the same email the Customer ETA agent sends. The click is the approval,
-// so it goes straight out (no draft), and it works as a resend even if nothing changed.
-export async function sendCustomerEtaUpdate(
-  db: SupabaseClient,
-  loadId: string,
-): Promise<{ sentTo: string[] } | { error: string }> {
-  if (!graphConfigured()) return { error: "Outlook isn't connected yet, so HOPS can't send email." };
-  const { data: agent } = await db.from("agents").select("*").eq("key", "customer_eta").maybeSingle<Agent>();
-  if (!agent) return { error: "The Customer ETA agent isn't set up yet (HOPS Agents)." };
+// A person clicking "Update customer" on an On the Road load: the customer(s) on it get the carrier's latest ETA,
+// the same email the Customer ETA agent sends. The person first sees each email (draftCustomerEtaUpdate), can edit
+// it, and clicking Send (sendCustomerEtaUpdate) is the approval - it goes straight out, no agent draft to approve.
+export interface CustomerEtaDraft {
+  customer: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+}
 
+export async function draftCustomerEtaUpdate(db: SupabaseClient, loadId: string): Promise<{ drafts: CustomerEtaDraft[] } | { error: string }> {
   const { data: load, error } = await db.from("loads").select("*, load_stops(*)").eq("id", loadId).maybeSingle();
   if (error) return { error: error.message };
   if (!load) return { error: "Load not found." };
@@ -805,7 +806,7 @@ export async function sendCustomerEtaUpdate(
   if (!((load as Load).eta_note ?? "").trim()) return { error: "There is no carrier ETA on this load yet - ask the truck for an update first." };
 
   const { data: customerRows, error: customerError } = await db.from("customers").select("name, name_key, to_emails, cc_emails");
-  if (customerError) return { error: "Customer emails aren't set up yet (run migration 214)." };
+  if (customerError) return { error: "Customers aren't set up yet (run migration 214)." };
   const emailsByKey = new Map((customerRows ?? []).map((c) => [c.name_key as string, c]));
 
   const groups = new Map<string, { name: string; stops: NonNullable<Load["load_stops"]> }>();
@@ -818,15 +819,38 @@ export async function sendCustomerEtaUpdate(
   }
   if (groups.size === 0) return { error: "This load has no customer on it." };
   const noEmail = [...groups].filter(([key]) => splitEmails(emailsByKey.get(key)?.to_emails as string | null | undefined).length === 0).map(([, g]) => g.name);
-  if (noEmail.length > 0) return { error: `No ETA email address on file for ${noEmail.join(", ")}. Add them under HOPS Agents > Customer emails.` };
+  if (noEmail.length > 0) return { error: `No ETA email address on file for ${noEmail.join(", ")}. Add it under Database > Customers.` };
 
-  const sentTo: string[] = [];
+  const drafts: CustomerEtaDraft[] = [];
   for (const [key, group] of groups) {
     const row = emailsByKey.get(key);
-    const to = splitEmails(row?.to_emails as string | null | undefined);
-    const cc = splitEmails(row?.cc_emails as string | null | undefined);
     const email = customerEtaEmail(group.stops.map((s) => customerStopBlock(load as Load, s)));
-    const thread = await createThread(db, agent, { tag: newTag(), recordIds: [loadId], to, cc, ...email });
+    drafts.push({
+      customer: group.name,
+      to: splitEmails(row?.to_emails as string | null | undefined),
+      cc: splitEmails(row?.cc_emails as string | null | undefined),
+      ...email,
+    });
+  }
+  return { drafts };
+}
+
+export async function sendCustomerEtaUpdate(
+  db: SupabaseClient,
+  loadId: string,
+  drafts: CustomerEtaDraft[],
+): Promise<{ sentTo: string[] } | { error: string }> {
+  if (!graphConfigured()) return { error: "Outlook isn't connected yet, so HOPS can't send email." };
+  const { data: agent } = await db.from("agents").select("*").eq("key", "customer_eta").maybeSingle<Agent>();
+  if (!agent) return { error: "The Customer ETA agent isn't set up yet (HOPS Agents)." };
+  if (drafts.length === 0) return { error: "Nothing to send." };
+
+  const sentTo: string[] = [];
+  for (const d of drafts) {
+    const to = d.to.map((x) => x.trim()).filter(Boolean);
+    if (to.length === 0) return { error: `${d.customer}: add an email address to send to.` };
+    if (!d.subject.trim() || !d.body.trim()) return { error: `${d.customer}: the subject and message can't be empty.` };
+    const thread = await createThread(db, agent, { tag: newTag(), recordIds: [loadId], to, cc: d.cc.map((x) => x.trim()).filter(Boolean), subject: d.subject.trim(), body: d.body });
     await sendThread(db, thread.id);
     const { data: after } = await db.from("agent_threads").select("status, error").eq("id", thread.id).single();
     if (after?.status !== "sent") return { error: after?.error ?? "The email could not be sent." };
