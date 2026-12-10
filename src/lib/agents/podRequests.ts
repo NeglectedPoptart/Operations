@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { stopClient } from "@/lib/stopClient";
 import { APP_TIMEZONE, todayISO } from "../dates";
 import { appBaseUrl } from "../carrierRates/token";
 import { awayEmails } from "../mail/away";
@@ -48,7 +49,7 @@ function loadLines(load: Row, n: number): string[] {
   const pos = stops.map((s) => s.po_number).filter(Boolean);
   const head = `${n}) ${orders.join(", ") || "Load"}${pos.length ? ` (PO ${pos.join(", ")})` : ""}${load.loading_date ? ` - loaded ${shortDate(load.loading_date)}` : ""}`;
   const drops = stops.map((s) => {
-    const where = [s.client_name, [s.destination_city, s.destination_state].filter(Boolean).join(", ")].filter(Boolean).join(" - ");
+    const where = [stopClient(s), [s.destination_city, s.destination_state].filter(Boolean).join(", ")].filter(Boolean).join(" - ");
     const when = shortDate(s.delivery_date);
     return where ? `     Delivered to: ${where}${when ? ` (${when})` : ""}` : "";
   });
@@ -100,7 +101,7 @@ export async function runPodRequests(db: SupabaseClient, agent: Agent, ctx: PodR
   // Marked delivered, waiting on the POD. A POD the carrier already uploaded (waiting on our review) isn't missing.
   const { data: loads, error } = await db
     .from("loads")
-    .select("id, broker_id, loading_date, pod_pending, pod_submitted_at, brokers(name, followup_email), load_stops(position, order_number, po_number, client_name, destination_city, destination_state, delivery_date)")
+    .select("id, broker_id, loading_date, pod_pending, pod_submitted_at, brokers(name, followup_email), load_stops(position, order_number, po_number, client_name, deliver_to, destination_city, destination_state, delivery_date)")
     .eq("status", "on_the_road")
     .eq("pod_pending", true)
     .is("pod_submitted_at", null)

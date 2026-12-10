@@ -451,9 +451,9 @@ async function runCustomerEta(db: SupabaseClient, agent: Agent, force: boolean, 
   const slot = force || triggerLoadIds ? null : currentSlot(new Date(), openAllDay(agent.config));
   if (!force && !triggerLoadIds && !slot) return 0;
 
-  const { data: customerRows, error: customerError } = await db.from("customer_emails").select("name, name_key, to_emails, cc_emails");
+  const { data: customerRows, error: customerError } = await db.from("customers").select("name, name_key, to_emails, cc_emails");
   if (customerError) {
-    const why = "Customer emails aren't set up yet (run migration 160).";
+    const why = "Customer emails aren't set up yet (run migration 214).";
     if (force) notes.push(why);
     await logEvent(db, agent.id, "skipped", why);
     return 0;
@@ -658,7 +658,7 @@ async function runCustomerDelivered(
   if (heldLoads.size > 0) opts.notes?.push(`Delivered email held for load ${[...heldLoads].join(", ")}: it has several customers and the POD isn't tied to a drop yet (Edit load > Proof of Delivery).`);
   if (byCustomer.size === 0) return 0;
 
-  const { data: customerRows, error: customerError } = await db.from("customer_emails").select("name_key, to_emails, cc_emails");
+  const { data: customerRows, error: customerError } = await db.from("customers").select("name_key, to_emails, cc_emails");
   if (customerError) return 0;
   const emailsByKey = new Map((customerRows ?? []).map((c) => [c.name_key as string, c]));
 
@@ -734,7 +734,7 @@ export async function sendDeliveredNotice(
   const docs = ((docRows ?? []) as NoticeDoc[]).filter((d) => d.review_status !== "rejected");
   if (docs.length === 0) return { error: "This load has no POD yet - attach one first." };
 
-  const { data: customerRows } = await db.from("customer_emails").select("name_key, to_emails, cc_emails");
+  const { data: customerRows } = await db.from("customers").select("name_key, to_emails, cc_emails");
   const emailsByKey = new Map((customerRows ?? []).map((c) => [c.name_key as string, c]));
 
   type Group = { name: string; stops: DeliveredStopInfo[]; docs: Map<string, NoticeDoc> };
@@ -804,8 +804,8 @@ export async function sendCustomerEtaUpdate(
   if (load.status !== "on_the_road") return { error: "Only loads that are On the Road can be sent a customer update." };
   if (!((load as Load).eta_note ?? "").trim()) return { error: "There is no carrier ETA on this load yet - ask the truck for an update first." };
 
-  const { data: customerRows, error: customerError } = await db.from("customer_emails").select("name, name_key, to_emails, cc_emails");
-  if (customerError) return { error: "Customer emails aren't set up yet (run migration 160)." };
+  const { data: customerRows, error: customerError } = await db.from("customers").select("name, name_key, to_emails, cc_emails");
+  if (customerError) return { error: "Customer emails aren't set up yet (run migration 214)." };
   const emailsByKey = new Map((customerRows ?? []).map((c) => [c.name_key as string, c]));
 
   const groups = new Map<string, { name: string; stops: NonNullable<Load["load_stops"]> }>();

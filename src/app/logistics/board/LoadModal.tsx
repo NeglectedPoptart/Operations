@@ -25,6 +25,7 @@ import NewContractForm from "../contracts/NewContractForm";
 import LockedCombobox from "@/components/LockedCombobox";
 import { StopPodControls } from "./LoadExtras";
 import PickupsEditor, { emptyPickup, type PickupFormState } from "./PickupsEditor";
+import { isHbwName, useCustomers } from "./CustomerFields";
 import StopsEditor, { emptyStop, type StopFormState } from "./StopsEditor";
 
 function stopsFromLoad(load: Load | null): StopFormState[] {
@@ -35,6 +36,7 @@ function stopsFromLoad(load: Load | null): StopFormState[] {
       order_number: s.order_number ?? "",
       po_number: s.po_number ?? "",
       client_name: s.client_name ?? "",
+      deliver_to: s.deliver_to ?? "",
       destination: [s.destination_city, s.destination_state].filter(Boolean).join(", "),
       delivery_date: s.delivery_date ?? "",
       delivery_time: s.delivery_time ?? "",
@@ -71,6 +73,7 @@ export default function LoadModal({
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [stops, setStops] = useState<StopFormState[]>(() => stopsFromLoad(load));
+  const customerList = useCustomers();
   const [pickups, setPickups] = useState<PickupFormState[]>(() => pickupsFromLoad(load));
   const [source, setSource] = useState(load?.source ?? "");
   // Contract truck: picking a contract fills the price and locks it.
@@ -98,7 +101,7 @@ export default function LoadModal({
   const podStopId = !multiDrop ? "" : (podStopChoice ?? defaultPodStop?.id ?? "");
   const dropLabel = (i: number) => {
     const st = stopsSorted[i];
-    return `Drop ${i + 1}: ${st.client_name || "(no client)"}${st.order_number ? ` #${st.order_number}` : st.po_number ? ` PO ${st.po_number}` : ""}`;
+    return `Drop ${i + 1}: ${st.deliver_to || st.client_name || "(no client)"}${st.order_number ? ` #${st.order_number}` : st.po_number ? ` PO ${st.po_number}` : ""}`;
   };
   const rateConDocs = allDocs.filter((d) => d.kind === "ratecon" || d.kind === "ratecon_signed");
   const [rateConBusy, setRateConBusy] = useState(false);
@@ -220,6 +223,11 @@ export default function LoadModal({
     setError(null);
     if (isContract && !contractId) {
       setError("Pick which contract this load is on (or uncheck Contract truck).");
+      return;
+    }
+    const missingDeliverTo = stops.findIndex((s) => isHbwName(s.client_name, customerList) && !s.deliver_to.trim());
+    if (missingDeliverTo >= 0) {
+      setError(`Drop ${missingDeliverTo + 1} is HBW - enter who HBW is selling to (Delivering to).`);
       return;
     }
     const stopsForSave = stops.map(({ destination, ...rest }) => {

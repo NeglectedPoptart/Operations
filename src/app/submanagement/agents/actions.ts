@@ -154,7 +154,7 @@ export async function saveCustomerEmail(name: string, toEmails: string, ccEmails
   const supabase = await ownerClient();
   const key = customerKey(name);
   if (!key) throw new Error("Customer name is missing.");
-  const { error } = await supabase.from("customer_emails").upsert(
+  const { error } = await supabase.from("customers").upsert(
     { name, name_key: key, to_emails: toEmails.trim() || null, cc_emails: ccEmails.trim() || null, updated_at: new Date().toISOString() },
     { onConflict: "name_key" },
   );

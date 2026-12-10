@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { stopClient } from "@/lib/stopClient";
 import type { PortalCharge, PortalDoc, PortalLoad, PortalPod } from "./types";
 
 interface DocRow {
@@ -98,7 +99,7 @@ export async function loadPortalLoads(admin: SupabaseClient, brokerId: string): 
       stops: stops.map((s) => ({
         orderNumber: (s.order_number as string | null) ?? null,
         poNumber: (s.po_number as string | null) ?? null,
-        client: (s.client_name as string | null) ?? null,
+        client: stopClient(s as { client_name?: string | null; deliver_to?: string | null }) || null,
         destination: [s.destination_city, s.destination_state].filter(Boolean).join(", "),
         deliveryDate: (s.delivery_date as string | null) ?? null,
         deliveryTime: (s.delivery_time as string | null) ?? null,

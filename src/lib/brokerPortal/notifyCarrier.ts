@@ -1,4 +1,5 @@
 import { graphConfigured, sendEmail } from "@/lib/agents/graph";
+import { stopClient } from "@/lib/stopClient";
 import { carrierCc } from "@/lib/carrierCc";
 import { appBaseUrl } from "@/lib/carrierRates/token";
 import { adminClient } from "@/lib/supabase/admin";
@@ -60,7 +61,7 @@ function dropLines(stops: Row[]): string[] {
     const where = [s.destination_city, s.destination_state].filter(Boolean).join(", ");
     const when = [dateLabel(s.delivery_date as string | null), s.delivery_time as string | null, s.appointment ? `appt ${s.appointment}` : ""].filter(Boolean).join(" ");
     const ids = [s.order_number ? `Order #${s.order_number}` : "", s.po_number ? `PO ${s.po_number}` : ""].filter(Boolean).join(", ");
-    return `  ${stops.length > 1 ? `${i + 1}) ` : ""}${[s.client_name, where].filter(Boolean).join(" - ") || "Delivery"}${when ? ` - ${when}` : ""}${ids ? ` (${ids})` : ""}`;
+    return `  ${stops.length > 1 ? `${i + 1}) ` : ""}${[stopClient(s as { client_name?: string | null; deliver_to?: string | null }), where].filter(Boolean).join(" - ") || "Delivery"}${when ? ` - ${when}` : ""}${ids ? ` (${ids})` : ""}`;
   });
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useTransition } from "react";
+import { stopClient } from "@/lib/stopClient";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { formatDate } from "@/lib/dates";
 import type { Load } from "@/lib/types";
@@ -54,7 +55,7 @@ export default function CanceledPanel({ load, onEdit }: { load: Load; onEdit: ()
         <ul className="space-y-0.5 text-xs">
           {stops.map((s) => (
             <li key={s.id}>
-              <b>{s.client_name || "(no client)"}</b>
+              <b>{stopClient(s) || "(no client)"}</b>
               {s.order_number ? ` · #${s.order_number}` : ""}
               {s.po_number ? ` · PO ${s.po_number}` : ""}
               {s.destination_city ? ` · ${[s.destination_city, s.destination_state].filter(Boolean).join(", ")}` : ""}

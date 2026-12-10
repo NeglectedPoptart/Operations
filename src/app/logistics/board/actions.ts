@@ -11,6 +11,7 @@ import zipcodes from "zipcodes";
 import { createClient } from "@/lib/supabase/server";
 import { requestLoadUpdate, sendCustomerEtaUpdate, sendDeliveredNotice, serviceClient, triggerCustomerDelivered } from "@/lib/agents/run";
 import { personName } from "@/lib/displayName";
+import { ensureCustomers } from "@/lib/customers";
 import { isChargeCause } from "@/lib/loadCharges";
 import { todayISO } from "@/lib/dates";
 import { destinationLabel, normalizeForMatch } from "@/lib/laneLabel";
@@ -33,6 +34,8 @@ interface StopInput {
   order_number: string | null;
   po_number: string | null;
   client_name: string | null;
+  // Who HBW is selling to when client_name is HBW (migration 214).
+  deliver_to?: string | null;
   destination_city: string | null;
   destination_state: string | null;
   delivery_date: string | null;
@@ -142,6 +145,7 @@ function stopsFromForm(formData: FormData): StopInput[] {
     order_number: cleanStr(s?.order_number),
     po_number: cleanStr(s?.po_number),
     client_name: cleanStr(s?.client_name),
+    deliver_to: cleanStr(s?.deliver_to),
     destination_city: cleanStr(s?.destination_city),
     destination_state: cleanStr(s?.destination_state),
     delivery_date: cleanStr(s?.delivery_date),
@@ -219,6 +223,7 @@ async function replaceStops(supabase: SupabaseClient, loadId: string, stops: Sto
       if (error) throw new Error(error.message);
     }
   }
+  await ensureCustomers(supabase, stops.flatMap((s) => [s.client_name, s.deliver_to]));
 }
 
 // Adds more orders (drops) to a truck that's already on the list - used when a new rate confirmation comes in
@@ -237,6 +242,7 @@ export async function addStopsToLoad(loadId: string, stops: StopInput[]): Promis
   const rows = stops.map((s) => ({ load_id: loadId, position: next++, ...s }));
   const { error } = await supabase.from("load_stops").insert(rows);
   if (error) return { error: error.message };
+  await ensureCustomers(supabase, stops.flatMap((s) => [s.client_name, s.deliver_to]));
 
   if (load.ratecon_signed_at) await supabase.from("loads").update({ ratecon_signed_at: null, ratecon_signed_by: null }).eq("id", loadId);
   if (load.broker_id) after(() => notifyCarrierOrderAdded(loadId, rows as unknown as Record<string, unknown>[]));

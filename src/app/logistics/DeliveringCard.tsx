@@ -1,6 +1,7 @@
 "use client";
 
 import { useTransition } from "react";
+import { stopClient } from "@/lib/stopClient";
 import { updateLoadStatus } from "./board/actions";
 import type { Broker, LoadStop } from "@/lib/types";
 
@@ -29,7 +30,7 @@ export default function DeliveringCard({ stop }: { stop: DeliveringStop }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="font-medium">
-            {stop.client_name || "(no client)"}{" "}
+            {stopClient(stop) || "(no client)"}{" "}
             <span className="font-normal text-black/50 dark:text-white/50">
               {stop.order_number && `#${stop.order_number}`}
               {stop.po_number && ` · PO ${stop.po_number}`}

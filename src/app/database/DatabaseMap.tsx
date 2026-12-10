@@ -11,6 +11,7 @@ export interface MapStats {
   cartons: number | null;
   labels: number | null;
   employees: number | null;
+  customers: number | null;
 }
 
 type NodeKey = "carriers" | "lanes" | "produce" | "growers" | "customers" | "vendors" | "warehouses" | "employees";
@@ -32,7 +33,7 @@ const TABLES: Omit<NodeDef, "x" | "y">[] = [
   { key: "growers", label: "Growers", feeds: "Mexico arrivals · QC · Accounting" },
   { key: "warehouses", label: "Warehouses", feeds: "Inventory · Logistics · Shipping" },
   { key: "vendors", label: "Vendors", feeds: "Buyers · Accounting · Inbounds" },
-  { key: "customers", label: "Customers", feeds: "CRM · Sales · Accounting · Deliveries" },
+  { key: "customers", label: "Customers", feeds: "Customer ETA emails · Logistics list · Orders · Accounting", href: "/database/customers" },
   { key: "employees", label: "Employees", feeds: "Org chart · Performance reviews · Schedules · Email signatures", href: "/database/employee-files" },
 ];
 const NODES: NodeDef[] = TABLES.map((t, i) => {
@@ -48,7 +49,7 @@ export default function DatabaseMap({ stats, open }: { stats: MapStats; open: Re
   const [active, setActive] = useState<NodeKey>("carriers");
   const nodes = NODES.map((d) => {
     const live = Boolean(d.href) && Boolean(open[d.key]);
-    const count: Record<string, string> = { carriers: `${n(stats.carriers)} live`, lanes: `${n(stats.lanes)} live`, produce: `${n(stats.commodities)} items live`, employees: `${n(stats.employees)} people` };
+    const count: Record<string, string> = { carriers: `${n(stats.carriers)} live`, lanes: `${n(stats.lanes)} live`, produce: `${n(stats.commodities)} items live`, employees: `${n(stats.employees)} people`, customers: `${n(stats.customers)} live` };
     const sub = d.href ? (live ? (count[d.key] ?? "live") : "restricted") : "planned";
     return { ...d, live, sub };
   });
@@ -60,6 +61,8 @@ export default function DatabaseMap({ stats, open }: { stats: MapStats; open: Re
         ? `${n(stats.lanes)} lanes - from hub to destination, the rows of the Freight Rates grid`
         : current.key === "produce"
           ? `${n(stats.commodities)} commodities, varieties and sizes - ${n(stats.cartons)} carton types - ${n(stats.labels)} product labels`
+          : current.key === "customers"
+            ? `${n(stats.customers)} customers - ETA email addresses, contacts, and which are HBW (sister company)`
           : current.key === "employees"
             ? `${n(stats.employees)} people - employee files, documents, equipment, pay history and photos (the photos go on email signatures)`
             : "Not built yet. It will move here from wherever it lives today.";

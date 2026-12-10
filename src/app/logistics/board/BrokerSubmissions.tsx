@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { stopClient } from "@/lib/stopClient";
 import { APP_TIMEZONE } from "@/lib/dates";
 import type { Submissions } from "@/lib/brokerPortal/staffReview";
 import type { Load } from "@/lib/types";
@@ -16,7 +17,7 @@ function loadLabel(load: Load | undefined): string {
   if (!load) return "a load";
   const stops = load.load_stops;
   const orders = stops.map((s) => (s.order_number ? `#${s.order_number}` : null)).filter(Boolean).join(", ");
-  const client = stops[0]?.client_name ?? "";
+  const client = stopClient(stops[0]);
   return [load.brokers?.name, orders || client].filter(Boolean).join(" - ") || "a load";
 }
 

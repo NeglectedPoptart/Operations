@@ -8,6 +8,7 @@ import { formatMilitaryInput } from "@/lib/dates";
 import { LOAD_STATUSES, type Broker, type LoadContract, type LoadStatus } from "@/lib/types";
 import { listActiveContracts } from "../contracts/actions";
 import NewContractForm from "../contracts/NewContractForm";
+import CustomerFields, { isHbwName, useCustomers } from "./CustomerFields";
 import PickupsEditor, { emptyPickup, type PickupFormState } from "./PickupsEditor";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -55,6 +56,8 @@ interface StopDraft {
   orderNumber: string;
   poNumber: string;
   clientName: string;
+  // Only when the client is HBW: who HBW is selling to (migration 214).
+  deliverTo?: string;
   destination: string;
   deliveryDate: string;
   deliveryTime: string;
@@ -105,6 +108,7 @@ export default function RateConfirmationImport({
   cityOptions: string[];
   existingLoads: { id: string; label: string }[];
 }) {
+  const customerList = useCustomers();
   const [open, setOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -327,6 +331,7 @@ export default function RateConfirmationImport({
             order_number: s.orderNumber || null,
             po_number: s.poNumber || null,
             client_name: s.clientName || null,
+            deliver_to: s.deliverTo?.trim() || null,
             destination_city: city || null,
             destination_state: state || null,
             delivery_date: s.deliveryDate || null,
@@ -353,6 +358,7 @@ export default function RateConfirmationImport({
         order_number: s.orderNumber || null,
         po_number: s.poNumber || null,
         client_name: s.clientName || null,
+            deliver_to: s.deliverTo?.trim() || null,
         destination_city: city || null,
         destination_state: state || null,
         delivery_date: s.deliveryDate || null,
@@ -418,6 +424,13 @@ export default function RateConfirmationImport({
     if (noContractIndex !== -1) {
       alert(`Pick which contract "${draftLabel(drafts[noContractIndex], noContractIndex)}" is on (or uncheck Contract truck).`);
       return;
+    }
+    for (const d of drafts) {
+      const bad = d.stops.find((s) => isHbwName(s.clientName, customerList) && !(s.deliverTo ?? "").trim());
+      if (bad) {
+        alert(`${bad.orderNumber ? "Order " + bad.orderNumber : "A drop"} is for HBW - enter who HBW is selling to (Delivering to) before saving.`);
+        return;
+      }
     }
     setSavingAll(true);
     const remaining: LoadDraft[] = [];
@@ -726,14 +739,16 @@ export default function RateConfirmationImport({
                           className={field}
                         />
                       </div>
-                      <div className="col-span-2">
-                        <label className={label}>Client (Ship To)</label>
-                        <input
-                          value={stop.clientName}
-                          onChange={(e) => updateStop(draft.id, stop.id, { clientName: e.target.value })}
-                          className={field}
-                        />
-                      </div>
+                      <CustomerFields
+                        idPrefix={`rc${stop.id}`}
+                        clientLabel="Client (Ship To)"
+                        clientName={stop.clientName}
+                        deliverTo={stop.deliverTo ?? ""}
+                        onClient={(v) => updateStop(draft.id, stop.id, { clientName: v })}
+                        onDeliverTo={(v) => updateStop(draft.id, stop.id, { deliverTo: v })}
+                        inputClass={field}
+                        labelClass={label}
+                      />
                       <div>
                         <label className={label}>Destination City</label>
                         <LockedCombobox

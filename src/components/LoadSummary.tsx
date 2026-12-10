@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { stopClient } from "@/lib/stopClient";
 import { formatDate } from "@/lib/dates";
 import type { Load, LoadStop } from "@/lib/types";
 
@@ -70,7 +71,7 @@ export default function LoadSummary({
               </span>
             ) : (
               <>
-                {firstStop?.client_name || "(no client)"}{" "}
+                {stopClient(firstStop) || "(no client)"}{" "}
                 <span className="font-normal text-black/50 dark:text-white/50">
                   {firstStop?.order_number && `#${firstStop.order_number}`}
                   {firstStop?.po_number && ` · PO ${firstStop.po_number}`}
@@ -141,7 +142,7 @@ export default function LoadSummary({
               <div key={stop.id}>
                 <p>
                   <span className="font-medium">Drop {i + 1}: </span>
-                  <span className="font-bold text-black dark:text-white">{stop.client_name || "(no client)"}</span>
+                  <span className="font-bold text-black dark:text-white">{stopClient(stop) || "(no client)"}</span>
                   {stop.order_number && ` · #${stop.order_number}`}
                   {stop.po_number && ` · PO ${stop.po_number}`}
                   {(stop.destination_city || stop.destination_state) && (

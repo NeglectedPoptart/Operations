@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { stopClient } from "@/lib/stopClient";
 import { updateEtaNote } from "./board/actions";
 import { destinationLabel } from "@/lib/laneLabel";
 import type { Load } from "@/lib/types";
@@ -27,7 +28,7 @@ export default function OnTheRoadCard({ load }: { load: Load }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="font-medium">
-            {stops[0]?.client_name || "(no client)"}
+            {stopClient(stops[0]) || "(no client)"}
           </p>
           <p className="text-sm text-black/70 dark:text-white/70">
             {load.source || "?"} → {label || "?"}

@@ -3,11 +3,14 @@
 import { formatMilitaryInput } from "@/lib/dates";
 import { validateCityStateLabel } from "@/lib/destination";
 import LockedCombobox from "@/components/LockedCombobox";
+import CustomerFields from "./CustomerFields";
 
 export interface StopFormState {
   order_number: string;
   po_number: string;
   client_name: string;
+  // Only used when the client is HBW: who HBW is selling to (migration 214).
+  deliver_to: string;
   destination: string;
   delivery_date: string;
   delivery_time: string;
@@ -18,6 +21,7 @@ export const emptyStop: StopFormState = {
   order_number: "",
   po_number: "",
   client_name: "",
+  deliver_to: "",
   destination: "",
   delivery_date: "",
   delivery_time: "",
@@ -99,14 +103,15 @@ export default function StopsEditor({
                 className={field}
               />
             </div>
-            <div className="col-span-2">
-              <label className={label}>Client Name</label>
-              <input
-                value={stop.client_name}
-                onChange={(e) => updateStop(i, { client_name: e.target.value })}
-                className={field}
-              />
-            </div>
+            <CustomerFields
+              idPrefix={`stop${i}`}
+              clientName={stop.client_name}
+              deliverTo={stop.deliver_to}
+              onClient={(v) => updateStop(i, { client_name: v })}
+              onDeliverTo={(v) => updateStop(i, { deliver_to: v })}
+              inputClass={field}
+              labelClass={label}
+            />
             <div className="col-span-2">
               <label className={label}>Destination (City, ST)</label>
               <LockedCombobox

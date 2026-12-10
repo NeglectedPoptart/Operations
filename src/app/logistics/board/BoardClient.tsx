@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { stopClient } from "@/lib/stopClient";
 import { formatDate } from "@/lib/dates";
 import { groupByLoadingDate } from "@/lib/loadGrouping";
 import type { LoadCharge } from "@/lib/loadCharges";
@@ -68,7 +69,7 @@ export default function BoardClient({
     const names = new Set<string>();
     for (const load of loads) {
       for (const stop of load.load_stops) {
-        if (stop.client_name?.trim()) names.add(stop.client_name.trim());
+        if (stopClient(stop)) names.add(stopClient(stop));
       }
     }
     return Array.from(names).sort((a, b) => a.localeCompare(b));
@@ -81,7 +82,7 @@ export default function BoardClient({
         .filter((l) => l.status !== "complete" && l.status !== "canceled")
         .map((l) => {
           const stops = [...l.load_stops].sort((a, b) => a.position - b.position);
-          const orders = stops.map((s) => (s.order_number ? `#${s.order_number}` : s.client_name)).filter(Boolean).join(" + ");
+          const orders = stops.map((s) => (s.order_number ? `#${s.order_number}` : stopClient(s))).filter(Boolean).join(" + ");
           const date = l.loading_date ? l.loading_date.slice(5).replace("-", "/") : "";
           return { id: l.id, label: [orders || "Load", l.brokers?.name, date && `loads ${date}`].filter(Boolean).join(" · ") };
         }),
@@ -99,7 +100,7 @@ export default function BoardClient({
     const q = orderSearch.trim().toLowerCase().replace(/^#/, "");
     return loads.filter(
       (l) =>
-        (!customerFilter || l.load_stops.some((s) => s.client_name?.trim() === customerFilter)) &&
+        (!customerFilter || l.load_stops.some((s) => stopClient(s) === customerFilter || s.client_name?.trim() === customerFilter)) &&
         (!carrierFilter || l.brokers?.name?.trim() === carrierFilter) &&
         (!q ||
           l.load_stops.some((s) => (s.order_number ?? "").toLowerCase().includes(q) || (s.po_number ?? "").toLowerCase().includes(q))),

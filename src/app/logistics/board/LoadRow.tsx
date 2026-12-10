@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { stopClient } from "@/lib/stopClient";
 import type { Load } from "@/lib/types";
 import { APP_TIMEZONE } from "@/lib/dates";
 import { RequestUpdateButton, SendCustomerUpdateButton } from "./LoadExtras";
@@ -83,7 +84,7 @@ export default function LoadRow({
   const bar = canceled ? "bg-black/15 dark:bg-white/20" : bad ? "bg-red-500" : warn ? "bg-amber-400" : load.status === "complete" ? "bg-black/15 dark:bg-white/20" : "bg-green-500";
   const dots = loadDots(load);
 
-  const clients = Array.from(new Set(stops.map((s) => s.client_name?.trim()).filter(Boolean) as string[]));
+  const clients = Array.from(new Set(stops.map((s) => stopClient(s)).filter(Boolean) as string[]));
   const name = clients.length === 0 ? "(no client)" : clients.length <= 2 ? clients.join(", ") : `${clients[0]} +${clients.length - 1}`;
   const orders = stops.map((s) => (s.order_number ? `#${s.order_number}` : "")).filter(Boolean);
   const sub = multi ? `${orders.join(", ") || "no order #"} · ${stops.length} drops` : [orders[0], first?.po_number && `PO ${first.po_number}`].filter(Boolean).join(" · ");

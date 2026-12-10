@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { stopClient } from "@/lib/stopClient";
 import { AR_AGING_BUCKETS, arAgingBucket } from "@/lib/arAging";
 import { addDays, currentWeekStart, isoDateOf, todayISO } from "@/lib/dates";
 import type { DashboardData, SavedLayout, WorkspaceConfig } from "@/lib/dashboardTypes";
@@ -76,7 +77,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
     only("/logistics/board", async () => {
       const { data, error } = await supabase
         .from("loads")
-        .select("id, eta_note, pod_pending, load_stops(position, client_name, destination_city, destination_state)")
+        .select("id, eta_note, pod_pending, load_stops(position, client_name, deliver_to, destination_city, destination_state)")
         .eq("status", "on_the_road")
         .order("created_at", { ascending: false });
       if (error) throw new Error(error.message);
@@ -85,9 +86,9 @@ export async function getDashboardData(): Promise<DashboardData | null> {
         onRoad: rows.length,
         podPending: rows.filter((l) => l.pod_pending).length,
         list: rows.slice(0, 6).map((l) => {
-          const stops = (l.load_stops ?? []) as { position: number; client_name: string | null; destination_city: string | null; destination_state: string | null }[];
+          const stops = (l.load_stops ?? []) as { position: number; client_name: string | null; deliver_to: string | null; destination_city: string | null; destination_state: string | null }[];
           const stop = [...stops].sort((a, b) => a.position - b.position)[0];
-          const place = stop ? [stop.client_name, [stop.destination_city, stop.destination_state].filter(Boolean).join(", ")].filter(Boolean).join(" - ") : "";
+          const place = stop ? [stopClient(stop), [stop.destination_city, stop.destination_state].filter(Boolean).join(", ")].filter(Boolean).join(" - ") : "";
           return { id: l.id as string, label: place || "Load", eta: (l.eta_note as string | null) ?? null, podPending: !!l.pod_pending };
         }),
       };

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { stopClient } from "@/lib/stopClient";
 import { formatDate } from "@/lib/dates";
 
 // A button at the top of the Logistics List and Freight Rates: click it and a panel drops down under it. It shows which
@@ -14,7 +15,7 @@ export interface BrokerOrderLoad {
   rate: number | null;
   broker_id: string | null;
   brokers: { name: string } | null;
-  load_stops: { order_number: string | null; client_name: string | null; position: number }[];
+  load_stops: { order_number: string | null; client_name: string | null; deliver_to?: string | null; position: number }[];
 }
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
@@ -131,7 +132,7 @@ export default function BrokerOrdersPopout({ loads }: { loads: BrokerOrderLoad[]
                               ) : (
                                 stops.map((s, i) => (
                                   <p key={i} className="pl-2 text-black/80">
-                                    {s.order_number ? `#${s.order_number}` : "—"} · {s.client_name || "(no customer)"}
+                                    {s.order_number ? `#${s.order_number}` : "—"} · {stopClient(s) || "(no customer)"}
                                   </p>
                                 ))
                               )}

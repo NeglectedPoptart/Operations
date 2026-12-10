@@ -128,7 +128,7 @@ export default async function AgentsPage() {
   // Customer ETA emails: every customer on a load that is pending or on the road, with the
   // addresses saved for them so far. Fetched on its own so the page works before migration 160.
   const [{ data: customerRowsData }, { data: stopRows }] = await Promise.all([
-    supabase.from("customer_emails").select("name, to_emails, cc_emails"),
+    supabase.from("customers").select("name, to_emails, cc_emails"),
     supabase.from("load_stops").select("client_name, loads!inner(status)").in("loads.status", ["pending_to_load", "on_the_road"]),
   ]);
   const customersByKey = new Map<string, CustomerRow>();

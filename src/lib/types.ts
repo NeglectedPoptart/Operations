@@ -113,6 +113,9 @@ export interface LoadStop {
   order_number: string | null;
   po_number: string | null;
   client_name: string | null;
+  // Set when client_name is HBW (our sister company): who HBW is really selling to / we deliver to. We still invoice
+  // HBW; dispatch and our own screens show this name (migration 214).
+  deliver_to?: string | null;
   destination_city: string | null;
   destination_state: string | null;
   delivery_date: string | null;
@@ -1971,4 +1974,22 @@ export interface SrInboundLine {
   qty_expected: number | null;
   unit_cost: number | null;
   qty_received: number;
+}
+
+// Database > Customers (migration 214).
+export interface Customer {
+  id: string;
+  name: string;
+  name_key: string;
+  to_emails: string | null;
+  cc_emails: string | null;
+  contact_name: string | null;
+  phone: string | null;
+  email: string | null;
+  terms: string | null;
+  notes: string | null;
+  is_hbw: boolean;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
 }
