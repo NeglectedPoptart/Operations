@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { Load } from "@/lib/types";
 import { APP_TIMEZONE } from "@/lib/dates";
+import { RequestUpdateButton, SendCustomerUpdateButton } from "./LoadExtras";
 import { loadDots, loadFlags, type DotState } from "./loadAttention";
 
 // One load as a single line (the Board's list). Clicking it opens the full tile underneath, which holds every
@@ -157,6 +158,15 @@ export default function LoadRow({
       etas.push(<Pill key="cu" tone="quiet">No customer update sent</Pill>);
     }
   }
+  // Quick sends straight from the list (the click must not also open/close the row).
+  const quickBtn = "rounded border border-black/20 px-1.5 py-0.5 text-[11px] font-medium hover:bg-black/5 disabled:opacity-50 dark:border-white/20 dark:hover:bg-white/10";
+  const quickSends =
+    load.status === "on_the_road" ? (
+      <span key="quick" className="flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+        <RequestUpdateButton load={load} className={quickBtn} />
+        <SendCustomerUpdateButton load={load} className={quickBtn} />
+      </span>
+    ) : null;
   const extras = flags.filter((f) => ["Rejection", "Claim", "POD to review", "Pending POD", "Rate con not signed"].includes(f.text));
   const extraPills = [
     ...extras.map((f) => (
@@ -217,6 +227,7 @@ export default function LoadRow({
           </div>
           <div className="flex min-w-0 flex-col items-start gap-0.5">
             {etas}
+            {quickSends}
             {extraPills.length > 0 && <div className="flex flex-wrap gap-1">{extraPills}</div>}
           </div>
           {dotEls}
@@ -241,6 +252,7 @@ export default function LoadRow({
               {delivery && <span>{delivery}</span>}
               {appt}
               {etas}
+            {quickSends}
               {extraPills}
               <span className="ml-auto">{dotEls}</span>
             </div>

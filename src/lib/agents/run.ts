@@ -787,6 +787,54 @@ export async function sendDeliveredNotice(
   return { sentTo };
 }
 
+// A person clicking "Update customer" on an On the Road load: emails the customer(s) on it the
+// carrier's latest ETA now, the same email the Customer ETA agent sends. The click is the approval,
+// so it goes straight out (no draft), and it works as a resend even if nothing changed.
+export async function sendCustomerEtaUpdate(
+  db: SupabaseClient,
+  loadId: string,
+): Promise<{ sentTo: string[] } | { error: string }> {
+  if (!graphConfigured()) return { error: "Outlook isn't connected yet, so HOPS can't send email." };
+  const { data: agent } = await db.from("agents").select("*").eq("key", "customer_eta").maybeSingle<Agent>();
+  if (!agent) return { error: "The Customer ETA agent isn't set up yet (HOPS Agents)." };
+
+  const { data: load, error } = await db.from("loads").select("*, load_stops(*)").eq("id", loadId).maybeSingle();
+  if (error) return { error: error.message };
+  if (!load) return { error: "Load not found." };
+  if (load.status !== "on_the_road") return { error: "Only loads that are On the Road can be sent a customer update." };
+  if (!((load as Load).eta_note ?? "").trim()) return { error: "There is no carrier ETA on this load yet - ask the truck for an update first." };
+
+  const { data: customerRows, error: customerError } = await db.from("customer_emails").select("name, name_key, to_emails, cc_emails");
+  if (customerError) return { error: "Customer emails aren't set up yet (run migration 160)." };
+  const emailsByKey = new Map((customerRows ?? []).map((c) => [c.name_key as string, c]));
+
+  const groups = new Map<string, { name: string; stops: NonNullable<Load["load_stops"]> }>();
+  for (const stop of [...((load as Load).load_stops ?? [])].sort((a, b) => a.position - b.position)) {
+    const key = customerKey(stop.client_name);
+    if (!key) continue;
+    const group = groups.get(key) ?? { name: stop.client_name ?? key, stops: [] };
+    group.stops.push(stop);
+    groups.set(key, group);
+  }
+  if (groups.size === 0) return { error: "This load has no customer on it." };
+  const noEmail = [...groups].filter(([key]) => splitEmails(emailsByKey.get(key)?.to_emails as string | null | undefined).length === 0).map(([, g]) => g.name);
+  if (noEmail.length > 0) return { error: `No ETA email address on file for ${noEmail.join(", ")}. Add them under HOPS Agents > Customer emails.` };
+
+  const sentTo: string[] = [];
+  for (const [key, group] of groups) {
+    const row = emailsByKey.get(key);
+    const to = splitEmails(row?.to_emails as string | null | undefined);
+    const cc = splitEmails(row?.cc_emails as string | null | undefined);
+    const email = customerEtaEmail(group.stops.map((s) => customerStopBlock(load as Load, s)));
+    const thread = await createThread(db, agent, { tag: newTag(), recordIds: [loadId], to, cc, ...email });
+    await sendThread(db, thread.id);
+    const { data: after } = await db.from("agent_threads").select("status, error").eq("id", thread.id).single();
+    if (after?.status !== "sent") return { error: after?.error ?? "The email could not be sent." };
+    sentTo.push(...to);
+  }
+  return { sentTo };
+}
+
 // A person clicking "Request update" on an On the Road load in Order Check / the List: sends the
 // carrier the same ETA email the Load ETA agent sends (same tag, so the reply is read back and
 // applied the same way), for that one load, right now. The click is the approval, so it is not

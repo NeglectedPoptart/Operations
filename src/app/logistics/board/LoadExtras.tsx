@@ -6,7 +6,7 @@ import { formatDate } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/client";
 import { CHARGE_KINDS, payerSummary, payerTone, type LoadCharge } from "@/lib/loadCharges";
 import type { Load, LoadStop } from "@/lib/types";
-import { addLoadCharge, deleteLoadCharge, markStopDelivered, recordLoadPod, recordStopPod, cancelLoad, requestCarrierUpdate, sendCustomerDeliveredNotice, setLoadClaim } from "./actions";
+import { addLoadCharge, deleteLoadCharge, markStopDelivered, recordLoadPod, recordStopPod, cancelLoad, requestCarrierUpdate, sendCustomerDeliveredNotice, sendCustomerUpdate, setLoadClaim } from "./actions";
 import ChargePayerPicker, { emptyPayer } from "./ChargePayerPicker";
 import { RejectionPanel } from "./RejectionPanel";
 
@@ -69,6 +69,41 @@ export function RequestUpdateButton({ load, className = smallBtn }: { load: Load
       className={`${className} ${state === "sent" ? "!border-green-600 !text-green-700" : ""}`}
     >
       {state === "sending" ? "Sending..." : state === "sent" ? "✓ Update requested" : "✉ Request update"}
+    </button>
+  );
+}
+
+// "Update customer" on an On the Road load: emails the customer(s) the carrier's latest ETA, right now.
+export function SendCustomerUpdateButton({ load, className = smallBtn }: { load: Load; className?: string }) {
+  const confirm = useConfirm();
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+
+  async function send() {
+    if (!(await confirm("Email the customer the latest ETA on this load?"))) return;
+    setState("sending");
+    try {
+      const result = await sendCustomerUpdate(load.id);
+      if ("error" in result) {
+        alert(result.error);
+        setState("idle");
+      } else {
+        setState("sent");
+        setTimeout(() => setState("idle"), 8000);
+      }
+    } catch {
+      alert("Couldn't send the email - try again.");
+      setState("idle");
+    }
+  }
+
+  return (
+    <button
+      onClick={() => void send()}
+      disabled={state === "sending"}
+      title="Email the customer the carrier's latest ETA on this load"
+      className={`${className} ${state === "sent" ? "!border-green-600 !text-green-700" : ""}`}
+    >
+      {state === "sending" ? "Sending..." : state === "sent" ? "✓ Customer updated" : "✉ Update customer"}
     </button>
   );
 }

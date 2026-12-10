@@ -12,7 +12,7 @@ import {
 } from "./actions";
 import { PodRow } from "./BrokerSubmissions";
 import type { Submissions } from "@/lib/brokerPortal/staffReview";
-import { AddPodButton, ClaimBanner, LoadClaimCharges, RequestUpdateButton, SendDeliveredNoticeButton, StopPodControls } from "./LoadExtras";
+import { AddPodButton, ClaimBanner, LoadClaimCharges, RequestUpdateButton, SendCustomerUpdateButton, SendDeliveredNoticeButton, StopPodControls } from "./LoadExtras";
 import type { LoadCharge } from "@/lib/loadCharges";
 import type { LoadRejection } from "@/lib/loadRejections";
 import { RejectionBanner } from "./RejectionPanel";
@@ -338,6 +338,7 @@ export default function LoadCard({
                 </button>
               )}
               {load.status === "on_the_road" && <RequestUpdateButton load={load} className="rounded px-2 py-0.5 text-xs font-medium border border-black/20 hover:bg-black/5 dark:border-white/20" />}
+              {load.status === "on_the_road" && <SendCustomerUpdateButton load={load} className="rounded px-2 py-0.5 text-xs font-medium border border-black/20 hover:bg-black/5 dark:border-white/20" />}
             </>
           }
         />
