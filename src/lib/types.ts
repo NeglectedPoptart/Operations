@@ -1991,6 +1991,8 @@ export interface Customer {
   is_hbw: boolean;
   // For an HBW customer: the customers HBW sells to - the "Delivering to" drop-down on its drops (migration 215).
   hbw_customers: string[];
+  // Email contacts per HBW customer: { "Kroger": { to, cc } } (migration 216).
+  hbw_customer_emails?: Record<string, { to?: string; cc?: string }> | null;
   active: boolean;
   created_at: string;
   updated_at: string;

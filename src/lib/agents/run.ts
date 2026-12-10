@@ -72,6 +72,35 @@ const MAX_REPLIES_PER_POLL = 5;
 // ---------------------------------------------------------------------------
 // Helpers
 
+// Who a drop's customer emails go to. Normally the customer on the drop. On an HBW drop whose "Delivering to"
+// customer has its own addresses (Database > Customers > HBW's customers), those get it instead - key "hbw>kroger".
+type CustomerEmailRow = {
+  name_key: string;
+  to_emails: string | null;
+  cc_emails: string | null;
+  hbw_customer_emails?: Record<string, { to?: string; cc?: string }> | null;
+};
+function emailsMap(rows: CustomerEmailRow[] | null | undefined): Map<string, { to_emails: string | null; cc_emails: string | null }> {
+  const map = new Map<string, { to_emails: string | null; cc_emails: string | null }>();
+  for (const r of rows ?? []) {
+    map.set(r.name_key, { to_emails: r.to_emails, cc_emails: r.cc_emails });
+    for (const [name, v] of Object.entries(r.hbw_customer_emails ?? {})) {
+      const k = customerKey(name);
+      if (k && (v?.to ?? "").trim()) map.set(`${r.name_key}>${k}`, { to_emails: v.to ?? null, cc_emails: v.cc ?? null });
+    }
+  }
+  return map;
+}
+function recipientKey(stop: { client_name?: string | null; deliver_to?: string | null }, emails: Map<string, unknown>): string {
+  const client = customerKey(stop.client_name);
+  if (!client) return "";
+  const delivering = customerKey(stop.deliver_to);
+  return delivering && emails.has(`${client}>${delivering}`) ? `${client}>${delivering}` : client;
+}
+function recipientName(stop: { client_name?: string | null; deliver_to?: string | null }, key: string): string {
+  return key.includes(">") ? (stop.deliver_to ?? key) : (stop.client_name ?? key);
+}
+
 async function logEvent(db: SupabaseClient, agentId: string | null, kind: string, message: string, threadId?: string) {
   await db.from("agent_events").insert({ agent_id: agentId, thread_id: threadId ?? null, kind, message });
 }
@@ -447,14 +476,14 @@ async function runCustomerEta(db: SupabaseClient, agent: Agent, force: boolean, 
   const slot = force || triggerLoadIds ? null : currentSlot(new Date(), openAllDay(agent.config));
   if (!force && !triggerLoadIds && !slot) return 0;
 
-  const { data: customerRows, error: customerError } = await db.from("customers").select("name, name_key, to_emails, cc_emails");
+  const { data: customerRows, error: customerError } = await db.from("customers").select("name, name_key, to_emails, cc_emails, hbw_customer_emails");
   if (customerError) {
     const why = "Customer emails aren't set up yet (run migration 214).";
     if (force) notes.push(why);
     await logEvent(db, agent.id, "skipped", why);
     return 0;
   }
-  const emailsByKey = new Map((customerRows ?? []).map((c) => [c.name_key as string, c]));
+  const emailsByKey = emailsMap(customerRows as CustomerEmailRow[] | null);
 
   const { data: loads, error } = await db
     .from("loads")
@@ -469,9 +498,9 @@ async function runCustomerEta(db: SupabaseClient, agent: Agent, force: boolean, 
   for (const load of (loads ?? []) as Load[]) {
     if (!(load.eta_note ?? "").trim()) continue;
     for (const stop of [...(load.load_stops ?? [])].sort((a, b) => a.position - b.position)) {
-      const key = customerKey(stop.client_name);
+      const key = recipientKey(stop, emailsByKey);
       if (!key) continue;
-      const group = byCustomer.get(key) ?? { name: stop.client_name ?? key, entries: [] };
+      const group = byCustomer.get(key) ?? { name: recipientName(stop, key), entries: [] };
       group.entries.push({ load, stop });
       byCustomer.set(key, group);
     }
@@ -633,6 +662,9 @@ async function runCustomerDelivered(
 
   type Stop = NonNullable<Load["load_stops"]>[number] & { delivered_email_at?: string | null };
   type Entry = { name: string; stops: Stop[]; docs: Map<string, PodDoc>; loadIds: Set<string> };
+  const { data: customerRows, error: customerError } = await db.from("customers").select("name_key, to_emails, cc_emails, hbw_customer_emails");
+  if (customerError) return 0;
+  const emailsByKey = emailsMap(customerRows as CustomerEmailRow[] | null);
   const byCustomer = new Map<string, Entry>();
   const heldLoads = new Set<string>();
   for (const load of (loads ?? []) as Load[]) {
@@ -643,9 +675,9 @@ async function runCustomerDelivered(
       const { files: podFiles, held } = podFilesForStop(load.load_stops ?? [], stop, loadDocs);
       if (held) heldLoads.add(`(${loadHeadline(load)})`);
       if (podFiles.length === 0) continue;
-      const key = customerKey(stop.client_name);
+      const key = recipientKey(stop, emailsByKey);
       if (!key) continue;
-      const entry: Entry = byCustomer.get(key) ?? { name: stop.client_name ?? key, stops: [], docs: new Map(), loadIds: new Set() };
+      const entry: Entry = byCustomer.get(key) ?? { name: recipientName(stop, key), stops: [], docs: new Map(), loadIds: new Set() };
       entry.stops.push(stop);
       for (const d of podFiles) entry.docs.set(d.id, d);
       entry.loadIds.add(load.id);
@@ -654,10 +686,6 @@ async function runCustomerDelivered(
   }
   if (heldLoads.size > 0) opts.notes?.push(`Delivered email held for load ${[...heldLoads].join(", ")}: it has several customers and the POD isn't tied to a drop yet (Edit load > Proof of Delivery).`);
   if (byCustomer.size === 0) return 0;
-
-  const { data: customerRows, error: customerError } = await db.from("customers").select("name_key, to_emails, cc_emails");
-  if (customerError) return 0;
-  const emailsByKey = new Map((customerRows ?? []).map((c) => [c.name_key as string, c]));
 
   const missingEmail = new Set<string>();
   let created = 0;
@@ -731,19 +759,19 @@ export async function sendDeliveredNotice(
   const docs = ((docRows ?? []) as NoticeDoc[]).filter((d) => d.review_status !== "rejected");
   if (docs.length === 0) return { error: "This load has no POD yet - attach one first." };
 
-  const { data: customerRows } = await db.from("customers").select("name_key, to_emails, cc_emails");
-  const emailsByKey = new Map((customerRows ?? []).map((c) => [c.name_key as string, c]));
+  const { data: customerRows } = await db.from("customers").select("name_key, to_emails, cc_emails, hbw_customer_emails");
+  const emailsByKey = emailsMap(customerRows as CustomerEmailRow[] | null);
 
   type Group = { name: string; stops: DeliveredStopInfo[]; docs: Map<string, NoticeDoc> };
   const groups = new Map<string, Group>();
   let heldNoTie = false;
   for (const stop of [...((load as Load).load_stops ?? [])].sort((a, b) => a.position - b.position)) {
-    const key = customerKey(stop.client_name);
+    const key = recipientKey(stop, emailsByKey);
     if (!key) continue;
     const { files, held } = podFilesForStop((load as Load).load_stops ?? [], stop, docs);
     if (held) heldNoTie = true;
     if (files.length === 0) continue;
-    const group: Group = groups.get(key) ?? { name: stop.client_name ?? key, stops: [], docs: new Map() };
+    const group: Group = groups.get(key) ?? { name: recipientName(stop, key), stops: [], docs: new Map() };
     group.stops.push(stop);
     for (const d of files) group.docs.set(d.id, d);
     groups.set(key, group);
@@ -802,15 +830,15 @@ export async function draftCustomerEtaUpdate(db: SupabaseClient, loadId: string)
   if (load.status !== "on_the_road") return { error: "Only loads that are On the Road can be sent a customer update." };
   if (!((load as Load).eta_note ?? "").trim()) return { error: "There is no carrier ETA on this load yet - ask the truck for an update first." };
 
-  const { data: customerRows, error: customerError } = await db.from("customers").select("name, name_key, to_emails, cc_emails");
+  const { data: customerRows, error: customerError } = await db.from("customers").select("name, name_key, to_emails, cc_emails, hbw_customer_emails");
   if (customerError) return { error: "Customers aren't set up yet (run migration 214)." };
-  const emailsByKey = new Map((customerRows ?? []).map((c) => [c.name_key as string, c]));
+  const emailsByKey = emailsMap(customerRows as CustomerEmailRow[] | null);
 
   const groups = new Map<string, { name: string; stops: NonNullable<Load["load_stops"]> }>();
   for (const stop of [...((load as Load).load_stops ?? [])].sort((a, b) => a.position - b.position)) {
-    const key = customerKey(stop.client_name);
+    const key = recipientKey(stop, emailsByKey);
     if (!key) continue;
-    const group = groups.get(key) ?? { name: stop.client_name ?? key, stops: [] };
+    const group = groups.get(key) ?? { name: recipientName(stop, key), stops: [] };
     group.stops.push(stop);
     groups.set(key, group);
   }

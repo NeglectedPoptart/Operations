@@ -158,7 +158,7 @@ function CustomerRow({
               <textarea key={`${c.id}-notes-${c.notes ?? ""}`} defaultValue={c.notes ?? ""} rows={2} onBlur={(e) => e.target.value.trim() !== (c.notes ?? "").trim() && onPatch({ notes: e.target.value })} className={input} />
             </div>
           </div>
-          {c.is_hbw && <HbwCustomersEditor list={c.hbw_customers ?? []} onChange={(l) => onPatch({ hbw_customers: l })} />}
+          {c.is_hbw && <HbwCustomersEditor list={c.hbw_customers ?? []} emails={c.hbw_customer_emails ?? {}} onChange={onPatch} />}
           <div className="flex flex-wrap items-center gap-4 text-sm">
             <label className="flex items-center gap-1.5">
               <input type="checkbox" checked={c.is_hbw} onChange={(e) => onPatch({ is_hbw: e.target.checked })} /> HBW (sister company - loads ask who it is delivered to)
@@ -189,33 +189,59 @@ function CustomerRow({
   );
 }
 
-// The customers HBW sells to - the "Delivering to" drop-down on an HBW drop.
-function HbwCustomersEditor({ list, onChange }: { list: string[]; onChange: (l: string[]) => void }) {
+// The customers HBW sells to - the "Delivering to" drop-down on an HBW drop - and who each one is emailed at.
+function HbwCustomersEditor({
+  list,
+  emails,
+  onChange,
+}: {
+  list: string[];
+  emails: Record<string, { to?: string; cc?: string }>;
+  onChange: (p: CustomerPatch) => void;
+}) {
   const [name, setName] = useState("");
   function add() {
     const n = name.trim();
     if (!n || list.some((x) => x.toLowerCase() === n.toLowerCase())) return setName("");
-    onChange([...list, n]);
+    onChange({ hbw_customers: [...list, n] });
     setName("");
   }
+  function setEmail(n: string, field: "to" | "cc", value: string) {
+    if ((emails[n]?.[field] ?? "").trim() === value.trim()) return;
+    onChange({ hbw_customer_emails: { ...emails, [n]: { ...emails[n], [field]: value } } });
+  }
+  function remove(n: string) {
+    const rest = { ...emails };
+    delete rest[n];
+    onChange({ hbw_customers: list.filter((x) => x !== n), hbw_customer_emails: rest });
+  }
   return (
-    <div className="space-y-1.5 rounded-md border border-purple-300/40 p-2">
-      <label className={label}>HBW&apos;s customers - the choices for &quot;Delivering to&quot; on a load</label>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {list.length === 0 && <span className="text-xs text-black/50 dark:text-white/50">None yet</span>}
-        {list.map((n) => (
-          <span key={n} className="inline-flex items-center gap-1 rounded bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-900">
-            {n}
-            <button onClick={() => onChange(list.filter((x) => x !== n))} className="text-purple-700 hover:text-red-600" aria-label={`Remove ${n}`}>
-              ×
-            </button>
-          </span>
-        ))}
-        <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="Add a customer" className="w-40 rounded border border-gray-300 bg-white px-2 py-0.5 text-xs text-black" />
-        <button onClick={add} disabled={!name.trim()} className="rounded bg-green-600 px-2 py-0.5 text-xs font-medium text-white disabled:opacity-50">
+    <div className="space-y-2 rounded-md border border-purple-300/40 p-2">
+      <label className={label}>HBW&apos;s customers - the choices for &quot;Delivering to&quot; on a load, and who their emails go to</label>
+      {list.length === 0 && <p className="text-xs text-black/50 dark:text-white/50">None yet</p>}
+      {list.map((n) => (
+        <div key={n} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[10rem_1fr_1fr_auto]">
+          <span className="rounded bg-purple-100 px-2 py-1 text-sm font-medium text-purple-900">{n}</span>
+          <div>
+            <label className={label}>To</label>
+            <input key={`${n}-to-${emails[n]?.to ?? ""}`} defaultValue={emails[n]?.to ?? ""} placeholder="their buyer's email" onBlur={(e) => setEmail(n, "to", e.target.value)} className={input} />
+          </div>
+          <div>
+            <label className={label}>CC</label>
+            <input key={`${n}-cc-${emails[n]?.cc ?? ""}`} defaultValue={emails[n]?.cc ?? ""} placeholder="e.g. HBW sales" onBlur={(e) => setEmail(n, "cc", e.target.value)} className={input} />
+          </div>
+          <button onClick={() => remove(n)} className="pb-1.5 text-xs font-medium text-red-600 hover:underline">
+            Remove
+          </button>
+        </div>
+      ))}
+      <div className="flex items-center gap-1.5">
+        <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="Add a customer" className="w-48 rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black" />
+        <button onClick={add} disabled={!name.trim()} className="rounded bg-green-600 px-2.5 py-1 text-sm font-medium text-white disabled:opacity-50">
           Add
         </button>
       </div>
+      <p className="text-xs text-black/50 dark:text-white/50">With no email here, a customer's ETA and delivered emails still go to HBW&apos;s own address.</p>
     </div>
   );
 }
