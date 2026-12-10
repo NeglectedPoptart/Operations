@@ -85,7 +85,7 @@ function InboundRow({
     }
   }
 
-  const edit = (key: "po" | "pu_info" | "vendor" | "loading_warehouse" | "eta" | "notes" | "transfer_their_po" | "transfer_customer_no", label: string, extra = "") => (
+  const edit = (key: "po" | "pu_info" | "vendor" | "loading_warehouse" | "eta" | "notes", label: string, extra = "") => (
     <label className={`${fieldLabel} ${extra}`}>
       {label}
       <input defaultValue={item[key] ?? ""} onBlur={(e) => e.target.value !== (item[key] ?? "") && onFieldSave(item.id, { [key]: e.target.value })} className={field} />
@@ -177,10 +177,6 @@ function InboundRow({
             </label>
             {item.in_house_transfer && (
               <>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {edit("transfer_their_po", "Their PO")}
-                  {edit("transfer_customer_no", "Customer #")}
-                </div>
                 {item.transfer_approved_at ? (
                   <p className="text-xs font-medium text-green-700 dark:text-green-400">
                     Approved by {item.transfer_approved_by ?? "Travis"} on {formatDate(item.transfer_approved_at.slice(0, 10))} - emailed to Envision.
@@ -190,7 +186,7 @@ function InboundRow({
                     <button onClick={approve} disabled={approving} className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60">
                       {approving ? "Sending..." : "Approve Transfer"}
                     </button>
-                    <span className="text-[11px] text-black/50 dark:text-white/50">Emails Envision with our PO, their PO and the customer #.</span>
+                    <span className="text-[11px] text-black/50 dark:text-white/50">Emails Envision with our PO and their PO (the PU above).</span>
                   </div>
                 ) : (
                   <p className="text-[11px] text-black/50 dark:text-white/50">Waiting on Travis to approve.</p>

@@ -49,15 +49,14 @@ export async function approveInHouseTransfer(id: string): Promise<{ ok: true; ap
   if (readError || !row) return { error: readError?.message ?? "Inbound not found." };
   const r = row as LocalInbound;
   const ourPo = r.po?.trim();
-  const theirPo = r.transfer_their_po?.trim();
-  const customerNo = r.transfer_customer_no?.trim();
+  // Their PO is the PU on the row ("IHT 268777" -> 268777).
+  const theirPo = r.pu_info?.trim().replace(/^iht\s*[-#:]?\s*/i, "");
   if (!ourPo) return { error: "Enter our PO first." };
-  if (!theirPo) return { error: "Enter their PO first." };
-  if (!customerNo) return { error: "Enter the customer # first." };
+  if (!theirPo) return { error: "Enter their PO in the PU field first." };
   if (!graphConfigured()) return { error: "Email isn't set up on this server." };
 
   const approvedBy = await personName(supabase, user);
-  const email = buildInHouseTransferEmail({ ourPo, theirPo, customerNo, approvedBy });
+  const email = buildInHouseTransferEmail({ ourPo, theirPo, approvedBy });
   const to = [...new Set([...REPACK_WAREHOUSES[0].emails, "invoice@harvestbestinc.com"])];
   try {
     await sendEmail({ to, subject: email.subject, body: email.text, html: email.html });
