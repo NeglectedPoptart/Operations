@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { Load } from "@/lib/types";
+import { APP_TIMEZONE } from "@/lib/dates";
 import { loadDots, loadFlags, type DotState } from "./loadAttention";
 
 // One load as a single line (the Board's list). Clicking it opens the full tile underneath, which holds every
@@ -37,6 +38,17 @@ function shortDate(iso: string | null | undefined): string {
   return m && d ? `${Number(m)}/${Number(d)}` : iso;
 }
 
+// "2026-12-10T15:14:00Z" -> "12/10 9:14am" (company time)
+function whenLabel(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: APP_TIMEZONE, month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(d).map((x) => [x.type, x.value]),
+  );
+  return `${p.month}/${p.day} ${p.hour}:${p.minute}${String(p.dayPeriod ?? "").toLowerCase()}`;
+}
+
 function cityLabel(city: string | null, state: string | null): string {
   return [city, state].filter(Boolean).join(", ");
 }
@@ -46,6 +58,7 @@ export default function LoadRow({
   rejectionCount,
   chargeTotal,
   hasSelectedLot,
+  customerUpdate,
   open,
   onToggle,
   children,
@@ -54,6 +67,7 @@ export default function LoadRow({
   rejectionCount: number;
   chargeTotal: number;
   hasSelectedLot: boolean;
+  customerUpdate?: { sentAt: string; body: string } | null;
   open: boolean;
   onToggle: () => void;
   children?: ReactNode;
@@ -117,7 +131,31 @@ export default function LoadRow({
       </Pill>,
     );
   } else if (load.status === "on_the_road") {
-    etas.push(load.eta_note?.trim() ? <Pill key="d" tone="info">Delivery ETA {load.eta_note}</Pill> : <Pill key="d" tone="bad">No delivery ETA</Pill>);
+    const got = whenLabel(load.eta_note_at);
+    etas.push(
+      load.eta_note?.trim() ? (
+        <Pill key="d" tone="info" title={got ? `Update from the carrier, received ${got}` : undefined}>
+          {got ? `Received ${got} - ` : "Delivery ETA "}
+          {load.eta_note}
+        </Pill>
+      ) : (
+        <Pill key="d" tone="bad">No delivery ETA</Pill>
+      ),
+    );
+    // The last ETA email to the customer: green when it went out after the carrier's latest update, amber when the
+    // carrier has updated since.
+    if (customerUpdate) {
+      const stale = load.eta_note_at ? new Date(load.eta_note_at).getTime() > new Date(customerUpdate.sentAt).getTime() + 60_000 : false;
+      etas.push(
+        <Pill key="cu" tone={stale ? "warn" : "ok"} title={customerUpdate.body}>
+          {stale ? "Customer not updated since " : "Customer updated "}
+          {stale ? whenLabel(load.eta_note_at) : whenLabel(customerUpdate.sentAt)}
+          {stale ? ` (last sent ${whenLabel(customerUpdate.sentAt)})` : ""}
+        </Pill>,
+      );
+    } else if (load.eta_note?.trim()) {
+      etas.push(<Pill key="cu" tone="quiet">No customer update sent</Pill>);
+    }
   }
   const extras = flags.filter((f) => ["Rejection", "Claim", "POD to review", "Pending POD", "Rate con not signed"].includes(f.text));
   const extraPills = [

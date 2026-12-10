@@ -154,6 +154,8 @@ export interface Load {
   brokers: Broker | null;
   notes: string | null;
   eta_note: string | null;
+  // When eta_note last changed = when the carrier's latest update came in (migration 213).
+  eta_note_at?: string | null;
   ready_to_load: boolean;
   rate_con_sent: boolean;
   // Always false now: the Source City is only the lane and the pickups are load_pickups (migration 176, migration 209 moved the old ones over).

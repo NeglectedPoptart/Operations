@@ -35,6 +35,7 @@ export default function BoardClient({
   rejectionsByLoadId,
   selectedLotsByLoadId,
   submissions,
+  customerUpdateByLoadId,
 }: {
   loads: Load[];
   brokers: Broker[];
@@ -45,6 +46,7 @@ export default function BoardClient({
   rejectionsByLoadId: Record<string, LoadRejection[]>;
   selectedLotsByLoadId: Record<string, string[]>;
   submissions: Submissions;
+  customerUpdateByLoadId: Record<string, { sentAt: string; body: string }>;
 }) {
   const [editingLoad, setEditingLoad] = useState<Load | null | undefined>(
     undefined,
@@ -132,6 +134,7 @@ export default function BoardClient({
         rejectionCount={rejectionsByLoadId[load.id]?.length ?? 0}
         chargeTotal={(chargesByLoadId[load.id] ?? []).reduce((sum, c) => sum + Number(c.amount), 0)}
         hasSelectedLot={(selectedLotsByLoadId[load.id] ?? []).length > 0}
+        customerUpdate={customerUpdateByLoadId[load.id] ?? null}
         open={openIds.has(load.id)}
         onToggle={() => toggleOpen(load.id)}
       >

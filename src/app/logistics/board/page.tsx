@@ -75,6 +75,24 @@ export default async function BoardPage() {
   // What carriers sent (PODs, charge requests - migration 163); never stops the List from loading.
   const submissions = await loadSubmissions(supabase);
 
+  // The last ETA email sent to the customer for each load (Customer ETA agent). Fetched on its own so the
+  // List still loads if the agent isn't set up; the newest sent email per load wins.
+  const customerUpdateByLoadId: Record<string, { sentAt: string; body: string }> = {};
+  const { data: etaAgent } = await supabase.from("agents").select("id").eq("key", "customer_eta").maybeSingle();
+  if (etaAgent) {
+    const { data: sentRows } = await supabase
+      .from("agent_threads")
+      .select("record_ids, sent_at, body")
+      .eq("agent_id", etaAgent.id)
+      .in("status", ["sent", "replied", "no_reply"])
+      .not("sent_at", "is", null)
+      .order("sent_at", { ascending: false })
+      .limit(600);
+    for (const t of (sentRows ?? []) as { record_ids: string[]; sent_at: string; body: string }[]) {
+      for (const id of t.record_ids ?? []) if (!(id in customerUpdateByLoadId)) customerUpdateByLoadId[id] = { sentAt: t.sent_at, body: t.body };
+    }
+  }
+
   const hubOptions = ((hubs ?? []) as Hub[]).map((h) => h.name);
   const cityOptions = ((destinationCities ?? []) as DestinationCity[]).map((c) => `${c.city}, ${c.state}`);
   const allLoads = (loads ?? []) as unknown as Load[];
@@ -112,6 +130,7 @@ export default async function BoardPage() {
       rejectionsByLoadId={rejectionsByLoadId}
       selectedLotsByLoadId={selectedLotsByLoadId}
       submissions={submissions}
+      customerUpdateByLoadId={customerUpdateByLoadId}
     />
   );
 }
