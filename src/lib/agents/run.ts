@@ -408,12 +408,8 @@ async function runLoadEta(db: SupabaseClient, agent: Agent, force: boolean): Pro
 
 function customerStopBlock(load: Load, stop: NonNullable<Load["load_stops"]>[number]): string {
   const refs = [stop.po_number && `PO ${stop.po_number}`, stop.order_number && `Order ${stop.order_number}`].filter(Boolean).join(" - ");
-  const delivery = [stop.delivery_date && shortDate(stop.delivery_date), stop.delivery_time, stop.appointment && `appt ${stop.appointment}`]
-    .filter(Boolean)
-    .join(" ");
   return [
     refs || "Your order",
-    ...(delivery ? [`   Scheduled delivery: ${delivery}`] : []),
     `   Latest from the carrier: ${(load.eta_note ?? "").trim()}`,
   ].join("\n");
 }
@@ -518,7 +514,8 @@ async function runCustomerEta(db: SupabaseClient, agent: Agent, force: boolean, 
 
     // Only worth sending if at least one load's ETA is new or changed since the last email to them.
     const blocks = group.entries.map((e) => customerStopBlock(e.load, e.stop));
-    const earlier = mine.filter((t) => t.status !== "draft").map((t) => t.body);
+    // Emails sent before the scheduled-delivery line was dropped still count as "already sent" for the same ETA.
+    const earlier = mine.filter((t) => t.status !== "draft").map((t) => t.body.replace(/\n {3}Scheduled delivery:[^\n]*/g, ""));
     if (blocks.every((b) => earlier.some((body) => body.includes(b)))) continue;
 
     const tag = newTag();
