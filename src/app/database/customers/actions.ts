@@ -16,17 +16,18 @@ function refresh() {
 export interface CustomerOption {
   name: string;
   is_hbw: boolean;
+  hbw_customers: string[];
 }
 
 // The active customers, for the pickers on a load's drops.
 export async function listCustomerOptions(): Promise<CustomerOption[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase.from("customers").select("name, is_hbw").eq("active", true).order("name", { ascending: true });
+  const { data, error } = await supabase.from("customers").select("name, is_hbw, hbw_customers").eq("active", true).order("name", { ascending: true });
   if (error) return [];
-  return (data ?? []) as CustomerOption[];
+  return ((data ?? []) as CustomerOption[]).map((c) => ({ ...c, hbw_customers: c.hbw_customers ?? [] }));
 }
 
-export type CustomerPatch = Partial<Pick<Customer, "name" | "to_emails" | "cc_emails" | "contact_name" | "phone" | "email" | "terms" | "notes" | "is_hbw" | "active">>;
+export type CustomerPatch = Partial<Pick<Customer, "name" | "to_emails" | "cc_emails" | "contact_name" | "phone" | "email" | "terms" | "notes" | "is_hbw" | "hbw_customers" | "active">>;
 
 const clean = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
 
@@ -51,6 +52,7 @@ export async function updateCustomer(id: string, patch: CustomerPatch): Promise<
   const update: Record<string, unknown> = {};
   for (const k of ["to_emails", "cc_emails", "contact_name", "phone", "email", "terms", "notes"] as const) if (k in patch) update[k] = clean(patch[k]);
   if ("is_hbw" in patch) update.is_hbw = !!patch.is_hbw;
+  if (patch.hbw_customers) update.hbw_customers = [...new Set(patch.hbw_customers.map((s) => s.trim()).filter(Boolean))];
   if ("active" in patch) update.active = !!patch.active;
 
   let renamed: { oldKey: string; name: string } | null = null;

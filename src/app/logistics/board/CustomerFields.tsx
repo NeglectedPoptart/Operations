@@ -29,6 +29,8 @@ export function isHbwName(name: string, customers: CustomerOption[]): boolean {
   return customers.some((c) => c.is_hbw && customerKey(c.name) === key);
 }
 
+const OTHER = "__other__";
+
 // A drop's customer + (for HBW) who it is really being delivered to. Used by the Add/Edit Load drops and the
 // rate-confirmation import, so both behave the same.
 export default function CustomerFields({
@@ -52,6 +54,11 @@ export default function CustomerFields({
 }) {
   const customers = useCustomers();
   const hbw = isHbwName(clientName, customers);
+  const [other, setOther] = useState(false);
+  // HBW's own list of customers (Database > Customers) is the drop-down; "Other" lets a one-off be typed.
+  const hbwKey = customerKey(clientName);
+  const options = customers.find((c) => c.is_hbw && customerKey(c.name) === hbwKey)?.hbw_customers ?? [];
+  const inList = options.includes(deliverTo);
   const clientList = `${idPrefix}-customers`;
   const toList = `${idPrefix}-deliver-to`;
   return (
@@ -70,13 +77,38 @@ export default function CustomerFields({
           <label className={labelClass}>
             Delivering to <span className="font-normal text-purple-700">(who HBW is selling to - we still invoice HBW)</span>
           </label>
-          <input
-            value={deliverTo}
-            onChange={(e) => onDeliverTo(e.target.value)}
-            list={toList}
-            placeholder="HBW's customer"
-            className={`${inputClass} ${deliverTo.trim() === "" ? "border-red-400" : ""}`}
-          />
+          {options.length > 0 && (
+            <select
+              value={inList ? deliverTo : other || deliverTo.trim() ? OTHER : ""}
+              onChange={(e) => {
+                if (e.target.value === OTHER) {
+                  setOther(true);
+                  if (inList) onDeliverTo("");
+                } else {
+                  setOther(false);
+                  onDeliverTo(e.target.value);
+                }
+              }}
+              className={`${inputClass} ${deliverTo.trim() === "" && !other ? "border-red-400" : ""}`}
+            >
+              <option value="">Pick HBW&apos;s customer…</option>
+              {options.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+              <option value={OTHER}>Other…</option>
+            </select>
+          )}
+          {(options.length === 0 || (!inList && (other || deliverTo.trim() !== ""))) && (
+            <input
+              value={deliverTo}
+              onChange={(e) => onDeliverTo(e.target.value)}
+              list={toList}
+              placeholder="HBW's customer"
+              className={`${inputClass} ${options.length > 0 ? "mt-1" : ""} ${deliverTo.trim() === "" ? "border-red-400" : ""}`}
+            />
+          )}
           <datalist id={toList}>
             {customers
               .filter((c) => !c.is_hbw)

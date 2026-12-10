@@ -1989,6 +1989,8 @@ export interface Customer {
   terms: string | null;
   notes: string | null;
   is_hbw: boolean;
+  // For an HBW customer: the customers HBW sells to - the "Delivering to" drop-down on its drops (migration 215).
+  hbw_customers: string[];
   active: boolean;
   created_at: string;
   updated_at: string;

@@ -158,6 +158,7 @@ function CustomerRow({
               <textarea key={`${c.id}-notes-${c.notes ?? ""}`} defaultValue={c.notes ?? ""} rows={2} onBlur={(e) => e.target.value.trim() !== (c.notes ?? "").trim() && onPatch({ notes: e.target.value })} className={input} />
             </div>
           </div>
+          {c.is_hbw && <HbwCustomersEditor list={c.hbw_customers ?? []} onChange={(l) => onPatch({ hbw_customers: l })} />}
           <div className="flex flex-wrap items-center gap-4 text-sm">
             <label className="flex items-center gap-1.5">
               <input type="checkbox" checked={c.is_hbw} onChange={(e) => onPatch({ is_hbw: e.target.checked })} /> HBW (sister company - loads ask who it is delivered to)
@@ -184,6 +185,37 @@ function CustomerRow({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// The customers HBW sells to - the "Delivering to" drop-down on an HBW drop.
+function HbwCustomersEditor({ list, onChange }: { list: string[]; onChange: (l: string[]) => void }) {
+  const [name, setName] = useState("");
+  function add() {
+    const n = name.trim();
+    if (!n || list.some((x) => x.toLowerCase() === n.toLowerCase())) return setName("");
+    onChange([...list, n]);
+    setName("");
+  }
+  return (
+    <div className="space-y-1.5 rounded-md border border-purple-300/40 p-2">
+      <label className={label}>HBW&apos;s customers - the choices for &quot;Delivering to&quot; on a load</label>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {list.length === 0 && <span className="text-xs text-black/50 dark:text-white/50">None yet</span>}
+        {list.map((n) => (
+          <span key={n} className="inline-flex items-center gap-1 rounded bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-900">
+            {n}
+            <button onClick={() => onChange(list.filter((x) => x !== n))} className="text-purple-700 hover:text-red-600" aria-label={`Remove ${n}`}>
+              ×
+            </button>
+          </span>
+        ))}
+        <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="Add a customer" className="w-40 rounded border border-gray-300 bg-white px-2 py-0.5 text-xs text-black" />
+        <button onClick={add} disabled={!name.trim()} className="rounded bg-green-600 px-2 py-0.5 text-xs font-medium text-white disabled:opacity-50">
+          Add
+        </button>
+      </div>
     </div>
   );
 }
