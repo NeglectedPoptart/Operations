@@ -6,7 +6,7 @@ import UpdateStatusButton from "@/components/UpdateStatusButton";
 import { formatDate } from "@/lib/dates";
 import { copyOrDownloadPng, renderPriceSheetPng, type CanvasBlock, type MonoRow } from "@/lib/fobPricing";
 import type { LocalInbound } from "@/lib/types";
-import { addLocalInboundRow, deleteLocalInboundRow, updateLocalInboundRow } from "./actions";
+import { addLocalInboundRow, addLocalInboundRows, approveInHouseTransfer, readInboundsScreenshot, type InboundDraft, deleteLocalInboundRow, updateLocalInboundRow } from "./actions";
 
 const LOCAL_INBOUND_HEADERS = ["PO", "PU", "Vendor", "Loading Warehouse", "ETA", "Notes"];
 
@@ -58,18 +58,34 @@ function InboundRow({
   onFieldSave,
   onChangeStatus,
   onDelete,
+  canApproveTransfer,
 }: {
   item: LocalInbound;
   open: boolean;
   onToggle: () => void;
-  onFieldSave: (id: string, patch: Partial<LocalInbound>) => void;
+  onFieldSave: (id: string, patch: Partial<LocalInbound>, localOnly?: boolean) => void;
   onChangeStatus: (id: string, status: Status) => void;
   onDelete: (id: string) => void;
+  canApproveTransfer: boolean;
 }) {
+  const [approving, setApproving] = useState(false);
+  const [approveError, setApproveError] = useState<string | null>(null);
   const arrived = item.status === "arrived";
   const bar = item.quality_checked ? "bg-green-500" : arrived ? "bg-black/15 dark:bg-white/20" : "bg-amber-400";
 
-  const edit = (key: "po" | "pu_info" | "vendor" | "loading_warehouse" | "eta" | "notes", label: string, extra = "") => (
+  async function approve() {
+    setApproving(true);
+    setApproveError(null);
+    try {
+      const res = await approveInHouseTransfer(item.id);
+      if ("error" in res) setApproveError(res.error);
+      else onFieldSave(item.id, { transfer_approved_at: res.approvedAt, transfer_approved_by: res.approvedBy }, true);
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  const edit = (key: "po" | "pu_info" | "vendor" | "loading_warehouse" | "eta" | "notes" | "transfer_their_po" | "transfer_customer_no", label: string, extra = "") => (
     <label className={`${fieldLabel} ${extra}`}>
       {label}
       <input defaultValue={item[key] ?? ""} onBlur={(e) => e.target.value !== (item[key] ?? "") && onFieldSave(item.id, { [key]: e.target.value })} className={field} />
@@ -81,6 +97,11 @@ function InboundRow({
       <path d="M9 6l6 6-6 6" />
     </svg>
   );
+  const transferPill = item.in_house_transfer ? (
+    <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-medium leading-tight ${item.transfer_approved_at ? PILL.ok : "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"}`}>
+      {item.transfer_approved_at ? "Transfer approved" : "In-house transfer"}
+    </span>
+  ) : null;
   const qc = (
     <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-medium leading-tight ${item.quality_checked ? PILL.ok : arrived ? PILL.quiet : PILL.warn}`}>
       {item.quality_checked ? "QC done" : arrived ? "No QC" : "QC pending"}
@@ -113,7 +134,7 @@ function InboundRow({
           <p className="truncate text-xs">{item.loading_warehouse?.trim() || <span className={quiet}>No warehouse</span>}</p>
           <p className="truncate text-xs">{item.eta?.trim() ? `ETA ${item.eta}` : <span className={quiet}>No ETA</span>}</p>
           <p className="truncate text-xs text-black/70 dark:text-white/70">{item.notes}</p>
-          <span className="justify-self-end">{qc}</span>
+          <span className="flex flex-col items-end gap-0.5 justify-self-end">{qc}{transferPill}</span>
           {chevron}
         </div>
 
@@ -125,7 +146,7 @@ function InboundRow({
               <p className="truncate text-sm font-medium">
                 {item.po?.trim() || <span className={quiet}>(no PO)</span>} <span className="text-[11px] font-normal text-black/55 dark:text-white/55">{item.pu_info ? `PU ${item.pu_info}` : ""}</span>
               </p>
-              {qc}
+              <span className="flex items-center gap-1">{transferPill}{qc}</span>
             </div>
             <p className="truncate text-xs text-black/70 dark:text-white/70">
               {[item.vendor?.trim(), item.loading_warehouse?.trim()].filter(Boolean).join(" · ") || "No vendor or warehouse"}
@@ -148,6 +169,35 @@ function InboundRow({
             {edit("loading_warehouse", "Loading warehouse")}
             {edit("eta", "ETA")}
             {edit("notes", "Notes")}
+          </div>
+          <div className="space-y-2 rounded-md border border-black/10 p-2 dark:border-white/10">
+            <label className="flex cursor-pointer items-center gap-1.5 text-sm font-medium">
+              <input type="checkbox" checked={!!item.in_house_transfer} onChange={(e) => onFieldSave(item.id, { in_house_transfer: e.target.checked })} className="h-4 w-4 accent-blue-600" />
+              In-house transfer
+            </label>
+            {item.in_house_transfer && (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {edit("transfer_their_po", "Their PO")}
+                  {edit("transfer_customer_no", "Customer #")}
+                </div>
+                {item.transfer_approved_at ? (
+                  <p className="text-xs font-medium text-green-700 dark:text-green-400">
+                    Approved by {item.transfer_approved_by ?? "Travis"} on {formatDate(item.transfer_approved_at.slice(0, 10))} - emailed to Envision.
+                  </p>
+                ) : canApproveTransfer ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button onClick={approve} disabled={approving} className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60">
+                      {approving ? "Sending..." : "Approve Transfer"}
+                    </button>
+                    <span className="text-[11px] text-black/50 dark:text-white/50">Emails Envision with our PO, their PO and the customer #.</span>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-black/50 dark:text-white/50">Waiting on Travis to approve.</p>
+                )}
+                {approveError && <p className="text-xs text-red-600">{approveError}</p>}
+              </>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex cursor-pointer items-center gap-1.5 text-sm font-medium">
@@ -176,7 +226,112 @@ function InboundRow({
   );
 }
 
-export default function LocalInboundsClient({ initialItems, entryDate }: { initialItems: LocalInbound[]; entryDate: string }) {
+type Draft = InboundDraft & { duplicate: boolean; keep: boolean };
+
+// Attach (or paste) a screenshot of the inbound grid; the rows are read and shown for a check before they are added.
+function ScreenshotImport({ entryDate, nextPosition, onAdded, onClose }: { entryDate: string; nextPosition: number; onAdded: (rows: LocalInbound[]) => void; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Draft[] | null>(null);
+
+  async function load(file: File | undefined) {
+    if (!file || !file.type.startsWith("image/")) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result).split(",")[1] ?? "");
+        fr.onerror = () => reject(new Error("read"));
+        fr.readAsDataURL(file);
+      });
+      const res = await readInboundsScreenshot(base64, file.type, entryDate);
+      if ("error" in res) setError(res.error);
+      else setDrafts(res.rows.map((r) => ({ ...r, keep: !r.duplicate })));
+    } catch {
+      setError("Couldn't read that - try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function add() {
+    const rows = (drafts ?? []).filter((d) => d.keep).map(({ duplicate: _d, keep: _k, ...r }) => r);
+    if (rows.length === 0) return;
+    setBusy(true);
+    try {
+      onAdded(await addLocalInboundRows(entryDate, nextPosition, rows));
+      onClose();
+    } catch {
+      setError("Couldn't add those - try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-10" onClick={() => !busy && onClose()}>
+      <div
+        className="w-full max-w-5xl space-y-3 rounded-xl bg-white p-5 text-black shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+        onPaste={(e) => void load([...e.clipboardData.files].find((f) => f.type.startsWith("image/")))}
+      >
+        <div>
+          <h2 className="text-lg font-bold">Add inbounds from a screenshot</h2>
+          <p className="text-xs text-black/60">Attach or paste (Ctrl+V) a screenshot of the inbound grid. Check the rows, then add them to Pending.</p>
+        </div>
+        {!drafts && (
+          <label className="block cursor-pointer rounded-md border-2 border-dashed border-black/20 p-6 text-center text-sm text-black/60 hover:bg-black/5">
+            {busy ? "Reading the screenshot..." : "Click to choose a screenshot, or paste one here"}
+            <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => void load(e.target.files?.[0])} />
+          </label>
+        )}
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        {drafts && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-black/15 text-black/55">
+                  <th className="p-1" />
+                  {LOCAL_INBOUND_HEADERS.map((h) => (
+                    <th key={h} className="p-1 font-medium">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {drafts.map((d, n) => (
+                  <tr key={n} className={`border-b border-black/10 ${d.keep ? "" : "opacity-50"}`}>
+                    <td className="p-1">
+                      <input type="checkbox" checked={d.keep} onChange={(e) => setDrafts((p) => p!.map((x, i) => (i === n ? { ...x, keep: e.target.checked } : x)))} className="h-4 w-4 accent-green-600" />
+                    </td>
+                    <td className="p-1 font-medium">
+                      {d.po}
+                      {d.duplicate && <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-900">already listed</span>}
+                    </td>
+                    <td className="p-1">{d.pu_info}</td>
+                    <td className="p-1">{d.vendor}</td>
+                    <td className="p-1">{d.loading_warehouse}</td>
+                    <td className="p-1">{d.eta}</td>
+                    <td className="p-1">{d.notes}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="flex justify-end gap-2">
+          <button onClick={onClose} disabled={busy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm hover:bg-black/5">Cancel</button>
+          {drafts && (
+            <button onClick={add} disabled={busy || !drafts.some((d) => d.keep)} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60">
+              {busy ? "Adding..." : `Add ${drafts.filter((d) => d.keep).length} to Pending`}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function LocalInboundsClient({ initialItems, entryDate, canApproveTransfer }: { initialItems: LocalInbound[]; entryDate: string; canApproveTransfer: boolean }) {
   const confirm = useConfirm();
   const [items, setItems] = useState(initialItems);
   const [tab, setTab] = useState<Status>("pending");
@@ -184,6 +339,7 @@ export default function LocalInboundsClient({ initialItems, entryDate }: { initi
   const [adding, setAdding] = useState(false);
   const [imageStatus, setImageStatus] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [importing, setImporting] = useState(false);
 
   const pending = items.filter((i) => i.status === "pending");
   const loadingDirect = items.filter((i) => i.status === "loading_direct");
@@ -221,9 +377,9 @@ export default function LocalInboundsClient({ initialItems, entryDate }: { initi
     }
   }
 
-  function handleFieldSave(id: string, patch: Partial<LocalInbound>) {
+  function handleFieldSave(id: string, patch: Partial<LocalInbound>, localOnly = false) {
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
-    updateLocalInboundRow(id, patch).catch(() => {});
+    if (!localOnly) updateLocalInboundRow(id, patch).catch(() => {});
   }
 
   function handleChangeStatus(id: string, status: Status) {
@@ -279,6 +435,9 @@ export default function LocalInboundsClient({ initialItems, entryDate }: { initi
               </button>
             )}
             <span className="flex-1" />
+            <button onClick={() => setImporting(true)} className="rounded-md border border-green-600 px-3 py-1.5 text-sm font-medium text-green-700 hover:bg-green-50 dark:text-green-400">
+              Add from Screenshot
+            </button>
             <button
               onClick={handleAddRow}
               disabled={adding}
@@ -334,6 +493,7 @@ export default function LocalInboundsClient({ initialItems, entryDate }: { initi
                   onFieldSave={handleFieldSave}
                   onChangeStatus={handleChangeStatus}
                   onDelete={handleDelete}
+                  canApproveTransfer={canApproveTransfer}
                 />
               ))}
             </div>
@@ -344,6 +504,18 @@ export default function LocalInboundsClient({ initialItems, entryDate }: { initi
           </p>
         </div>
       </div>
+      {importing && (
+        <ScreenshotImport
+          entryDate={entryDate}
+          nextPosition={items.length > 0 ? Math.max(...items.map((i) => i.position)) + 1 : 1}
+          onAdded={(rows) => {
+            setItems((prev) => [...prev, ...rows]);
+            setTab("pending");
+            setSearch("");
+          }}
+          onClose={() => setImporting(false)}
+        />
+      )}
     </div>
   );
 }

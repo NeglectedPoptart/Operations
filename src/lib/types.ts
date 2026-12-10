@@ -270,6 +270,12 @@ export interface LocalInbound {
   notes: string | null;
   status: LocalInboundStatus;
   quality_checked: boolean;
+  // migration 210: in-house transfer approved by email to the warehouse
+  in_house_transfer?: boolean;
+  transfer_their_po?: string | null;
+  transfer_customer_no?: string | null;
+  transfer_approved_at?: string | null;
+  transfer_approved_by?: string | null;
   created_at: string;
   updated_at: string;
 }
