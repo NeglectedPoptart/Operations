@@ -24,5 +24,9 @@ export default async function ColdInventoryPage() {
     .order("received_at", { ascending: false })
     .limit(1);
 
-  return <ColdInventoryClient initialItems={(data ?? []) as ColdInventoryItem[]} lastEmail={((imports ?? [])[0] ?? null) as ColdInventoryImport | null} />;
+  // Days with a saved copy (version history). Fetched on its own so the page works before migration 212.
+  const { data: snaps } = await supabase.from("cold_inventory_snapshots").select("snapshot_date").order("snapshot_date", { ascending: false }).limit(400);
+  const snapshotDates = (snaps ?? []).map((s) => s.snapshot_date as string);
+
+  return <ColdInventoryClient snapshotDates={snapshotDates} initialItems={(data ?? []) as ColdInventoryItem[]} lastEmail={((imports ?? [])[0] ?? null) as ColdInventoryImport | null} />;
 }

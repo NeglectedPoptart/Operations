@@ -12,7 +12,7 @@ import {
   type ParsedColdInventoryItem,
 } from "@/lib/coldInventoryParse";
 import type { ColdInventoryImport, ColdInventoryItem, ColdInventoryStatus } from "@/lib/types";
-import { applyColdInventoryEmail, importColdInventory, readColdInventoryXlsx, updateColdInventoryNotes, updateColdInventoryStatus } from "./actions";
+import { applyColdInventoryEmail, importColdInventory, loadColdSnapshot, readColdInventoryXlsx, updateColdInventoryNotes, updateColdInventoryStatus } from "./actions";
 
 const STATUS_CYCLE: (ColdInventoryStatus | null)[] = [null, "good", "issue", "dump"];
 
@@ -85,10 +85,12 @@ function InventorySection({
   title,
   items,
   onCycleStatus,
+  readOnly,
 }: {
   title: string;
   items: ColdInventoryItem[];
   onCycleStatus: (item: ColdInventoryItem) => void;
+  readOnly?: boolean;
 }) {
   const columnGroups = useMemo(() => buildColumnGroups(items), [items]);
   const manifests = useMemo(() => buildManifestList(items), [items]);
@@ -164,7 +166,7 @@ function InventorySection({
                       <td key={s.key} className="border-l border-black/10 p-0 dark:border-white/10">
                         <button
                           type="button"
-                          onClick={() => onCycleStatus(item)}
+                          onClick={() => !readOnly && onCycleStatus(item)}
                           title={
                             item.carried_over
                               ? `${statusLabel(item.status)} - carried over from a previous day`
@@ -192,10 +194,12 @@ function FlaggedItemsTable({
   items,
   onCycleStatus,
   onNotesSave,
+  readOnly,
 }: {
   items: ColdInventoryItem[];
   onCycleStatus: (item: ColdInventoryItem) => void;
   onNotesSave: (id: string, notes: string) => void;
+  readOnly?: boolean;
 }) {
   if (items.length === 0) return null;
 
@@ -226,7 +230,7 @@ function FlaggedItemsTable({
                 <td className="px-1 py-1">
                   <button
                     type="button"
-                    onClick={() => onCycleStatus(item)}
+                    onClick={() => !readOnly && onCycleStatus(item)}
                     className={`rounded px-2 py-0.5 text-xs font-semibold ${cellClasses(item.status)}`}
                   >
                     {statusLabel(item.status)}
@@ -243,6 +247,7 @@ function FlaggedItemsTable({
                 <td className="min-w-[14rem] px-1 py-1">
                   <input
                     defaultValue={item.notes ?? ""}
+                    readOnly={readOnly}
                     onBlur={(e) => onNotesSave(item.id, e.target.value)}
                     placeholder="Notes..."
                     className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black"
@@ -311,8 +316,15 @@ function EmailedReportBanner({ report }: { report: ColdInventoryImport | null })
   );
 }
 
-export default function ColdInventoryClient({ initialItems, lastEmail }: { initialItems: ColdInventoryItem[]; lastEmail: ColdInventoryImport | null }) {
-  const [items, setItems] = useState(initialItems);
+export default function ColdInventoryClient({ initialItems, lastEmail, snapshotDates }: { initialItems: ColdInventoryItem[]; lastEmail: ColdInventoryImport | null; snapshotDates: string[] }) {
+  const [liveItems, setItems] = useState(initialItems);
+  // Version history: null = today's live list; a date = that day's saved copy (read-only).
+  const [viewDate, setViewDate] = useState<string | null>(null);
+  const [pastItems, setPastItems] = useState<ColdInventoryItem[]>([]);
+  const [loadingDay, setLoadingDay] = useState(false);
+  const [savedDays, setSavedDays] = useState(snapshotDates);
+  const readOnly = viewDate !== null;
+  const items = readOnly ? pastItems : liveItems;
   const [showPaste, setShowPaste] = useState(initialItems.length === 0);
   const [pasteText, setPasteText] = useState("");
   const [previewItems, setPreviewItems] = useState<ParsedColdInventoryItem[] | null>(null);
@@ -360,8 +372,11 @@ export default function ColdInventoryClient({ initialItems, lastEmail }: { initi
     if (!previewItems) return;
     setImporting(true);
     try {
-      const result = await importColdInventory(previewItems);
+      const day = reportMeta?.reportDate ?? todayISO();
+      const result = await importColdInventory(previewItems, day);
       setItems(result);
+      setViewDate(null);
+      setSavedDays((d) => (d.includes(day) ? d : [day, ...d].sort().reverse()));
       setPreviewItems(null);
       setReportMeta(null);
       setPasteText("");
@@ -401,6 +416,25 @@ export default function ColdInventoryClient({ initialItems, lastEmail }: { initi
     setPreviewItems(null);
     setReportMeta(null);
     setParseError(null);
+  }
+
+  // Newest saved day is the live list; earlier ones are history. Today's live list counts as the newest day.
+  const liveDay = savedDays[0] ?? todayISO();
+  const daysAsc = useMemo(() => [...new Set([...savedDays, liveDay])].sort(), [savedDays, liveDay]);
+  const currentDay = viewDate ?? liveDay;
+  const dayIdx = daysAsc.indexOf(currentDay);
+
+  async function goToDay(day: string) {
+    if (day === liveDay) {
+      setViewDate(null);
+      return;
+    }
+    setLoadingDay(true);
+    const rows = await loadColdSnapshot(day).catch(() => null);
+    setLoadingDay(false);
+    if (!rows) return;
+    setPastItems(rows);
+    setViewDate(day);
   }
 
   function handleCycleStatus(item: ColdInventoryItem) {
@@ -525,7 +559,47 @@ export default function ColdInventoryClient({ initialItems, lastEmail }: { initi
           </div>
         )}
 
-        <FlaggedItemsTable items={flaggedItems} onCycleStatus={handleCycleStatus} onNotesSave={handleNotesSave} />
+        {daysAsc.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              disabled={dayIdx <= 0 || loadingDay}
+              onClick={() => void goToDay(daysAsc[dayIdx - 1])}
+              className="rounded-md border border-black/20 px-3 py-1.5 text-sm disabled:opacity-40 dark:border-white/20"
+            >
+              ← Prev Day
+            </button>
+            <select
+              value={currentDay}
+              onChange={(e) => void goToDay(e.target.value)}
+              className="rounded-md border border-black/20 bg-transparent px-2 py-1.5 text-sm font-medium dark:border-white/20"
+            >
+              {[...daysAsc].reverse().map((d) => (
+                <option key={d} value={d} className="text-black">
+                  {formatDate(d)}
+                  {d === liveDay ? " (current)" : ""}
+                </option>
+              ))}
+            </select>
+            <button
+              disabled={dayIdx >= daysAsc.length - 1 || loadingDay}
+              onClick={() => void goToDay(daysAsc[dayIdx + 1])}
+              className="rounded-md border border-black/20 px-3 py-1.5 text-sm disabled:opacity-40 dark:border-white/20"
+            >
+              Next Day →
+            </button>
+            {readOnly && (
+              <>
+                <button onClick={() => setViewDate(null)} className="text-sm font-medium text-green-600 hover:underline">
+                  Back to current
+                </button>
+                <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Viewing a saved day - read only</span>
+              </>
+            )}
+            {loadingDay && <span className="text-xs text-black/40">loading…</span>}
+          </div>
+        )}
+
+        <FlaggedItemsTable items={flaggedItems} onCycleStatus={handleCycleStatus} onNotesSave={handleNotesSave} readOnly={readOnly} />
 
         {items.length === 0 ? (
           <p className="text-sm text-black/40 dark:text-white/40">
@@ -533,18 +607,20 @@ export default function ColdInventoryClient({ initialItems, lastEmail }: { initi
           </p>
         ) : (
           <div className="space-y-8">
-            <InventorySection title="Bell Peppers" items={sections.bellPeppers} onCycleStatus={handleCycleStatus} />
-            <InventorySection title="Broccoli" items={sections.broccoli} onCycleStatus={handleCycleStatus} />
+            <InventorySection title="Bell Peppers" items={sections.bellPeppers} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
+            <InventorySection title="Broccoli" items={sections.broccoli} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
             <InventorySection
               title="Carrots and Celery"
               items={sections.carrotsCelery}
               onCycleStatus={handleCycleStatus}
+              readOnly={readOnly}
             />
-            <InventorySection title="Lettuce" items={sections.lettuce} onCycleStatus={handleCycleStatus} />
+            <InventorySection title="Lettuce" items={sections.lettuce} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
             <InventorySection
               title="Everything Else"
               items={sections.everythingElse}
               onCycleStatus={handleCycleStatus}
+              readOnly={readOnly}
             />
           </div>
         )}

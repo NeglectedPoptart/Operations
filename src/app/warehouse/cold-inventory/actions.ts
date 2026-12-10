@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { readColdInventoryBuffer, replaceColdInventory } from "@/lib/coldInventoryImport";
+import { readColdInventoryBuffer, replaceColdInventory, saveColdSnapshot } from "@/lib/coldInventoryImport";
 import type { ColdInventoryItem, ColdInventoryStatus } from "@/lib/types";
 import type { ParsedColdInventoryItem } from "@/lib/coldInventoryParse";
 
@@ -32,9 +32,9 @@ export async function readColdInventoryXlsx(formData: FormData): Promise<ColdInv
 }
 
 // Full-replace import, reviewed fresh every day (see replaceColdInventory).
-export async function importColdInventory(items: ParsedColdInventoryItem[]): Promise<ColdInventoryItem[]> {
+export async function importColdInventory(items: ParsedColdInventoryItem[], reportDate?: string | null): Promise<ColdInventoryItem[]> {
   const supabase = await createClient();
-  const rows = await replaceColdInventory(supabase, items);
+  const rows = await replaceColdInventory(supabase, items, reportDate);
   revalidateAll();
   return rows;
 }
@@ -43,12 +43,12 @@ export async function importColdInventory(items: ParsedColdInventoryItem[]): Pro
 // date already loaded). Uses the lines saved with that email.
 export async function applyColdInventoryEmail(importId: string): Promise<{ count: number } | { error: string }> {
   const supabase = await createClient();
-  const { data: row, error } = await supabase.from("cold_inventory_imports").select("items").eq("id", importId).maybeSingle();
+  const { data: row, error } = await supabase.from("cold_inventory_imports").select("items, report_date").eq("id", importId).maybeSingle();
   if (error || !row) return { error: error?.message ?? "That email is no longer on file." };
   const items = (row.items ?? []) as ParsedColdInventoryItem[];
   if (items.length === 0) return { error: "That email has no inventory lines saved." };
   try {
-    await replaceColdInventory(supabase, items);
+    await replaceColdInventory(supabase, items, (row.report_date as string | null) ?? null);
     await supabase.from("cold_inventory_imports").update({ status: "applied", note: "Applied by hand." }).eq("id", importId);
     revalidateAll();
     return { count: items.length };
@@ -63,6 +63,7 @@ export async function updateColdInventoryStatus(id: string, status: ColdInventor
   const supabase = await createClient();
   const { error } = await supabase.from("cold_inventory_items").update({ status, carried_over: false }).eq("id", id);
   if (error) throw new Error(error.message);
+  await saveColdSnapshot(supabase);
   revalidateAll();
 }
 
@@ -73,5 +74,13 @@ export async function updateColdInventoryNotes(id: string, notes: string) {
     .update({ notes: notes.trim() === "" ? null : notes.trim() })
     .eq("id", id);
   if (error) throw new Error(error.message);
+  await saveColdSnapshot(supabase);
   revalidateAll();
+}
+
+// An earlier day's saved list, for paging back through Cold Inventory.
+export async function loadColdSnapshot(date: string): Promise<ColdInventoryItem[] | null> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("cold_inventory_snapshots").select("items").eq("snapshot_date", date).maybeSingle();
+  return data ? ((data.items ?? []) as ColdInventoryItem[]) : null;
 }

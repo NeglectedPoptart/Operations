@@ -1,7 +1,36 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import ExcelJS from "exceljs";
 import { findColdInventoryTable, parseColdInventoryPaste, type ParsedColdInventoryItem } from "./coldInventoryParse";
+import { todayISO } from "./dates";
 import type { ColdInventoryItem, ColdInventoryStatus } from "./types";
+
+// Version history: one saved copy of the whole list per day (cold_inventory_snapshots). Written on
+// every import and refreshed after every status/note change. Never throws - the table may not exist
+// yet (migration 212) and that must not break the import.
+export async function saveColdSnapshot(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: SupabaseClient<any, any, any>,
+  date?: string | null,
+): Promise<void> {
+  try {
+    let day = date ?? null;
+    if (!day) {
+      // A status/note edit belongs to the list currently loaded: the newest saved day, else today.
+      const { data: last } = await supabase.from("cold_inventory_snapshots").select("snapshot_date").order("snapshot_date", { ascending: false }).limit(1).maybeSingle();
+      day = (last?.snapshot_date as string | undefined) ?? todayISO();
+    }
+    const { data: rows } = await supabase
+      .from("cold_inventory_items")
+      .select("*")
+      .order("manifest_order", { ascending: true })
+      .order("column_order", { ascending: true });
+    await supabase
+      .from("cold_inventory_snapshots")
+      .upsert({ snapshot_date: day, items: rows ?? [], items_count: (rows ?? []).length, saved_at: new Date().toISOString() });
+  } catch {
+    /* history is best-effort */
+  }
+}
 
 // Shared by the Cold Inventory page (upload) and the HOPS inbox reader (the warehouse emails the
 // same Inventory Report .xlsx every morning).
@@ -68,6 +97,7 @@ export async function replaceColdInventory(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: SupabaseClient<any, any, any>,
   items: ParsedColdInventoryItem[],
+  reportDate?: string | null,
 ): Promise<ColdInventoryItem[]> {
   const { data: existingRows, error: fetchError } = await supabase
     .from("cold_inventory_items")
@@ -152,6 +182,7 @@ export async function replaceColdInventory(
     .order("manifest_order", { ascending: true })
     .order("column_order", { ascending: true });
   if (finalError) throw new Error(finalError.message);
+  await saveColdSnapshot(supabase, reportDate ?? todayISO());
   return (finalRows ?? []) as ColdInventoryItem[];
 }
 
@@ -211,7 +242,7 @@ export async function importColdInventoryEmail(
     }
 
     try {
-      await replaceColdInventory(db, read.items);
+      await replaceColdInventory(db, read.items, read.reportDate);
       await db.from("cold_inventory_imports").insert({ ...common, status: "applied" });
     } catch (err) {
       await db.from("cold_inventory_imports").insert({ ...common, status: "error", note: err instanceof Error ? err.message : String(err) });
