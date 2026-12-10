@@ -1559,6 +1559,8 @@ export interface SrSalesOrder {
   ship_date: string | null;
   status: SrSoStatus;
   notes: string | null;
+  // migration 211
+  customer_po?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1573,6 +1575,14 @@ export interface SrSoLine {
   qty_shipped: number;
   created_at: string;
   updated_at: string;
+}
+
+// Which lot(s) a sales-order line takes its cases from (migration 211).
+export interface SrSoLineLot {
+  id: string;
+  so_line_id: string;
+  lot_id: string;
+  qty: number;
 }
 
 // CRM: Companies -------

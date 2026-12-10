@@ -1,17 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { formatDate } from "@/lib/dates";
-import { SR_SO_STATUSES, type SrCustomer, type SrItem, type SrSalesOrder, type SrSoLine, type SrSoStatus } from "@/lib/types";
+import { SR_SO_STATUSES, type SrCustomer, type SrInventoryLot, type SrItem, type SrSalesOrder, type SrSoLine, type SrSoLineLot, type SrSoStatus } from "@/lib/types";
 import {
   addSoLine,
-  createCustomer,
   createSalesOrder,
-  deleteCustomer,
   deleteSalesOrder,
   deleteSoLine,
-  updateCustomer,
   updateSalesOrder,
   updateSoLine,
 } from "./actions";
@@ -43,23 +40,26 @@ export default function OrderEntryClient({
   initialSalesOrders,
   initialLines,
   items,
-  initialCustomers,
+  customers,
+  lineLots,
+  lots,
 }: {
   initialSalesOrders: SrSalesOrder[];
   initialLines: SrSoLine[];
   items: SrItem[];
-  initialCustomers: SrCustomer[];
+  customers: SrCustomer[];
+  lineLots: SrSoLineLot[];
+  lots: SrInventoryLot[];
 }) {
   const confirm = useConfirm();
   const [salesOrders, setSalesOrders] = useState(initialSalesOrders);
   const [lines, setLines] = useState(initialLines);
-  const [customers, setCustomers] = useState(initialCustomers);
+  const [openLines, setOpenLines] = useState<Set<string>>(new Set());
+  const lotById = new Map(lots.map((l) => [l.id, l]));
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [newOrderNumber, setNewOrderNumber] = useState("");
   const [newOrderCustomerId, setNewOrderCustomerId] = useState("");
   const [addingOrder, setAddingOrder] = useState(false);
-  const [newCustomerName, setNewCustomerName] = useState("");
-  const [addingCustomer, setAddingCustomer] = useState(false);
 
   function toggle(id: string) {
     setExpandedIds((prev) => {
@@ -117,37 +117,11 @@ export default function OrderEntryClient({
     await deleteSoLine(id).catch(() => {});
   }
 
-  async function handleAddCustomer() {
-    const name = newCustomerName.trim();
-    if (!name) return;
-    setAddingCustomer(true);
-    try {
-      const row = (await createCustomer(name)) as SrCustomer;
-      setCustomers((prev) => [...prev, row].sort((a, b) => a.name.localeCompare(b.name)));
-      setNewCustomerName("");
-    } catch {
-      alert(`Couldn't add "${name}" - a customer with that name may already exist.`);
-    } finally {
-      setAddingCustomer(false);
-    }
-  }
-
-  function handleCustomerSave(id: string, patch: Partial<SrCustomer>) {
-    setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
-    updateCustomer(id, patch).catch(() => {});
-  }
-
-  async function handleCustomerDelete(id: string, name: string) {
-    if (!(await confirm(`Delete customer "${name}"?`))) return;
-    setCustomers((prev) => prev.filter((c) => c.id !== id));
-    await deleteCustomer(id).catch(() => {});
-  }
-
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Order Entry</h1>
-        <p className="text-sm text-black/60 dark:text-white/60">Prototype ERP - Shipping/Receiving.</p>
+        <p className="text-sm text-black/60 dark:text-white/60">New orders are usually started from Inventory - tick the lines or lots you want, then Create Order.</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -197,7 +171,7 @@ export default function OrderEntryClient({
 
               {expanded && (
                 <div className="space-y-3 border-t border-black/10 p-4 dark:border-white/10">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
                     <label className="text-xs font-medium">
                       Customer
                       <select
@@ -212,6 +186,14 @@ export default function OrderEntryClient({
                           </option>
                         ))}
                       </select>
+                    </label>
+                    <label className="text-xs font-medium">
+                      Customer PO
+                      <input
+                        defaultValue={so.customer_po ?? ""}
+                        onBlur={(e) => handleOrderSave(so.id, { customer_po: e.target.value || null })}
+                        className={`${field} mt-1`}
+                      />
                     </label>
                     <label className="text-xs font-medium">
                       Order Date
@@ -253,9 +235,21 @@ export default function OrderEntryClient({
                         </tr>
                       </thead>
                       <tbody>
-                        {soLines.map((line) => (
-                          <tr key={line.id} className="border-t border-black/10 dark:border-white/10">
+                        {soLines.map((line) => {
+                          const assigned = lineLots.filter((a) => a.so_line_id === line.id);
+                          const isOpen = openLines.has(line.id);
+                          return (
+                          <Fragment key={line.id}>
+                          <tr className="border-t border-black/10 dark:border-white/10">
                             <td className="min-w-[9rem] px-1 py-1">
+                              {assigned.length > 0 && (
+                                <button
+                                  onClick={() => setOpenLines((prev) => { const next = new Set(prev); if (next.has(line.id)) next.delete(line.id); else next.add(line.id); return next; })}
+                                  className="mb-1 text-xs font-medium text-green-700 hover:underline dark:text-green-400"
+                                >
+                                  {isOpen ? "Hide" : "Show"} {assigned.length} lot{assigned.length === 1 ? "" : "s"}
+                                </button>
+                              )}
                               <select
                                 value={line.item_id ?? ""}
                                 onChange={(e) => handleLineSave(line.id, { item_id: e.target.value || null })}
@@ -294,7 +288,19 @@ export default function OrderEntryClient({
                               </button>
                             </td>
                           </tr>
-                        ))}
+                          {isOpen && assigned.map((a) => {
+                            const lot = lotById.get(a.lot_id);
+                            return (
+                              <tr key={a.id} className="bg-black/[0.02] text-xs dark:bg-white/[0.03]">
+                                <td className="px-3 py-1 pl-6">Lot {lot?.lot_number || "-"}{lot?.received_date ? ` - received ${formatDate(lot.received_date)}` : ""}</td>
+                                <td className="px-2 py-1">{a.qty} cs</td>
+                                <td colSpan={3} />
+                              </tr>
+                            );
+                          })}
+                          </Fragment>
+                          );
+                        })}
                         {soLines.length === 0 && (
                           <tr>
                             <td colSpan={5} className="px-3 py-3 text-center text-black/40 dark:text-white/40">
@@ -327,77 +333,6 @@ export default function OrderEntryClient({
           <p className="px-1 text-sm text-black/40 dark:text-white/40">No sales orders yet - add one above.</p>
         )}
       </div>
-
-      {/* Customers ------------------------------------------------------- */}
-      <section className="space-y-2">
-        <h2 className="border-b-2 border-green-600 pb-1 text-lg font-bold text-green-700 dark:text-green-400">Customers</h2>
-        <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10">
-          <table className="w-full text-sm">
-            <thead className="bg-black/5 text-left dark:bg-white/5">
-              <tr>
-                <th className="px-2 py-2">Name</th>
-                <th className="px-2 py-2">Contact</th>
-                <th className="px-2 py-2">Phone</th>
-                <th className="px-2 py-2">Email</th>
-                <th className="px-2 py-2">Terms</th>
-                <th className="w-16 px-2 py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {customers.map((c) => (
-                <tr key={c.id} className="border-t border-black/10 dark:border-white/10">
-                  <td className="min-w-[8rem] px-1 py-1">
-                    <input defaultValue={c.name} onBlur={(e) => handleCustomerSave(c.id, { name: e.target.value })} className={field} />
-                  </td>
-                  <td className="min-w-[7rem] px-1 py-1">
-                    <input
-                      defaultValue={c.contact_name ?? ""}
-                      onBlur={(e) => handleCustomerSave(c.id, { contact_name: e.target.value })}
-                      className={field}
-                    />
-                  </td>
-                  <td className="min-w-[7rem] px-1 py-1">
-                    <input defaultValue={c.phone ?? ""} onBlur={(e) => handleCustomerSave(c.id, { phone: e.target.value })} className={field} />
-                  </td>
-                  <td className="min-w-[8rem] px-1 py-1">
-                    <input defaultValue={c.email ?? ""} onBlur={(e) => handleCustomerSave(c.id, { email: e.target.value })} className={field} />
-                  </td>
-                  <td className="min-w-[6rem] px-1 py-1">
-                    <input defaultValue={c.terms ?? ""} onBlur={(e) => handleCustomerSave(c.id, { terms: e.target.value })} className={field} />
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <button onClick={() => handleCustomerDelete(c.id, c.name)} className="text-xs font-medium text-red-600 hover:underline">
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {customers.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-3 py-4 text-center text-black/40 dark:text-white/40">
-                    No customers yet.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <div className="flex items-center gap-2">
-          <input
-            value={newCustomerName}
-            onChange={(e) => setNewCustomerName(e.target.value)}
-            placeholder="Add a customer..."
-            className={`${field} max-w-xs`}
-          />
-          <button
-            onClick={handleAddCustomer}
-            disabled={addingCustomer || newCustomerName.trim() === ""}
-            className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60"
-          >
-            {addingCustomer ? "Adding..." : "+ Add Customer"}
-          </button>
-        </div>
-      </section>
     </div>
   );
 }

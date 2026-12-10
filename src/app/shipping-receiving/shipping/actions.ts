@@ -36,11 +36,16 @@ export async function shipSalesOrder(soId: string) {
       .order("received_date", { ascending: true });
     if (lotsError) throw new Error(lotsError.message);
 
+    // The lots assigned to this line (picked on Inventory) ship first, then the oldest lots fill any remainder.
+    const { data: assigned } = await supabase.from("sr_so_line_lots").select("lot_id, qty").eq("so_line_id", line.id);
+    const assignedQty = new Map((assigned ?? []).map((a) => [a.lot_id as string, Number(a.qty)]));
+    const ordered = [...(lots ?? [])].sort((a, b) => Number(assignedQty.has(b.id)) - Number(assignedQty.has(a.id)));
+
     let toShip = remainingToShip;
-    for (const lot of lots ?? []) {
+    for (const lot of ordered) {
       if (toShip <= 0) break;
       const onHand = lot.qty_on_hand ?? 0;
-      const deduct = Math.min(toShip, onHand);
+      const deduct = Math.min(assignedQty.has(lot.id) ? Math.min(toShip, assignedQty.get(lot.id)!) : toShip, onHand);
       const newQtyOnHand = onHand - deduct;
       const { error: lotUpdateError } = await supabase
         .from("sr_inventory_lots")

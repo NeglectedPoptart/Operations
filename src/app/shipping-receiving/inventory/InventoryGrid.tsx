@@ -1,18 +1,23 @@
 "use client";
 
 import { Fragment, useMemo, useState } from "react";
-import { addDays, todayISO } from "@/lib/dates";
+import { addDays, daysSince, todayISO } from "@/lib/dates";
 import { DEFAULT_WAREHOUSE, warehouseName } from "@/lib/warehouse";
-import type { MxCommodity, SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine } from "@/lib/types";
+import type { SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrSoLineLot } from "@/lib/types";
+import type { OrderDraftLine } from "./SalesOrderModal";
 
-// The Inventory screen, laid out like the iSolve inventory grid: one block per Comm / Var / PStyle / Label with a row per
-// Size and Grade, a "Sub" total under each block, and a colour bar for the variety.
-//   Phys     on hand now                         Order    open sales-order quantity not yet shipped
-//   Rec      received today                      Shipped  shipped on open orders / today
-//   In.T     on its way (expected inbounds, open POs)   Avl   Phys - Hold - Order
-//   InT m/d  expected inbounds arriving that day  Qty / Price / Amount - a scratch calculator for quoting from the grid
+// The Inventory screen, laid out like the iSolve inventory grid: one block per commodity with a row per Comm - Variety /
+// Carton or Plastic / Label / Size / Grade, a "Sub" total under each block, and a colour bar for the variety.
+//   On floor   cases in the warehouse now (everything received goes straight here from In.T)
+//   In.T       on its way (expected inbounds, open POs)
+//   Old Age    on floor, received more than OLD_AGE_DAYS ago
+//   Order      open sales-order cases not yet shipped
+//   Avl        On floor - Order
+// A row with more than one lot folds out to its lots (lot #, date received, cases left). Tick a line - or a lot - to add it
+// to the running list, then Create Order.
 
 const DAYS_AHEAD = 5;
+const OLD_AGE_DAYS = 7;
 
 const VARIETY_BAR: [RegExp, string] = [/./, "#9ca3af"];
 const BARS: [RegExp, string][] = [
@@ -26,38 +31,52 @@ const BARS: [RegExp, string][] = [
 ];
 const barColor = (variety: string) => (BARS.find(([re]) => re.test(variety)) ?? VARIETY_BAR)[1];
 
-interface Row {
+export interface GridLot {
+  id: string;
+  lotNumber: string;
+  received: string | null;
+  qty: number;
+  // Cases on open orders.
+  promised: number;
+}
+
+export interface Row {
   key: string;
   whse: string;
   comm: string;
   variety: string;
-  pstyle: string;
+  pack: string;
   label: string;
   size: string;
   grade: string;
   itemId: string | null;
   qtyPerPlt: number | null;
-  rawCommodity: string;
-  rawVariety: string;
-  phys: number;
-  rec: number;
+  onFloor: number;
   inT: number;
-  alert: number;
-  hold: number;
+  oldAge: number;
   order: number;
-  shipped: number;
   avl: number;
   byDay: number[];
+  lots: GridLot[];
 }
 
-type Totals = Pick<Row, "phys" | "rec" | "inT" | "alert" | "hold" | "order" | "shipped" | "avl" | "byDay">;
+type Totals = Pick<Row, "onFloor" | "inT" | "oldAge" | "order" | "avl" | "byDay">;
+
+// What is ticked on the grid: a whole line (any lots - the oldest fill it) or specific lots.
+export interface Picked {
+  whole: boolean;
+  lots: string[];
+}
 
 const n = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const fmt = (v: number) => v.toLocaleString("en-US");
 
 function blank(days: number): Totals {
-  return { phys: 0, rec: 0, inT: 0, alert: 0, hold: 0, order: 0, shipped: 0, avl: 0, byDay: Array(days).fill(0) };
+  return { onFloor: 0, inT: 0, oldAge: 0, order: 0, avl: 0, byDay: Array(days).fill(0) };
 }
+
+export const rowItemName = (r: Pick<Row, "comm" | "variety">) => [r.comm, r.variety].filter(Boolean).join(" - ");
+export const rowDescription = (r: Row) => [rowItemName(r), r.pack, [r.label, r.size, r.grade].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
 
 export default function InventoryGrid({
   lots,
@@ -66,10 +85,11 @@ export default function InventoryGrid({
   poLines,
   salesOrders,
   soLines,
+  lineLots,
   inbounds,
   inboundLines,
-  produce,
   onItemSave,
+  onCreateOrder,
 }: {
   lots: SrInventoryLot[];
   items: SrItem[];
@@ -77,34 +97,25 @@ export default function InventoryGrid({
   poLines: SrPoLine[];
   salesOrders: SrSalesOrder[];
   soLines: SrSoLine[];
+  lineLots: SrSoLineLot[];
   inbounds: SrInbound[];
   inboundLines: SrInboundLine[];
-  produce: MxCommodity[];
   onItemSave: (id: string, patch: Partial<SrItem>) => void;
+  onCreateOrder: (lines: OrderDraftLine[]) => void;
 }) {
   const [warehouse, setWarehouse] = useState("");
-  const [search, setSearch] = useState("");
-  const [showZero, setShowZero] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [quote, setQuote] = useState<Record<string, { qty: string; price: string }>>({});
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Record<string, Picked>>({});
+  const [price, setPrice] = useState<Record<string, string>>({});
 
   const today = todayISO();
   const days = useMemo(() => Array.from({ length: DAYS_AHEAD }, (_, i) => addDays(today, i + 1)), [today]);
-
-  // The Produce list: a Commodity or Variety that isn't on it is shown as a dropdown to pick the right one.
-  const lc = (v: string) => v.trim().toLowerCase();
-  const groupNames = useMemo(() => [...new Set(produce.map((c) => (c.commodity_group ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [produce]);
-  const varietiesOf = (group: string) =>
-    [...new Set(produce.filter((c) => lc(c.commodity_group ?? "") === lc(group)).map((c) => (c.variety ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const commodityOk = (r: Row) => !r.itemId || !r.rawCommodity || groupNames.some((g) => lc(g) === lc(r.rawCommodity));
-  const varietyOk = (r: Row) => !r.itemId || !r.rawVariety || (commodityOk(r) && varietiesOf(r.rawCommodity).some((v) => lc(v) === lc(r.rawVariety)));
 
   const { rows, warehouses } = useMemo(() => {
     const itemById = new Map(items.map((i) => [i.id, i]));
     const rowMap = new Map<string, Row>();
 
     // Where stock with no warehouse of its own (open orders, POs) is counted: the item's biggest warehouse.
-    const defaultWhse = DEFAULT_WAREHOUSE;
     const physByItemWhse = new Map<string, Map<string, number>>();
     for (const l of lots) {
       const id = l.item_id ?? "none";
@@ -113,7 +124,7 @@ export default function InventoryGrid({
       m.set(w, (m.get(w) ?? 0) + n(l.qty_on_hand));
       physByItemWhse.set(id, m);
     }
-    const primaryWhse = (itemId: string) => [...(physByItemWhse.get(itemId) ?? new Map()).entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? defaultWhse;
+    const primaryWhse = (itemId: string) => [...(physByItemWhse.get(itemId) ?? new Map()).entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? DEFAULT_WAREHOUSE;
 
     function ensure(whse: string, itemId: string | null): Row {
       const id = itemId ?? "none";
@@ -126,14 +137,13 @@ export default function InventoryGrid({
           whse,
           comm: item?.commodity?.trim() || item?.name || "(no item)",
           variety: item?.variety?.trim() ?? "",
-          pstyle: item?.pack_style?.trim() ?? "",
+          pack: item?.pack_style?.trim() ?? "",
           label: item?.label?.trim() ?? "",
           size: item?.size?.trim() ?? "",
           grade: item?.grade?.trim() ?? "",
           itemId: item?.id ?? null,
           qtyPerPlt: item?.qty_per_pallet ?? null,
-          rawCommodity: item?.commodity?.trim() ?? "",
-          rawVariety: item?.variety?.trim() ?? "",
+          lots: [],
           ...blank(DAYS_AHEAD),
         };
         rowMap.set(key, row);
@@ -141,10 +151,23 @@ export default function InventoryGrid({
       return row;
     }
 
+    // Cases promised to open orders, lot by lot.
+    const soById = new Map(salesOrders.map((s) => [s.id, s]));
+    const lineById = new Map(soLines.map((l) => [l.id, l]));
+    const promised = new Map<string, number>();
+    for (const a of lineLots) {
+      const line = lineById.get(a.so_line_id);
+      const so = line ? soById.get(line.so_id) : undefined;
+      if (so?.status === "open") promised.set(a.lot_id, (promised.get(a.lot_id) ?? 0) + n(a.qty));
+    }
+
     for (const l of lots) {
+      if (n(l.qty_on_hand) <= 0) continue;
       const row = ensure(warehouseName(l.warehouse), l.item_id);
-      row.phys += n(l.qty_on_hand);
-      if (l.received_date === today) row.rec += n(l.qty_received);
+      row.onFloor += n(l.qty_on_hand);
+      const age = daysSince(l.received_date);
+      if (age !== null && age > OLD_AGE_DAYS) row.oldAge += n(l.qty_on_hand);
+      row.lots.push({ id: l.id, lotNumber: l.lot_number?.trim() ?? "", received: l.received_date, qty: n(l.qty_on_hand), promised: promised.get(l.id) ?? 0 });
     }
 
     // Expected inbounds that haven't been received yet - In.T, and the day column they are due on.
@@ -169,35 +192,23 @@ export default function InventoryGrid({
       if (remaining > 0) ensure(primaryWhse(line.item_id ?? "none"), line.item_id).inT += remaining;
     }
 
-    // Sales orders: what is on order but not shipped, and what has shipped.
-    const soById = new Map(salesOrders.map((s) => [s.id, s]));
+    // Open sales orders: everything on order and not shipped yet.
     for (const line of soLines) {
       const so = soById.get(line.so_id);
-      if (!so || so.status === "cancelled") continue;
-      const row = ensure(primaryWhse(line.item_id ?? "none"), line.item_id);
-      if (so.status === "open") {
-        row.order += Math.max(0, n(line.qty_ordered) - n(line.qty_shipped));
-        row.shipped += n(line.qty_shipped);
-      } else if (so.ship_date === today) {
-        row.shipped += n(line.qty_shipped);
-      }
+      if (!so || so.status !== "open") continue;
+      ensure(primaryWhse(line.item_id ?? "none"), line.item_id).order += Math.max(0, n(line.qty_ordered) - n(line.qty_shipped));
     }
 
-    if (showZero) for (const item of items) if (item.active) ensure(primaryWhse(item.id), item.id);
-
-    for (const r of rowMap.values()) r.avl = r.phys - r.hold - r.order;
+    for (const r of rowMap.values()) {
+      r.avl = r.onFloor - r.order;
+      r.lots.sort((a, b) => (a.received ?? "").localeCompare(b.received ?? ""));
+    }
     const warehouseNames = [...new Set([...rowMap.values()].map((r) => r.whse))].sort((a, b) => a.localeCompare(b));
     return { rows: [...rowMap.values()], warehouses: warehouseNames };
-  }, [lots, items, purchaseOrders, poLines, salesOrders, soLines, inbounds, inboundLines, today, days, showZero]);
+  }, [lots, items, purchaseOrders, poLines, salesOrders, soLines, lineLots, inbounds, inboundLines, today, days]);
 
   const groups = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    const filtered = rows.filter((r) => {
-      if (warehouse && r.whse !== warehouse) return false;
-      if (term && ![r.comm, r.variety, r.pstyle, r.label, r.size, r.grade].some((v) => v.toLowerCase().includes(term))) return false;
-      if (!showZero && r.phys === 0 && r.inT === 0 && r.order === 0 && r.shipped === 0 && r.rec === 0) return false;
-      return true;
-    });
+    const filtered = rows.filter((r) => (!warehouse || r.whse === warehouse) && (r.onFloor !== 0 || r.inT !== 0 || r.order !== 0));
     const map = new Map<string, { key: string; rows: Row[]; total: Totals }>();
     for (const r of filtered) {
       const key = [r.whse, r.comm.trim().toLowerCase()].join("|");
@@ -207,41 +218,81 @@ export default function InventoryGrid({
         map.set(key, g);
       }
       g.rows.push(r);
-      g.total.phys += r.phys;
-      g.total.rec += r.rec;
+      g.total.onFloor += r.onFloor;
       g.total.inT += r.inT;
-      g.total.alert += r.alert;
-      g.total.hold += r.hold;
+      g.total.oldAge += r.oldAge;
       g.total.order += r.order;
-      g.total.shipped += r.shipped;
       g.total.avl += r.avl;
       r.byDay.forEach((v, i) => (g!.total.byDay[i] += v));
     }
     return [...map.values()]
       .map((g) => ({
         ...g,
-        // Within a commodity: Var, then PStyle, then Label, then Size.
+        // Within a commodity: Variety, then Carton/Plastic, then Label, then Size.
         rows: g.rows.sort(
           (x, y) =>
             x.variety.localeCompare(y.variety) ||
-            x.pstyle.localeCompare(y.pstyle, undefined, { numeric: true }) ||
+            x.pack.localeCompare(y.pack) ||
             x.label.localeCompare(y.label) ||
             x.size.localeCompare(y.size, undefined, { numeric: true }) ||
             x.grade.localeCompare(y.grade),
         ),
       }))
       .sort((a, b) => a.rows[0].whse.localeCompare(b.rows[0].whse) || a.rows[0].comm.localeCompare(b.rows[0].comm));
-  }, [rows, warehouse, search, showZero]);
+  }, [rows, warehouse]);
 
   const cell = "border-r border-[#cfcfcf] dark:border-white/15 px-1.5 py-[1px] text-[12px] leading-[17px]";
   const num = `${cell} text-right tabular-nums`;
-  const colCount = 8 + 1 + 8 + 1 + 3 + 1 + DAYS_AHEAD;
+  const gap = "w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0";
+  const colCount = 7 + 1 + 5 + 1 + 2 + 1 + DAYS_AHEAD;
 
   const dayLabel = (iso: string) => `InT ${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
-  const zeroOrBlue = (v: number) => <span className={v > 0 ? "font-semibold text-blue-700" : ""}>{fmt(v)}</span>;
+  const blueIfAny = (v: number) => <span className={v > 0 ? "font-semibold text-amber-700" : ""}>{fmt(v)}</span>;
 
-  function setQuoteField(key: string, patch: Partial<{ qty: string; price: string }>) {
-    setQuote((prev) => ({ ...prev, [key]: { ...(prev[key] ?? { qty: "", price: "" }), ...patch } }));
+  const pickedCount = Object.values(picked).filter((p) => p.whole || p.lots.length > 0).length;
+
+  function toggleOpen(key: string) {
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  function toggleLine(r: Row) {
+    setPicked((prev) => {
+      const cur = prev[r.key];
+      const next = { ...prev };
+      // Ticking the line takes it as a whole; unticking clears it and any lots ticked under it.
+      if (cur?.whole || (cur && cur.lots.length > 0)) delete next[r.key];
+      else next[r.key] = { whole: true, lots: [] };
+      return next;
+    });
+  }
+
+  function toggleLot(r: Row, lotId: string) {
+    setPicked((prev) => {
+      const cur = prev[r.key] ?? { whole: false, lots: [] };
+      const lotsNow = cur.lots.includes(lotId) ? cur.lots.filter((id) => id !== lotId) : [...cur.lots, lotId];
+      const next = { ...prev };
+      if (lotsNow.length === 0) delete next[r.key];
+      else next[r.key] = { whole: false, lots: lotsNow };
+      return next;
+    });
+  }
+
+  function createOrder() {
+    const lines: OrderDraftLine[] = [];
+    for (const r of rows) {
+      const p = picked[r.key];
+      if (!p || !r.itemId) continue;
+      const chosen = p.whole ? [] : r.lots.filter((l) => p.lots.includes(l.id));
+      lines.push({ itemId: r.itemId, description: rowDescription(r), price: price[r.key] ?? "", qty: "", lots: chosen.map((l) => ({ lotId: l.id, lotNumber: l.lotNumber, received: l.received, free: Math.max(0, l.qty - l.promised), qty: String(Math.max(0, l.qty - l.promised)) })) });
+    }
+    if (lines.length === 0) return;
+    onCreateOrder(lines);
+    setPicked({});
   }
 
   return (
@@ -258,42 +309,41 @@ export default function InventoryGrid({
             ))}
           </select>
         </label>
-        <label className="text-xs font-medium text-black/60 dark:text-white/60">
-          Filter
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Commodity, variety, pack style, label, size..."
-            className="mt-0.5 block w-72 rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black"
-          />
-        </label>
-        <label className="flex items-center gap-1.5 pb-1 text-xs">
-          <input type="checkbox" checked={showZero} onChange={(e) => setShowZero(e.target.checked)} />
-          Show items with nothing on hand
-        </label>
+        <span className="flex-1" />
+        {pickedCount > 0 && (
+          <div className="flex items-center gap-2 rounded-md border border-green-600 bg-green-50 px-3 py-1.5 text-sm text-black dark:bg-green-900/30 dark:text-white">
+            <span>
+              <b>{pickedCount}</b> line{pickedCount === 1 ? "" : "s"} selected
+            </span>
+            <button onClick={createOrder} className="rounded-md bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700">
+              Create Order
+            </button>
+            <button onClick={() => setPicked({})} className="text-xs font-medium text-black/60 hover:underline dark:text-white/60">
+              Clear
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="overflow-auto rounded border border-[#9a9a9a] dark:border-white/30 bg-white text-black" style={{ maxHeight: "75vh" }}>
         <table className="w-full border-collapse whitespace-nowrap">
           <thead className="sticky top-0 z-10">
             <tr className="bg-[#ececec] dark:bg-[#323a44] text-left font-semibold">
-              {["Whse", "Comm", "Var", "PStyle", "Qty/Plt", "Label", "Size", "Grade"].map((h) => (
+              {["Whse", "Comm - Variety", "Pack", "Qty/Plt", "Label", "Size", "Grade"].map((h) => (
                 <th key={h} className={`${cell} border-b border-[#9a9a9a] dark:border-white/30`}>
                   {h}
                 </th>
               ))}
               <th className="w-2 border-b border-r border-[#9a9a9a] dark:border-white/30 bg-[#ececec] dark:bg-[#323a44] p-0" />
-              {["Phys", "Rec", "In.T", "On Alert", "Hold", "Order", "Shipped", "Avl"].map((h) => (
+              {["On floor", "In.T", "Old Age", "Order"].map((h) => (
                 <th key={h} className={`${num} border-b border-[#9a9a9a] dark:border-white/30`}>
                   {h}
                 </th>
               ))}
+              <th className={`${num} border-b border-[#9a9a9a] dark:border-white/30 text-[15px]`}>Available</th>
               <th className="w-2 border-b border-r border-[#9a9a9a] dark:border-white/30 bg-[#ececec] dark:bg-[#323a44] p-0" />
-              {["Qty", "Price", "Amount"].map((h) => (
-                <th key={h} className={`${num} border-b border-[#9a9a9a] dark:border-white/30`}>
-                  {h}
-                </th>
-              ))}
+              <th className={`${num} border-b border-[#9a9a9a] dark:border-white/30`}>Price</th>
+              <th className={`${cell} border-b border-[#9a9a9a] dark:border-white/30`} title="Tick to add to a new order" />
               <th className="w-2 border-b border-r border-[#9a9a9a] dark:border-white/30 bg-[#ececec] dark:bg-[#323a44] p-0" />
               {days.map((d) => (
                 <th key={d} className={`${num} border-b border-[#9a9a9a] dark:border-white/30`}>
@@ -303,67 +353,35 @@ export default function InventoryGrid({
             </tr>
           </thead>
           <tbody>
-            {groups.map((g) => {
-              return (
-                <Fragment key={g.key}>
-                  {g.rows.map((r, i) => {
-                    const sel = selected === r.key;
-                    const bar = barColor(r.variety);
-                    const prev = i > 0 ? g.rows[i - 1] : null;
-                    // A column shows its value when it - or a column to its left - changed from the row above.
-                    const showVar = !prev || prev.variety !== r.variety;
-                    const showPstyle = showVar || prev!.pstyle !== r.pstyle;
-                    const showLabel = showPstyle || prev!.label !== r.label;
-                    const q = quote[r.key] ?? { qty: "", price: "" };
-                    const amount = Number(q.qty) * Number(q.price);
-                    return (
-                      <tr key={r.key} onClick={() => setSelected(r.key)} className={`cursor-default ${sel ? "bg-[#a9a9a9] dark:bg-[#4a525c]" : "bg-white"}`}>
+            {groups.map((g) => (
+              <Fragment key={g.key}>
+                {g.rows.map((r, i) => {
+                  const bar = barColor(r.variety);
+                  const prev = i > 0 ? g.rows[i - 1] : null;
+                  // A column shows its value when it - or a column to its left - changed from the row above.
+                  const showItem = !prev || prev.variety !== r.variety;
+                  const showPack = showItem || prev!.pack !== r.pack;
+                  const showLabel = showPack || prev!.label !== r.label;
+                  const p = picked[r.key];
+                  const foldable = r.lots.length > 1;
+                  const isOpen = open.has(r.key);
+                  return (
+                    <Fragment key={r.key}>
+                      <tr className={p ? "bg-green-100" : "bg-white"}>
                         <td className={cell}>{i === 0 ? r.whse : ""}</td>
-                        <td className={`${cell} ${commodityOk(r) ? "" : "bg-amber-200 p-0"}`}>
-                          {!commodityOk(r) ? (
-                            <select
-                              value={r.rawCommodity}
-                              title="Not on the Produce list - pick the right commodity"
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => e.target.value && r.itemId && onItemSave(r.itemId, { commodity: e.target.value, variety: null })}
-                              className="w-full bg-transparent px-1 text-[12px]"
-                            >
-                              <option value={r.rawCommodity}>{r.rawCommodity} (not in Produce)</option>
-                              {groupNames.map((g) => (
-                                <option key={g} value={g}>
-                                  {g}
-                                </option>
-                              ))}
-                            </select>
-                          ) : i === 0 ? (
-                            r.comm
+                        <td className={cell}>
+                          {foldable ? (
+                            <button onClick={() => toggleOpen(r.key)} className="mr-1 inline-flex w-3 justify-center align-middle text-black/60" aria-label={isOpen ? "Hide lots" : "Show lots"} aria-expanded={isOpen}>
+                              <svg viewBox="0 0 24 24" className={`h-3 w-3 transition-transform ${isOpen ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M9 6l6 6-6 6" />
+                              </svg>
+                            </button>
                           ) : (
-                            ""
+                            <span className="mr-1 inline-block w-3" />
                           )}
+                          {showItem ? rowItemName(r) : ""}
                         </td>
-                        <td className={`${cell} ${varietyOk(r) ? "" : "bg-amber-200 p-0"}`}>
-                          {!varietyOk(r) ? (
-                            <select
-                              value={r.rawVariety}
-                              title="Not on the Produce list - pick the right variety"
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => r.itemId && onItemSave(r.itemId, { variety: e.target.value || null })}
-                              className="w-full bg-transparent px-1 text-[12px]"
-                            >
-                              <option value={r.rawVariety}>{r.rawVariety} (not in Produce)</option>
-                              {varietiesOf(r.rawCommodity).map((v) => (
-                                <option key={v} value={v}>
-                                  {v}
-                                </option>
-                              ))}
-                            </select>
-                          ) : showVar ? (
-                            r.variety
-                          ) : (
-                            ""
-                          )}
-                        </td>
-                        <td className={cell}>{showPstyle ? r.pstyle : ""}</td>
+                        <td className={cell}>{showPack ? r.pack : ""}</td>
                         <td className={`${cell} p-0`}>
                           {r.itemId ? (
                             <input
@@ -372,7 +390,6 @@ export default function InventoryGrid({
                               defaultValue={r.qtyPerPlt ?? ""}
                               placeholder="-"
                               title="Cases per pallet - saved on the item"
-                              onClick={(e) => e.stopPropagation()}
                               onBlur={(e) => {
                                 const v = e.target.value.trim() === "" ? null : Number(e.target.value);
                                 if (v !== r.qtyPerPlt && (v === null || Number.isFinite(v))) onItemSave(r.itemId!, { qty_per_pallet: v });
@@ -384,76 +401,93 @@ export default function InventoryGrid({
                         <td className={cell}>{showLabel ? r.label : ""}</td>
                         <td className={cell}>{r.size}</td>
                         <td className={cell}>{r.grade || "NON"}</td>
-                        <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" style={{ background: bar }} />
-                        <td className={num}>{fmt(r.phys)}</td>
-                        <td className={num}>{fmt(r.rec)}</td>
+                        <td className={gap} style={{ background: bar }} />
+                        <td className={num}>{fmt(r.onFloor)}</td>
                         <td className={num}>{fmt(r.inT)}</td>
-                        <td className={num}>{zeroOrBlue(r.alert)}</td>
-                        <td className={num}>{fmt(r.hold)}</td>
+                        <td className={num}>{blueIfAny(r.oldAge)}</td>
                         <td className={num}>{fmt(r.order)}</td>
-                        <td className={num}>{fmt(r.shipped)}</td>
-                        <td className={`${num} ${r.avl < 0 ? "font-semibold text-red-600" : ""}`}>{fmt(r.avl)}</td>
-                        <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" style={{ background: bar }} />
+                        <td className={`${num} text-[16px] font-bold leading-[20px] ${r.avl < 0 ? "text-red-600" : ""}`}>{fmt(r.avl)}</td>
+                        <td className={gap} style={{ background: bar }} />
                         <td className={`${cell} p-0`}>
                           <input
                             inputMode="decimal"
-                            value={q.qty}
-                            onChange={(e) => setQuoteField(r.key, { qty: e.target.value.replace(/[^0-9.]/g, "") })}
-                            placeholder="0"
-                            className="w-16 bg-transparent px-1.5 text-right text-[12px] outline-none placeholder:text-black/80"
+                            value={price[r.key] ?? ""}
+                            onChange={(e) => setPrice((prevP) => ({ ...prevP, [r.key]: e.target.value.replace(/[^0-9.]/g, "") }))}
+                            placeholder="0.00"
+                            className="w-16 bg-transparent px-1.5 text-right text-[12px] outline-none placeholder:text-black/40"
                           />
                         </td>
-                        <td className={`${cell} p-0`}>
-                          <input
-                            inputMode="decimal"
-                            value={q.price}
-                            onChange={(e) => setQuoteField(r.key, { price: e.target.value.replace(/[^0-9.]/g, "") })}
-                            placeholder="0"
-                            className="w-16 bg-transparent px-1.5 text-right text-[12px] outline-none placeholder:text-black/80"
-                          />
+                        <td className={`${cell} text-center`}>
+                          {r.itemId && (
+                            <input type="checkbox" checked={!!p} onChange={() => toggleLine(r)} title="Add to a new order" className="h-3.5 w-3.5 accent-green-600" />
+                          )}
                         </td>
-                        <td className={num}>{Number.isFinite(amount) ? amount.toFixed(2) : "0.00"}</td>
-                        <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" style={{ background: bar }} />
+                        <td className={gap} style={{ background: bar }} />
                         {r.byDay.map((v, d) => (
                           <td key={d} className={num}>
                             {fmt(v)}
                           </td>
                         ))}
                       </tr>
-                    );
-                  })}
-                  <tr className="bg-[#dcdcdc] dark:bg-[#3a424c] font-bold">
-                    <td className={cell} colSpan={6} />
-                    <td className={`${cell} font-bold`}>Sub</td>
-                    <td className={cell} />
-                    <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" />
-                    <td className={num}>{fmt(g.total.phys)}</td>
-                    <td className={num}>{fmt(g.total.rec)}</td>
-                    <td className={num}>{fmt(g.total.inT)}</td>
-                    <td className={num}>{zeroOrBlue(g.total.alert)}</td>
-                    <td className={num}>{fmt(g.total.hold)}</td>
-                    <td className={num}>{fmt(g.total.order)}</td>
-                    <td className={num}>{fmt(g.total.shipped)}</td>
-                    <td className={`${num} bg-[#90ee90] dark:bg-green-900/50 ${g.total.avl < 0 ? "text-red-600" : ""}`}>{fmt(g.total.avl)}</td>
-                    <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" />
-                    <td className={cell} colSpan={3} />
-                    <td className="w-2 border-r border-[#cfcfcf] dark:border-white/15 p-0" />
-                    {g.total.byDay.map((v, d) => (
-                      <td key={d} className={num}>
-                        {fmt(v)}
-                      </td>
-                    ))}
-                  </tr>
-                  <tr className="bg-[#f6f4d8] dark:bg-amber-900/30">
-                    <td colSpan={colCount} className="h-[14px] p-0" />
-                  </tr>
-                </Fragment>
-              );
-            })}
+                      {foldable &&
+                        isOpen &&
+                        r.lots.map((l) => {
+                          const age = daysSince(l.received);
+                          const old = age !== null && age > OLD_AGE_DAYS;
+                          return (
+                            <tr key={l.id} className={`text-[11px] ${p?.lots.includes(l.id) ? "bg-green-100" : "bg-[#f7f7f7]"}`}>
+                              <td className={cell} />
+                              <td className={`${cell} pl-6 font-medium`}>Lot {l.lotNumber || "-"}</td>
+                              <td className={cell} colSpan={5}>
+                                Received {l.received ? `${Number(l.received.slice(5, 7))}/${Number(l.received.slice(8, 10))}` : "-"}
+                                {age !== null && <span className={old ? "ml-1 font-semibold text-amber-700" : "ml-1 text-black/50"}>({age}d old)</span>}
+                              </td>
+                              <td className={gap} style={{ background: bar }} />
+                              <td className={num}>{fmt(l.qty)}</td>
+                              <td className={cell} />
+                              <td className={num}>{old ? blueIfAny(l.qty) : ""}</td>
+                              <td className={num}>{l.promised > 0 ? fmt(l.promised) : ""}</td>
+                              <td className={`${num} font-semibold`}>{fmt(l.qty - l.promised)}</td>
+                              <td className={gap} style={{ background: bar }} />
+                              <td className={cell} />
+                              <td className={`${cell} text-center`}>
+                                {r.itemId && <input type="checkbox" checked={!!p?.lots.includes(l.id)} onChange={() => toggleLot(r, l.id)} title="Put this lot on the order" className="h-3.5 w-3.5 accent-green-600" />}
+                              </td>
+                              <td className={gap} style={{ background: bar }} />
+                              <td className={cell} colSpan={DAYS_AHEAD} />
+                            </tr>
+                          );
+                        })}
+                    </Fragment>
+                  );
+                })}
+                <tr className="bg-[#dcdcdc] dark:bg-[#3a424c] font-bold">
+                  <td className={cell} colSpan={6} />
+                  <td className={`${cell} font-bold`}>Sub</td>
+                  <td className={gap} />
+                  <td className={num}>{fmt(g.total.onFloor)}</td>
+                  <td className={num}>{fmt(g.total.inT)}</td>
+                  <td className={num}>{blueIfAny(g.total.oldAge)}</td>
+                  <td className={num}>{fmt(g.total.order)}</td>
+                  <td className={`${num} bg-[#90ee90] text-[16px] leading-[20px] dark:bg-green-900/50 ${g.total.avl < 0 ? "text-red-600" : ""}`}>{fmt(g.total.avl)}</td>
+                  <td className={gap} />
+                  <td className={cell} colSpan={2} />
+                  <td className={gap} />
+                  {g.total.byDay.map((v, d) => (
+                    <td key={d} className={num}>
+                      {fmt(v)}
+                    </td>
+                  ))}
+                </tr>
+                <tr className="bg-[#f6f4d8] dark:bg-amber-900/30">
+                  <td colSpan={colCount} className="h-[14px] p-0" />
+                </tr>
+              </Fragment>
+            ))}
             {groups.length === 0 && (
               <tr>
                 <td colSpan={colCount} className="px-3 py-6 text-center text-sm text-black/50">
-                  Nothing on hand. Receive product from Inbounds, or tick &quot;Show items with nothing on hand&quot;.
+                  Nothing on the floor yet. Enter a Purchase Order and receive it, or receive product from Inbounds.
                 </td>
               </tr>
             )}

@@ -10,33 +10,6 @@ function revalidateAll() {
   revalidatePath("/shipping-receiving/shipping");
 }
 
-// Customers -------------------------------------------------------------------
-
-export async function createCustomer(name: string) {
-  const supabase = await createClient();
-  const { data, error } = await supabase.from("sr_customers").insert({ name }).select().single();
-  if (error) throw new Error(error.message);
-  revalidateAll();
-  return data;
-}
-
-export async function updateCustomer(
-  id: string,
-  patch: { name?: string; contact_name?: string | null; phone?: string | null; email?: string | null; terms?: string | null; notes?: string | null },
-) {
-  const supabase = await createClient();
-  const { error } = await supabase.from("sr_customers").update(patch).eq("id", id);
-  if (error) throw new Error(error.message);
-  revalidateAll();
-}
-
-export async function deleteCustomer(id: string) {
-  const supabase = await createClient();
-  const { error } = await supabase.from("sr_customers").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-  revalidateAll();
-}
-
 // Sales Orders ------------------------------------------------------------------
 
 export async function createSalesOrder(orderNumber: string, customerId: string | null) {
@@ -53,7 +26,7 @@ export async function createSalesOrder(orderNumber: string, customerId: string |
 
 export async function updateSalesOrder(
   id: string,
-  patch: { order_number?: string; customer_id?: string | null; order_date?: string | null; ship_date?: string | null; status?: SrSoStatus; notes?: string | null },
+  patch: { order_number?: string; customer_id?: string | null; customer_po?: string | null; order_date?: string | null; ship_date?: string | null; status?: SrSoStatus; notes?: string | null },
 ) {
   const supabase = await createClient();
   const { error } = await supabase.from("sr_sales_orders").update(patch).eq("id", id);
