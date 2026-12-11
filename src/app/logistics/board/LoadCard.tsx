@@ -6,6 +6,7 @@ import {
   clearPodFlag,
   deleteLoad,
   setPodPending,
+  updateEtaNote,
   updateLoadRateConSent,
   updateLoadReady,
   updateLoadStatus,
@@ -18,6 +19,87 @@ import type { LoadRejection } from "@/lib/loadRejections";
 import { RejectionBanner } from "./RejectionPanel";
 import { LOAD_STATUSES, type Load, type LoadStatus } from "@/lib/types";
 import LoadSummary from "@/components/LoadSummary";
+
+// The Delivery ETA tile: click it to type a new ETA right here (Enter or Save to keep it, Esc to cancel).
+function EditableEta({ load, size, set, missing, tag }: { load: Load; size: string; set: string; missing: string; tag: string }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(load.eta_note ?? "");
+  const [saving, startSave] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  function save() {
+    if (value.trim() === (load.eta_note ?? "").trim()) {
+      setEditing(false);
+      return;
+    }
+    setError(null);
+    startSave(async () => {
+      try {
+        await updateEtaNote(load.id, value);
+        setEditing(false);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Couldn't save");
+      }
+    });
+  }
+  if (editing) {
+    return (
+      <div className={`rounded ${size} ${set}`} onClick={(e) => e.stopPropagation()}>
+        <span className={tag}>🚚 Delivery ETA</span>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <input
+            autoFocus
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") save();
+              if (e.key === "Escape") {
+                setValue(load.eta_note ?? "");
+                setEditing(false);
+              }
+            }}
+            placeholder="e.g. Memphis TN - ETA 12/11 9am"
+            className="min-w-[16rem] flex-1 rounded border border-black/20 bg-white px-2 py-1 text-sm font-normal text-black"
+          />
+          <button type="button" disabled={saving} onClick={save} className="rounded bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-50">
+            {saving ? "Saving..." : "Save"}
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => {
+              setValue(load.eta_note ?? "");
+              setEditing(false);
+            }}
+            className="rounded px-2 py-1 text-xs font-medium hover:bg-black/10"
+          >
+            Cancel
+          </button>
+        </div>
+        {error && <p className="mt-1 text-xs font-normal text-red-700">{error}</p>}
+      </div>
+    );
+  }
+  const has = Boolean(load.eta_note?.trim());
+  return (
+    <p
+      className={`cursor-pointer rounded ${size} ${has ? set : missing} hover:ring-2 hover:ring-blue-400/60`}
+      title="Click to edit the ETA"
+      onClick={(e) => {
+        e.stopPropagation();
+        setValue(load.eta_note ?? "");
+        setEditing(true);
+      }}
+    >
+      {has ? (
+        <>
+          <span className={tag}>🚚 Delivery ETA</span> {load.eta_note} <span className="ml-1 text-xs font-normal opacity-60">✎</span>
+        </>
+      ) : (
+        <b>⚠ No delivery ETA yet - click to add</b>
+      )}
+    </p>
+  );
+}
 
 // The ETA tiles on a load: before pickup, when it will be ready (if it isn't) and the carrier's ETA to the pickup; once
 // the load is On the Road the same spot becomes the Delivery ETA.
@@ -56,17 +138,7 @@ function EtaTiles({ load, compact }: { load: Load; compact?: boolean }) {
       );
     }
   } else if (load.status === "on_the_road") {
-    tiles.push(
-      load.eta_note?.trim() ? (
-        <p key="delivery" className={`rounded ${size} ${set}`}>
-          <span className={tag}>🚚 Delivery ETA</span> {load.eta_note}
-        </p>
-      ) : (
-        <p key="delivery" className={`rounded ${size} ${missing}`}>
-          <b>⚠ No delivery ETA yet</b>
-        </p>
-      ),
-    );
+    tiles.push(<EditableEta key="delivery" load={load} size={size} set={set} missing={missing} tag={tag} />);
   }
   if (tiles.length === 0) return null;
   return <div className={`flex flex-wrap gap-1.5 ${compact ? "mt-1" : "mt-2"}`}>{tiles}</div>;
