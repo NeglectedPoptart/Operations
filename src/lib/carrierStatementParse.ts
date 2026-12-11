@@ -469,6 +469,8 @@ export function isCarrierStatementPdf(carrier: string, text: string): boolean {
   if (carrier === "FREIGHTUP") return isFreightupStatementText(text);
   if (carrier === "RAPIDO") return isRapidoStatementText(text);
   if (carrier === "AFNIN") return isAfninStatementText(text);
+  // PGTrans's invoice PDF is one invoice; only its own spreadsheet export is a statement (and that is never a PDF).
+  if (carrier === "PGTRANS") return !isPgtransInvoiceText(text);
   // AMP's statement is its QuickBooks "A/R Aging QuickZoom" report.
   if (carrier === "AMP") return /A\/R Aging/i.test(text);
   return carrier === "ALIMAT" ? !isAlimatInvoiceText(text) : isFreightBillingStatement(text);
@@ -544,6 +546,31 @@ export function parseFreightBillingStatementPdfText(text: string): ParseResult {
   }
   if (rows.length === 0) return { rows: [], error: "Couldn't find any invoice rows in this statement." };
   return { rows };
+}
+
+// Premier Global Transportation ("PG Trans", file names start "PGT - Billing Documents - 67792 (35843).pdf"): one invoice per
+// PDF, forwarded to HOPS as it arrives, usually with our own rate confirmation and the signed BOL behind it. unpdf reads the
+// invoice page's boxes out of order but each value on its own line:
+//   Date Invoice # / Customer PO / 35843 / 11/04/2026 / Qty / ... / Mode / Brokerage / 67792 / INVOICE / ... / Total $2,400.00
+// The invoice number is the number right above the word INVOICE. Customer PO is the box on the invoice (our order number,
+// sometimes with a note like "temple - 35823"); the date is the one under it. Total is the invoiced amount, before any payment.
+export function isPgtransInvoiceText(text: string): boolean {
+  return /Premier Global Transportation/i.test(text) && /(\d{4,})\s*\n\s*INVOICE\b/.test(text);
+}
+
+export function parsePgtransInvoicePdfText(text: string): ParseResult {
+  const invoiceNo = text.match(/(\d{4,})\s*\n\s*INVOICE\b/)?.[1];
+  const box = text.match(/Customer PO\s*\n([^\n]*)\n(\d{1,2}\/\d{1,2}\/\d{4})\s*\n/i);
+  const date = box?.[2] ?? text.match(/\b(\d{1,2}\/\d{1,2}\/\d{4})\s*\nQty/)?.[1];
+  const po = (box?.[1] ?? "").trim();
+  const amount = text.match(/(?<![A-Za-z])Total\s+\$\s*([\d,]+\.\d{2})/)?.[1];
+  if (!invoiceNo || amount === undefined) return { rows: [], error: "Couldn't find an invoice number and Total in this Premier Global Transportation invoice." };
+  return { rows: [{ invoice_no: invoiceNo, invoice_date: date ? parseUsDateToIso(date) : null, customer_po: po, amount: parseMoney(amount) }] };
+}
+
+// PGTrans sends either its QuickBooks "Open Invoices" export (a table) or one invoice PDF at a time.
+export function parsePgtransAny(text: string): ParseResult {
+  return isPgtransInvoiceText(text) ? parsePgtransInvoicePdfText(text) : parsePgtransPastedTable(text);
 }
 
 // RWB and Primary Freight: a statement lists every open invoice; a single invoice PDF is one line.
@@ -738,7 +765,7 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
   ["GRIFFITH", parseGriffithPdfText],
   ["JEAR", parseJearPastedTable],
   ["JERUE", parseJeruePdfText],
-  ["PGTRANS", parsePgtransPastedTable],
+  ["PGTRANS", parsePgtransAny],
   ["PROFREIGHT", parseProfreightPdfText],
   ["RAPIDO", parseRapidoPdfText],
   ["ROCA", parseRocaInvoicePdfText],
@@ -750,8 +777,8 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
   ["VITA", parseVitaStatementPdfText],
 ]);
 
-// Only these carriers send an actual PDF - Jear's is an emailed Excel table and PGTrans's is a spreadsheet export.
-export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "FREIGHTUP", "GRIFFITH", "JERUE", "PRIMARY FREIGHT", "PROFREIGHT", "RAPIDO", "ROCA", "RWB", "U&P", "VITA"]);
+// Only these carriers send an actual PDF - Jear's is an emailed Excel table. PGTrans sends a spreadsheet export or one invoice PDF.
+export const PDF_CARRIERS = new Set(["AFNIN", "ALIMAT", "AMP", "DSV Logistics LLC", "FREIGHTUP", "GRIFFITH", "JERUE", "PGTRANS", "PRIMARY FREIGHT", "PROFREIGHT", "RAPIDO", "ROCA", "RWB", "U&P", "VITA"]);
 
 // Jear also sends a separate weekly CSV export ("Weekly SOA") with its own due-date-to-invoice-date terms.
 export const CSV_CARRIERS = new Map<string, StatementParser>([["JEAR", parseJearStatementCsv]]);
@@ -766,7 +793,7 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
   ["GRIFFITH", /griffith/i],
   ["JEAR", /(?<![a-z])jear(?![a-z])/i],
   ["JERUE", /jerue/i],
-  ["PGTRANS", /pg[\s_-]?trans/i],
+  ["PGTRANS", /pg[\s_-]?trans|premier[\s_-]?global|(?<![A-Za-z])PGT(?![A-Za-z])/i],
   ["FREIGHTUP", /freight[\s_-]?up/i],
   ["PRIMARY FREIGHT", /primary[\s_-]?freight/i],
   ["PROFREIGHT", /pro[\s_-]?freight/i],
@@ -787,6 +814,7 @@ const BROKER_NAME_ALIASES: [string, RegExp][] = [
   ["RAPIDO", /^rapido/i],
   ["ROCA", /^ro[\s._-]?ca(?![a-z])/i],
   ["PRIMARY FREIGHT", /^primary/i],
+  ["PGTRANS", /^(?:premier[\s_-]?global|pgt(?![a-z]))/i],
   ["U&P", /^u\s?(?:&|and)\s?p(?![a-z])/i],
 ];
 

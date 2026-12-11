@@ -42,10 +42,10 @@ const OWN_MAIL = /\[HOPS-[0-9A-F]{6}\]|^\s*(re|fw|fwd)\s*:\s*(new load booked|or
 // Carriers whose PDF is a single invoice, not a statement of many. It adds a line, and doesn't count as a statement check.
 // The subject HOPS puts on its own statement requests and reminders ("Statement request - DSV Logistics LLC - 12/7/2026").
 const STATEMENT_REQUEST_SUBJECT = /statement request\s*-/i;
-const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "FREIGHTUP", "RAPIDO", "ROCA", "RWB"]);
+const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "FREIGHTUP", "PGTRANS", "RAPIDO", "ROCA", "RWB"]);
 // A scanned proof-of-delivery file sent along with an invoice ("POD_Invoice_AF271B.pdf"): no text to read, not a statement.
 const POD_FILE = /(^|[^a-z])pod([^a-z]|$)|camscanner/i;
-const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Freightup (statements and invoices), Griffith, Jear, Jerue, PGTrans, Primary Freight, Profreight, Rapido y Furioso (statements and invoices), Ro-Ca (invoices, typed or scanned), RWB and Vita Transport";
+const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Freightup (statements and invoices), Griffith, Jear, Jerue, PGTrans (statements and invoices), Primary Freight, Profreight, Rapido y Furioso (statements and invoices), Ro-Ca (invoices, typed or scanned), RWB and Vita Transport";
 
 // ---- reading the files -----------------------------------------------------------------------------
 
@@ -171,6 +171,7 @@ function applyParser(carrier: string, source: Source): ParseResult | null {
   } else if (carrier === "PGTRANS") {
     if (source.kind === "sheet") result = parsePgtransPastedTable(source.tsv);
     else if (source.kind === "body") result = parsePgtransPastedTable(trimToTable(source.text));
+    else if (source.kind === "pdf") result = parser(source.text);
   } else if (PDF_CARRIERS.has(carrier)) {
     if (source.kind === "pdf") result = parser(source.text);
   }
@@ -336,7 +337,8 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
       touched.add(carrier);
       // A statement that arrived by email counts as checking that carrier's statement, same as running the
       // Statement Checker - even when every invoice on it was already on the list. (A single invoice isn't a statement.)
-      const isStatement = !SINGLE_INVOICE_CARRIERS.has(carrier) || (source.kind === "pdf" && isCarrierStatementPdf(carrier, source.text));
+      // PGTrans's spreadsheet export or pasted table is a statement; its PDF is one invoice.
+      const isStatement = !SINGLE_INVOICE_CARRIERS.has(carrier) || (source.kind === "pdf" && isCarrierStatementPdf(carrier, source.text)) || (carrier === "PGTRANS" && source.kind !== "pdf");
       if (isStatement) statementCarriers.add(carrier);
       if (isStatement) {
         await db.from("brokers").update({ last_statement_checked_at: new Date().toISOString() }).eq("id", String(broker.id));
