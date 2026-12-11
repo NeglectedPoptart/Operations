@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { notifyCarrierCharge, notifyCarrierLoadReady, notifyCarrierNewLoad, notifyCarrierOnTheRoad, notifyCarrierOrderAdded, notifyCarrierRateConRevised, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
+import { notifyCarrierCanceled, notifyCarrierCharge, notifyCarrierLoadReady, notifyCarrierNewLoad, notifyCarrierOnTheRoad, notifyCarrierOrderAdded, notifyCarrierRateConRevised, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
 // Same unpdf-based extraction as the Price Sheets PDF import - see that
 // file's comment for why unpdf specifically (serverless-safe, no separate
 // worker file to resolve at runtime).
@@ -330,8 +330,9 @@ export async function updateLoad(id: string, formData: FormData) {
 }
 
 // Cancel truck: the load leaves the active lists but is kept under Canceled, with whose end it fell through on and a note.
-export async function cancelLoad(id: string, reason: "us" | "carrier", note: string): Promise<{ ok: true } | { error: string }> {
+export async function cancelLoad(id: string, reason: "us" | "carrier", note: string, emailCarrier = false): Promise<{ ok: true } | { error: string }> {
   if (reason !== "us" && reason !== "carrier") return { error: "Pick whether it was canceled on our end or the carrier's end." };
+  if (emailCarrier && !note.trim()) return { error: "Add a note saying why - the carrier gets it in the email." };
   const supabase = await createClient();
   const {
     data: { user },
@@ -355,6 +356,7 @@ export async function cancelLoad(id: string, reason: "us" | "carrier", note: str
   if (error) return { error: /cancel|loads_status_check/.test(error.message) ? "Canceling trucks isn't set up yet - ask the admin to run migration 201." : error.message };
   revalidateAll();
   revalidatePath("/mexico/arrivals");
+  if (emailCarrier) after(() => notifyCarrierCanceled(id));
   return { ok: true };
 }
 

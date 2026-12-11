@@ -356,6 +356,7 @@ export function LoadClaimCharges({ load, charges, flags }: { load: Load; charges
   const [panel, setPanel] = useState<null | "charge" | "claim" | "rejection" | "cancel">(null);
   const [cancelReason, setCancelReason] = useState<"" | "us" | "carrier">("");
   const [cancelNote, setCancelNote] = useState("");
+  const [cancelEmail, setCancelEmail] = useState(true);
   const { busy, run } = useRun(() => setPanel(null));
   const [charge, setCharge] = useState({ kind: CHARGE_KINDS[0] as string, amount: "", note: "" });
   const [payer, setPayer] = useState(emptyPayer());
@@ -495,16 +496,22 @@ export function LoadClaimCharges({ load, charges, flags }: { load: Load; charges
             ))}
           </div>
           <label className="block font-medium">
-            Note (what happened)
+            Note (what happened{cancelEmail ? " - the carrier gets this" : ""})
             <input value={cancelNote} onChange={(e) => setCancelNote(e.target.value)} placeholder="e.g. Customer pushed the order a week, carrier had no driver..." className={`${inputClass} mt-0.5 block w-full`} />
           </label>
+          {load.broker_id && (
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" checked={cancelEmail} onChange={(e) => setCancelEmail(e.target.checked)} />
+              Email the carrier that this load is canceled and why
+            </label>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <button
               disabled={busy || !cancelReason}
               onClick={() =>
                 void run(async () => {
                   if (!cancelReason) return { error: "Pick whose end it was first." };
-                  const result = await cancelLoad(load.id, cancelReason, cancelNote);
+                  const result = await cancelLoad(load.id, cancelReason, cancelNote, !!load.broker_id && cancelEmail);
                   if (!("error" in result)) {
                     setCancelReason("");
                     setCancelNote("");

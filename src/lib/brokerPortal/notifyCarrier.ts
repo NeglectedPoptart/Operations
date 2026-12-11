@@ -124,6 +124,31 @@ export async function notifyCarrierLoadReady(loadId: string): Promise<void> {
   }
 }
 
+// Staff canceled this load: tell the carrier it's off, whose end it fell through on, and why.
+export async function notifyCarrierCanceled(loadId: string): Promise<void> {
+  try {
+    if (!graphConfigured()) return;
+    const c = await carrierLoad(loadId);
+    if (!c || c.load.status !== "canceled") return;
+    const ours = c.load.cancel_reason !== "carrier";
+    const note = ((c.load.cancel_note as string | null) ?? "").trim();
+    const lines = [
+      `Your load ${c.ref} has been canceled.`,
+      "",
+      ...(ours ? [] : ["It was canceled on your end."]),
+      ...(note ? [`Reason: ${note}`] : []),
+      "",
+      "Please do not send the truck. If it has already been dispatched or loaded, reply to this email or call us right away.",
+      "",
+      "Deliveries that were on the truck:",
+      ...dropLines(c.stops),
+    ];
+    await send(c, `CANCELED - ${c.ref}`, lines);
+  } catch {
+    // the cancellation is saved either way
+  }
+}
+
 // The load was moved to On the Road (the truck has loaded and left).
 export async function notifyCarrierOnTheRoad(loadId: string): Promise<void> {
   try {
