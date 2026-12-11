@@ -219,7 +219,7 @@ export default function LoadRow({
         className={`cursor-pointer py-2 pr-2 hover:bg-black/[0.03] dark:hover:bg-white/5 ${open ? "bg-black/[0.03] dark:bg-white/5" : ""}`}
       >
         {/* Wide: every column on one line */}
-        <div className="hidden items-center gap-x-3 @3xl:grid @3xl:grid-cols-[3px_1.35fr_1.2fr_.95fr_1fr_1.15fr_auto_14px]">
+        <div className="hidden items-center gap-x-3 @3xl:grid @3xl:grid-cols-[3px_1.3fr_1.1fr_.9fr_.95fr_auto_1.15fr_auto_14px]">
           <span className={`self-stretch rounded-sm ${bar}`} />
           <div className="min-w-0">
             <p className="truncate text-sm font-medium">{name}</p>
@@ -237,9 +237,9 @@ export default function LoadRow({
             <p className="truncate">{load.brokers?.name || <span className="text-black/45 dark:text-white/45">No carrier</span>}</p>
             <div>{rateEl}</div>
           </div>
+          <div className="max-w-[14.5rem]">{quickSends}</div>
           <div className="flex min-w-0 flex-col items-start gap-0.5">
             {etas}
-            {quickSends}
             {extraPills.length > 0 && <div className="flex flex-wrap gap-1">{extraPills}</div>}
           </div>
           {dotEls}
