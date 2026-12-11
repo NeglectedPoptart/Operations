@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { notifyCarrierCanceled, notifyCarrierCharge, notifyCarrierLoadReady, notifyCarrierNewLoad, notifyCarrierOnTheRoad, notifyCarrierOrderAdded, notifyCarrierRateConRevised, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
+import { notifyCarrierCanceled, notifyCarrierChanges, notifyCarrierCharge, notifyCarrierLoadReady, notifyCarrierNewLoad, notifyCarrierOnTheRoad, notifyCarrierOrderAdded, notifyCarrierRateConRevised, notifyCarrierRejection } from "@/lib/brokerPortal/notifyCarrier";
 // Same unpdf-based extraction as the Price Sheets PDF import - see that
 // file's comment for why unpdf specifically (serverless-safe, no separate
 // worker file to resolve at runtime).
@@ -320,6 +320,7 @@ export async function updateLoad(id: string, formData: FormData) {
   await replacePickups(supabase, id, pickups);
   await ensureLane(supabase, fields.source, stops);
   // Newly assigned to a carrier (not just edited while already theirs): tell them.
+  const sameCarrier = fields.broker_id && fields.broker_id === (before?.broker_id ?? null);
   if (fields.broker_id && fields.broker_id !== (before?.broker_id ?? null)) after(() => notifyCarrierNewLoad(id));
   // Newly On the Road (not just saved again, and not the same email as a brand-new booking): tell the carrier.
   else if (fields.broker_id && fields.status === "on_the_road" && before?.status !== "on_the_road") after(() => notifyCarrierOnTheRoad(id));
@@ -327,6 +328,18 @@ export async function updateLoad(id: string, formData: FormData) {
   await saveSourceIsPickup(supabase, id);
   await saveReadyInfo(supabase, id, formData);
   await saveContractInfo(supabase, id, formData);
+  // The changes staff ticked in the review popup: tell the carrier (only when they were already on the load).
+  if (sameCarrier) {
+    try {
+      const raw = JSON.parse(String(formData.get("notify_changes") ?? "[]")) as { label?: unknown; from?: unknown; to?: unknown }[];
+      const lines = raw
+        .filter((x) => typeof x.label === "string" && typeof x.from === "string" && typeof x.to === "string")
+        .map((x) => ({ label: x.label as string, from: x.from as string, to: x.to as string }));
+      if (lines.length > 0) after(() => notifyCarrierChanges(id, lines));
+    } catch {
+      // nothing to send
+    }
+  }
 }
 
 // Cancel truck: the load leaves the active lists but is kept under Canceled, with whose end it fell through on and a note.

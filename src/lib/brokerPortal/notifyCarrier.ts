@@ -124,6 +124,28 @@ export async function notifyCarrierLoadReady(loadId: string): Promise<void> {
   }
 }
 
+// Staff edited a load that's already with the carrier and picked which of the changes to tell them about.
+export async function notifyCarrierChanges(loadId: string, changes: { label: string; from: string; to: string }[]): Promise<void> {
+  try {
+    if (!graphConfigured() || changes.length === 0) return;
+    const c = await carrierLoad(loadId);
+    if (!c || c.load.status === "canceled") return;
+    const lines = [
+      `We've made ${changes.length === 1 ? "a change" : `${changes.length} changes`} to your load ${c.ref}:`,
+      "",
+      ...changes.map((x) => `  - ${x.label}: ${x.from} -> ${x.to}`),
+      "",
+      "Please review and let us know if anything doesn't work on your end - reply to this email or add it on your list.",
+      "",
+      "Deliveries on the truck now:",
+      ...dropLines(c.stops),
+    ];
+    await send(c, `Load updated - ${c.ref}`, lines);
+  } catch {
+    // the changes are saved either way
+  }
+}
+
 // Staff canceled this load: tell the carrier it's off, whose end it fell through on, and why.
 export async function notifyCarrierCanceled(loadId: string): Promise<void> {
   try {

@@ -27,6 +27,7 @@ import { StopPodControls } from "./LoadExtras";
 import PickupsEditor, { emptyPickup, type PickupFormState } from "./PickupsEditor";
 import { isHbwName, useCustomers } from "./CustomerFields";
 import StopsEditor, { emptyStop, type StopFormState } from "./StopsEditor";
+import { computeLoadChanges, type LoadChange } from "./loadChanges";
 
 function stopsFromLoad(load: Load | null): StopFormState[] {
   if (!load || load.load_stops.length === 0) return [{ ...emptyStop }];
@@ -72,6 +73,8 @@ export default function LoadModal({
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  // Editing a load that's already with a carrier: the changes to review (and pick which the carrier is told) before it saves.
+  const [review, setReview] = useState<{ formData: FormData; changes: LoadChange[]; picked: Set<string> } | null>(null);
   const [stops, setStops] = useState<StopFormState[]>(() => stopsFromLoad(load));
   const customerList = useCustomers();
   const [pickups, setPickups] = useState<PickupFormState[]>(() => pickupsFromLoad(load));
@@ -236,6 +239,17 @@ export default function LoadModal({
     });
     formData.set("stops_json", JSON.stringify(stopsForSave));
     formData.set("pickups_json", JSON.stringify(pickups));
+    if (load && load.broker_id && String(formData.get("broker_id") ?? "") === load.broker_id) {
+      const changes = computeLoadChanges(load, formData, stopsFromLoad(load), stops, pickupsFromLoad(load), pickups);
+      if (changes.length > 0) {
+        setReview({ formData, changes, picked: new Set(changes.filter((x) => x.defaultOn).map((x) => x.id)) });
+        return;
+      }
+    }
+    save(formData);
+  }
+
+  function save(formData: FormData) {
     startTransition(async () => {
       try {
         if (load) {
@@ -262,12 +276,77 @@ export default function LoadModal({
     });
   }
 
+  function confirmReview(send: boolean) {
+    if (!review) return;
+    const { formData, changes, picked } = review;
+    if (send) {
+      const lines = changes.filter((x) => picked.has(x.id)).map((x) => ({ label: x.label, from: x.from, to: x.to }));
+      if (lines.length > 0) formData.set("notify_changes", JSON.stringify(lines));
+    }
+    setReview(null);
+    save(formData);
+  }
+
   const field = "w-full rounded-md border border-black/20 px-2 py-1.5 text-sm dark:border-white/20 dark:bg-black/20";
   const selectField = "w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-black";
   const label = "text-xs font-medium text-black/60 dark:text-white/60";
 
   return (
     <div className="fixed inset-0 z-20 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-10">
+      {review && (
+        <div className="fixed inset-0 z-30 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-16">
+          <div className="w-full max-w-2xl rounded-lg bg-white p-5 shadow-xl dark:bg-neutral-900">
+            <h3 className="text-lg font-semibold">Review changes</h3>
+            <p className="mt-1 text-sm text-black/60 dark:text-white/60">
+              Tick the changes to tell {load?.brokers?.name ?? "the carrier"} about. Everything below is saved either way.
+            </p>
+            <div className="mt-3 flex gap-3 text-xs">
+              <button type="button" className="font-medium text-green-700 hover:underline dark:text-green-400" onClick={() => setReview({ ...review, picked: new Set(review.changes.map((x) => x.id)) })}>
+                Select all
+              </button>
+              <button type="button" className="font-medium text-green-700 hover:underline dark:text-green-400" onClick={() => setReview({ ...review, picked: new Set() })}>
+                Select none
+              </button>
+            </div>
+            <ul className="mt-2 divide-y divide-black/10 rounded-md border border-black/10 dark:divide-white/10 dark:border-white/10">
+              {review.changes.map((ch) => (
+                <li key={ch.id}>
+                  <label className="flex cursor-pointer items-start gap-3 px-3 py-2 text-sm hover:bg-black/5 dark:hover:bg-white/5">
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-4 w-4"
+                      checked={review.picked.has(ch.id)}
+                      onChange={(e) => {
+                        const next = new Set(review.picked);
+                        if (e.target.checked) next.add(ch.id);
+                        else next.delete(ch.id);
+                        setReview({ ...review, picked: next });
+                      }}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium">{ch.label}</span>
+                      <span className="block break-words text-xs text-black/60 dark:text-white/60">
+                        <span className="line-through">{ch.from}</span> <span className="px-1">→</span> <span className="font-semibold text-black dark:text-white">{ch.to}</span>
+                      </span>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setReview(null)} className="rounded-md px-3 py-1.5 text-sm text-black/70 hover:bg-black/5 dark:text-white/70 dark:hover:bg-white/10">
+                Back to edit
+              </button>
+              <button type="button" onClick={() => confirmReview(false)} disabled={pending} className="rounded-md border border-black/20 px-3 py-1.5 text-sm font-medium hover:bg-black/5 disabled:opacity-50 dark:border-white/20 dark:hover:bg-white/10">
+                Save without sending
+              </button>
+              <button type="button" onClick={() => confirmReview(true)} disabled={pending || review.picked.size === 0} className="rounded-md bg-green-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50">
+                {review.picked.size === 0 ? "Save and send" : `Save and send ${review.picked.size} change${review.picked.size === 1 ? "" : "s"}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="w-full max-w-2xl rounded-lg bg-white p-5 shadow-lg dark:bg-neutral-900">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">{load ? "Edit Load" : "Add Load"}</h2>
