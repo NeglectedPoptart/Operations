@@ -87,6 +87,7 @@ export async function updateOldAgeItem(
   id: string,
   patch: {
     document?: string | null;
+    received_date?: string | null;
     description?: string | null;
     pack_style?: string | null;
     size?: string | null;

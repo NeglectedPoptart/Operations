@@ -643,7 +643,10 @@ export default function OldAgeClient({
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
   }
 
-  function handleFieldSave(id: string, patch: { notes?: string }) {
+  function handleFieldSave(
+    id: string,
+    patch: { notes?: string; document?: string | null; received_date?: string | null; description?: string | null; pack_style?: string | null; size?: string | null; age?: number | null },
+  ) {
     updateLocal(id, patch);
     updateOldAgeItem(id, patch).catch(() => {});
   }
@@ -961,11 +964,22 @@ export default function OldAgeClient({
               return (
                 <Fragment key={item.id}>
                   <tr className="border-t border-black/10 dark:border-white/10">
-                    <td className="px-2 py-1.5">{item.document}</td>
-                    <td className="px-2 py-1.5 whitespace-nowrap">{formatDate(item.received_date)}</td>
-                    <td className="px-2 py-1.5">{item.description}</td>
-                    <td className="px-2 py-1.5">{item.pack_style}</td>
-                    <td className="px-2 py-1.5">{item.size}</td>
+                    {/* Editable, so a row added by hand can be filled in (and a report line corrected). */}
+                    <td className="min-w-[7rem] px-1 py-1">
+                      <input key={`doc-${item.document ?? ""}`} defaultValue={item.document ?? ""} onBlur={(e) => e.target.value.trim() !== (item.document ?? "") && handleFieldSave(item.id, { document: e.target.value.trim() || null })} className={field} />
+                    </td>
+                    <td className="min-w-[9rem] px-1 py-1">
+                      <input type="date" key={`rec-${item.received_date ?? ""}`} defaultValue={item.received_date ?? ""} onBlur={(e) => (e.target.value || null) !== item.received_date && handleFieldSave(item.id, { received_date: e.target.value || null })} className={field} />
+                    </td>
+                    <td className="min-w-[10rem] px-1 py-1">
+                      <input key={`desc-${item.description ?? ""}`} defaultValue={item.description ?? ""} onBlur={(e) => e.target.value.trim() !== (item.description ?? "") && handleFieldSave(item.id, { description: e.target.value.trim() || null })} className={field} />
+                    </td>
+                    <td className="min-w-[6rem] px-1 py-1">
+                      <input key={`ps-${item.pack_style ?? ""}`} defaultValue={item.pack_style ?? ""} onBlur={(e) => e.target.value.trim() !== (item.pack_style ?? "") && handleFieldSave(item.id, { pack_style: e.target.value.trim() || null })} className={field} />
+                    </td>
+                    <td className="min-w-[5rem] px-1 py-1">
+                      <input key={`sz-${item.size ?? ""}`} defaultValue={item.size ?? ""} onBlur={(e) => e.target.value.trim() !== (item.size ?? "") && handleFieldSave(item.id, { size: e.target.value.trim() || null })} className={field} />
+                    </td>
                     <td className="min-w-[5rem] px-1 py-1">
                       <input
                         key={item.qty_moved}
@@ -982,7 +996,18 @@ export default function OldAgeClient({
                         <p className="mt-0.5 text-xs text-black/50 dark:text-white/50">was {item.qty}</p>
                       )}
                     </td>
-                    <td className="px-2 py-1.5">{item.age}</td>
+                    <td className="min-w-[4rem] px-1 py-1">
+                      <input
+                        type="number"
+                        key={`age-${item.age ?? ""}`}
+                        defaultValue={item.age ?? ""}
+                        onBlur={(e) => {
+                          const v = e.target.value.trim() === "" ? null : Number(e.target.value);
+                          if (v !== item.age) handleFieldSave(item.id, { age: v });
+                        }}
+                        className={field}
+                      />
+                    </td>
                     <td className="px-1 py-1">
                       <select
                         value={item.next_step ?? ""}
