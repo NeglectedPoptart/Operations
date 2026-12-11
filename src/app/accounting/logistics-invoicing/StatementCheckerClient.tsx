@@ -12,8 +12,10 @@ import type { Broker, InvoiceStatement } from "@/lib/types";
 import { applyStatementCheck, extractPdfText, getInvoiceStatementsForBroker } from "./actions";
 import StatementDiffTables, { summarizeDiff } from "./StatementDiffTables";
 
-export default function StatementCheckerClient({ brokers }: { brokers: Broker[] }) {
-  const [brokerId, setBrokerId] = useState("");
+// fixedBrokerId: used inside one carrier's own list - the carrier is already known, so there's no picker.
+// onApplied: called after Apply, so that page can reload its list.
+export default function StatementCheckerClient({ brokers, fixedBrokerId, onApplied }: { brokers: Broker[]; fixedBrokerId?: string; onApplied?: () => void }) {
+  const [brokerId, setBrokerId] = useState(fixedBrokerId ?? "");
   const [postResults, setPostResults] = useState<PostResultRow[] | null>(null);
   const [pendingRows, setPendingRows] = useState<PendingRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +80,7 @@ export default function StatementCheckerClient({ brokers }: { brokers: Broker[] 
       setDoneMessage(`Removed ${removeIds.length}, flagged ${doneFlagIds.length}, marked ${pendingIds.length} pending.`);
       setPostResults(null);
       setPendingRows(null);
+      onApplied?.();
     } finally {
       setApplying(false);
     }
@@ -94,8 +97,8 @@ export default function StatementCheckerClient({ brokers }: { brokers: Broker[] 
     <div className="space-y-3 rounded-lg border border-black/10 p-4 shadow-sm dark:border-white/10">
       <h2 className="text-lg font-bold text-green-700 dark:text-green-400">Statement Checker</h2>
       <p className="text-sm text-black/60 dark:text-white/60">
-        Pick the carrier, then upload the
-        statement as a PDF - rows Journal marks &quot;Open&quot; are left alone. For &quot;Post&quot; rows matched to
+        {fixedBrokerId ? "Upload this carrier's" : "Pick the carrier, then upload the"}
+        {" "}statement as a PDF - rows Journal marks &quot;Open&quot; are left alone. For &quot;Post&quot; rows matched to
         this list: no balance shown means
         fully paid, so it&apos;s marked Done and removed; a balance still shown means it&apos;s marked Done but
         flagged instead. Anything on this list that doesn&apos;t show up anywhere in the statement gets marked
@@ -103,6 +106,7 @@ export default function StatementCheckerClient({ brokers }: { brokers: Broker[] 
         for manual review instead - a note is treated as a deliberate &quot;don&apos;t touch this one&quot; flag.
       </p>
 
+      {!fixedBrokerId && (
       <div>
         <label className="text-xs font-medium text-black/60 dark:text-white/60">Carrier</label>
         <select
@@ -118,6 +122,7 @@ export default function StatementCheckerClient({ brokers }: { brokers: Broker[] 
           ))}
         </select>
       </div>
+      )}
 
       {error && <p className="text-sm text-red-600">{error}</p>}
       {doneMessage && <p className="text-sm text-green-700 dark:text-green-400">{doneMessage}</p>}

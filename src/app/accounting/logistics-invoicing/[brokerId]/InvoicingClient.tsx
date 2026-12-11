@@ -8,6 +8,8 @@ import { copyOrDownloadPng, renderPriceSheetPng, type CanvasBlock } from "@/lib/
 import { OVERDUE_DAYS, parsePastedInvoices, type ParsedInvoiceRow, type ParseResult } from "@/lib/invoicingParse";
 import type { Broker, InvoiceStatement, InvoiceStatus } from "@/lib/types";
 import { deleteInvoiceStatement, extractPdfText, importInvoices, updateInvoiceStatement } from "./actions";
+import { getInvoiceStatementsForBroker } from "../actions";
+import StatementCheckerClient from "../StatementCheckerClient";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
 
@@ -156,6 +158,7 @@ export default function InvoicingClient({
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [uploadingCsv, setUploadingCsv] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showChecker, setShowChecker] = useState(false);
   const [newInvoiceNo, setNewInvoiceNo] = useState("");
   const [newInvoiceDate, setNewInvoiceDate] = useState("");
   const [newCustomerPo, setNewCustomerPo] = useState("");
@@ -366,6 +369,12 @@ export default function InvoicingClient({
           >
             {showAddForm ? "Hide add invoice" : "+ Add Invoice"}
           </button>
+          <button
+            onClick={() => setShowChecker((v) => !v)}
+            className="rounded-md border border-green-600 px-3 py-1.5 text-sm font-medium text-green-700 hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-900/20"
+          >
+            {showChecker ? "Hide Statement Checker" : "Run Statement Checker"}
+          </button>
           <label className="cursor-pointer rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">
             {uploadingPdf ? "Reading PDF..." : "Upload Statement (PDF)"}
             <input type="file" accept="application/pdf" onChange={handlePdfUpload} disabled={uploadingPdf} className="hidden" />
@@ -378,6 +387,16 @@ export default function InvoicingClient({
           )}
         </div>
       </div>
+
+      {showChecker && (
+        <StatementCheckerClient
+          brokers={[broker]}
+          fixedBrokerId={broker.id}
+          onApplied={() => {
+            void getInvoiceStatementsForBroker(broker.id).then((fresh) => setItems(fresh as InvoiceStatement[]));
+          }}
+        />
+      )}
 
       {showAddForm && (
         <div className="space-y-3 rounded-lg border border-black/10 p-3 dark:border-white/10">
