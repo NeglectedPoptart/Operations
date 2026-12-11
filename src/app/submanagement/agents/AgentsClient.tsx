@@ -1079,6 +1079,10 @@ function ReviewCard({ item }: { item: ReviewItem }) {
               Delivered{completing.has(u.load_id) ? " (POD attached)" : " - Pending POD until the POD arrives"}
             </label>
             <label className="flex items-center gap-1">
+              <input type="checkbox" checked={u.on_site === true} onChange={(e) => set(i, { on_site: e.target.checked ? true : null })} />
+              On site{u.on_site_drop ? ` (drop ${u.on_site_drop})` : ""}
+            </label>
+            <label className="flex items-center gap-1">
               Ready
               <select
                 className="rounded border border-gray-300 bg-white px-1 text-black"

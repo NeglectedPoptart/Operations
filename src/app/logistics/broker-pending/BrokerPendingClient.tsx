@@ -7,7 +7,7 @@ import { rateIsConfirmed } from "@/lib/brokerPortal/rateConfirmed";
 import { PORTAL_CHARGE_KINDS, type PortalCharge, type PortalDoc, type PortalLoad } from "@/lib/brokerPortal/types";
 import { createClient } from "@/lib/supabase/client";
 import { approvePod, recordLoadPod } from "../board/actions";
-import { confirmRate, prepareUploads, requestCharge, saveEta, submitPod, withdrawCharge } from "./actions";
+import { clearOnSite, confirmRate, markOnSite, prepareUploads, requestCharge, saveEta, submitPod, withdrawCharge } from "./actions";
 import SignModal from "./SignModal";
 
 const field = "w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-base text-black";
@@ -452,6 +452,41 @@ function LoadTile({ load: l, readOnly, onSign, onMessage }: { load: PortalLoad; 
             </Check>
           );
         })()}
+
+        {/* On site: the truck is at a drop. Harvest Best stops asking for updates until it's delivered. */}
+        {l.status === "on_the_road" && l.stops.some((s) => !s.delivered) && (
+          <Check done={l.stops.some((s) => s.onSiteAt && !s.delivered)}>
+            <p className="font-semibold">Truck on site</p>
+            <p className="text-black/60 dark:text-white/60">Tap when the truck is at the receiver. Harvest Best stops asking for updates until you upload the POD.</p>
+            <div className="mt-1.5 space-y-1.5">
+              {l.stops
+                .filter((s) => !s.delivered)
+                .map((s, i) => (
+                  <div key={s.id} className="flex flex-wrap items-center gap-2">
+                    {l.stops.length > 1 && (
+                      <span className="text-xs text-black/70 dark:text-white/70">
+                        {s.orderNumber ? `#${s.orderNumber} ` : `Drop ${i + 1} `}
+                        {s.client ?? ""}
+                        {s.destination ? ` → ${s.destination}` : ""}
+                      </span>
+                    )}
+                    {s.onSiteAt ? (
+                      <>
+                        <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-800">📍 On site since {when(s.onSiteAt)}</span>
+                        <button className="text-xs text-black/50 hover:underline dark:text-white/50" disabled={readOnly || busy} onClick={() => void run(() => clearOnSite({ loadId: l.id, stopId: s.id }))}>
+                          Not on site
+                        </button>
+                      </>
+                    ) : (
+                      <button className={btnLight} disabled={readOnly || busy} onClick={() => void run(() => markOnSite({ loadId: l.id, stopId: s.id }))}>
+                        📍 We're on site{l.stops.length > 1 ? " here" : ""}
+                      </button>
+                    )}
+                  </div>
+                ))}
+            </div>
+          </Check>
+        )}
 
         {/* POD */}
         <Check done={l.status === "complete"}>

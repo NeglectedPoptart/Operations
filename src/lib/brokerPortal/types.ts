@@ -27,6 +27,11 @@ export interface PortalCharge {
 }
 
 export interface PortalStop {
+  id: string;
+  // When the truck got to this drop, who said so, and whether it has been delivered already.
+  onSiteAt: string | null;
+  onSiteBy: string | null;
+  delivered: boolean;
   orderNumber: string | null;
   poNumber: string | null;
   client: string | null;

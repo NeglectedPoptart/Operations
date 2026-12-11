@@ -23,7 +23,7 @@ const REPLY_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["load_number", "eta_note", "append_note", "ready_to_load", "new_status", "delivered", "confident"],
+        required: ["load_number", "eta_note", "append_note", "ready_to_load", "new_status", "delivered", "on_site", "on_site_drop", "confident"],
         properties: {
           load_number: { type: "integer", description: "The load's number from the original email (1 if only one load)." },
           eta_note: nullable("string"),
@@ -31,6 +31,8 @@ const REPLY_SCHEMA = {
           ready_to_load: nullable("boolean"),
           new_status: { anyOf: [{ type: "string", enum: ["on_the_road", "complete"] }, { type: "null" }] },
           delivered: nullable("boolean"),
+          on_site: nullable("boolean"),
+          on_site_drop: { anyOf: [{ type: "integer" }, { type: "null" }] },
           confident: { type: "boolean" },
         },
       },
@@ -47,6 +49,8 @@ For each load the reply gives information about, return one entry in "updates":
 - ready_to_load: true only if the reply clearly says the load is ready or loaded; false only if it clearly says it is not ready; otherwise null.
 - new_status: "on_the_road" if the reply says the truck has loaded and left; otherwise null. Never return "complete" - a delivered load is reported with "delivered" instead.
 - delivered: true if the reply says this load has been delivered/unloaded/dropped (even if proof of delivery will come later or is attached); false if it clearly says it has not been delivered yet; otherwise null. Do not set it just because an ETA is given.
+- on_site: true if the reply says the truck has arrived at the receiver and is there now - "on site", "on location", "at the dock", "checked in", "on the door", "in the yard", "waiting to unload", "being unloaded", "at the customer". Not for a truck that is merely close or has an ETA, and not once it says the load is delivered (use "delivered" for that). Otherwise null.
+- on_site_drop: when on_site is true and the email lists several numbered drops, which drop number (1, 2, 3...) the truck is at, by matching the customer, city, PO or order number the reply mentions. Null when the load has one drop or the reply doesn't make it clear.
 - confident: false if the reply is ambiguous, you had to guess which load it means, or it raises a problem a person should see (rejection, damage, temperature issue, claim, cancellation).
 
 Attached files are checked separately - do not mention them unless the reply text does. Leave out loads the reply says nothing about. If the reply is only an acknowledgment, out-of-office, or unrelated, return an empty "updates" list. Never invent times or places that aren't in the reply.`;

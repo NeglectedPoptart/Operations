@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { stopClient } from "@/lib/stopClient";
 import type { Load } from "@/lib/types";
 import { APP_TIMEZONE } from "@/lib/dates";
-import { RequestUpdateButton, SendCustomerUpdateButton } from "./LoadExtras";
+import { OnSiteButton, RequestUpdateButton, SendCustomerUpdateButton } from "./LoadExtras";
 import { loadDots, loadFlags, type DotState } from "./loadAttention";
 
 // One load as a single line (the Board's list). Clicking it opens the full tile underneath, which holds every
@@ -134,6 +134,16 @@ export default function LoadRow({
     );
   } else if (load.status === "on_the_road") {
     const got = whenLabel(load.eta_note_at);
+    // Truck at a drop: first thing in the row.
+    for (const s of [...(load.load_stops ?? [])].sort((a, b) => a.position - b.position)) {
+      if (s.on_site_at && !s.delivered_at) {
+        etas.push(
+          <Pill key={`site-${s.id}`} tone="ok" title={s.on_site_by ? `Marked by ${s.on_site_by}` : undefined}>
+            📍 On site{(load.load_stops ?? []).length > 1 ? ` ${stopClient(s) || ""}` : ""} since {whenLabel(s.on_site_at)}
+          </Pill>,
+        );
+      }
+    }
     etas.push(
       load.eta_note?.trim() ? (
         <Pill key="d" tone="info" title={got ? `Update from the carrier, received ${got}` : undefined}>
@@ -164,6 +174,7 @@ export default function LoadRow({
   const quickSends =
     load.status === "on_the_road" ? (
       <span key="quick" className="flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+        <OnSiteButton load={load} className={quickBtn} />
         <RequestUpdateButton load={load} className={quickBtn} />
         <SendCustomerUpdateButton load={load} className={quickBtn} />
       </span>

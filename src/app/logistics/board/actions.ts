@@ -342,6 +342,23 @@ export async function updateLoad(id: string, formData: FormData) {
   }
 }
 
+// Staff marking a drop "on site" (a call from the driver), or clearing it. While a drop is on site and undelivered, the
+// Load ETA agent stops asking the carrier for updates.
+export async function setStopOnSite(stopId: string, on: boolean): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  const { error } = await supabase
+    .from("load_stops")
+    .update(on ? { on_site_at: new Date().toISOString(), on_site_by: await personName(supabase, user) } : { on_site_at: null, on_site_by: null })
+    .eq("id", stopId);
+  if (error) return { error: /on_site/.test(error.message) ? "On site isn't set up yet - ask the admin to run migration 217." : error.message };
+  revalidateAll();
+  return { ok: true };
+}
+
 // Cancel truck: the load leaves the active lists but is kept under Canceled, with whose end it fell through on and a note.
 export async function cancelLoad(id: string, reason: "us" | "carrier", note: string, emailCarrier = false): Promise<{ ok: true } | { error: string }> {
   if (reason !== "us" && reason !== "carrier") return { error: "Pick whether it was canceled on our end or the carrier's end." };

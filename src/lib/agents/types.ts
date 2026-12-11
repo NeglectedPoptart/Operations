@@ -88,6 +88,10 @@ export interface ProposedLoadUpdate {
   // Carrier says this load has been delivered. Without a verified POD it
   // only raises the Pending POD flag; the load stays On the Road.
   delivered: boolean | null;
+  // The carrier says the truck is on site / checked in / on the door at a drop (migration 217), and which numbered drop
+  // when the load has several.
+  on_site?: boolean | null;
+  on_site_drop?: number | null;
   confident: boolean;
 }
 

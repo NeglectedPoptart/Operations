@@ -206,6 +206,40 @@ export async function saveEta(input: { loadId: string; date: string; time: strin
   return { ok: true };
 }
 
+// ---- On site: the truck is at a drop. Pauses Harvest Best's update requests until it's delivered.
+
+export async function markOnSite(input: { loadId: string; stopId: string | null }): Promise<Result> {
+  const who = await requireBroker();
+  if ("error" in who) return who;
+  const admin = adminClient();
+  const load = await ownedLoad(admin, who.broker.brokerId, input.loadId);
+  if (!load) return { error: "That load isn't on your list." };
+  if (load.status !== "on_the_road") return { error: "You can mark the truck on site once the load is on the road." };
+  const { data: stops } = await admin.from("load_stops").select("id, client_name, destination_city, position, delivered_at").eq("load_id", load.id).order("position");
+  const open = (stops ?? []).filter((s) => !s.delivered_at);
+  const stop = input.stopId ? open.find((s) => s.id === input.stopId) : open.length === 1 ? open[0] : null;
+  if (!stop) return { error: input.stopId ? "That drop isn't open on this load." : "Pick which drop the truck is at." };
+  const by = who.broker.email.split("@")[0];
+  const { error } = await admin.from("load_stops").update({ on_site_at: new Date().toISOString(), on_site_by: by }).eq("id", stop.id);
+  if (error) return { error: /on_site/.test(error.message) ? "On site isn't set up yet - ask Harvest Best." : error.message };
+  const where = [stop.client_name, stop.destination_city].filter(Boolean).join(" - ") || "a drop";
+  await notifyStaff("Truck on site", `${who.broker.brokerName} says the truck is on site at ${where} (load ${loadRef(load)}).`, { pagePath: "/logistics/board" });
+  refresh();
+  return { ok: true };
+}
+
+export async function clearOnSite(input: { loadId: string; stopId: string }): Promise<Result> {
+  const who = await requireBroker();
+  if ("error" in who) return who;
+  const admin = adminClient();
+  const load = await ownedLoad(admin, who.broker.brokerId, input.loadId);
+  if (!load) return { error: "That load isn't on your list." };
+  const { error } = await admin.from("load_stops").update({ on_site_at: null, on_site_by: null }).eq("id", input.stopId).eq("load_id", load.id);
+  if (error) return { error: error.message };
+  refresh();
+  return { ok: true };
+}
+
 // ---- Uploads (POD, charge receipts) ---------------------------------------------------------------
 
 // Files go from the carrier's browser straight to storage (a server action's body is far too small

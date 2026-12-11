@@ -369,6 +369,9 @@ async function runLoadEta(db: SupabaseClient, agent: Agent, force: boolean): Pro
     // The carrier already uploaded its POD and it is waiting on our approval: nothing to ask. If the POD is rejected
     // the upload is cleared (pod_submitted_at back to empty), and the load is asked about again.
     if (load.pod_submitted_at) continue;
+    // The truck is on site at a drop (the carrier said so on their list, by email, or staff marked it): stop asking
+    // until it's delivered, unless we're only waiting on the POD.
+    if (!load.pod_pending && ((load as Load).load_stops ?? []).some((s) => s.on_site_at && !s.delivered_at)) continue;
     // Someone updated the load by hand this slot - no need to ask. A load
     // waiting on its POD is always asked.
     if (slot && !load.pod_pending && new Date(load.updated_at) >= slot) continue;
@@ -906,6 +909,8 @@ export async function requestLoadUpdate(
   if (error) return { error: error.message };
   if (!load) return { error: "Load not found." };
   if (load.status !== "on_the_road") return { error: "Only loads that are On the Road can be asked for an update." };
+  const onSiteStop = ((load as Load).load_stops ?? []).find((s) => s.on_site_at && !s.delivered_at);
+  if (onSiteStop && !(load as Load).pod_pending) return { error: `The truck is on site${onSiteStop.client_name ? ` at ${onSiteStop.client_name}` : ""} - update requests are paused until it's delivered. Clear "On site" on the load first if that isn't right.` };
 
   type CarrierLoad = Load & { brokers: (Load["brokers"] & { followup_email?: string | null }) | null };
   const carrierLoad = load as CarrierLoad;
@@ -2003,6 +2008,17 @@ export async function applyReply(
       patch.notes = addAgentLine((patch.notes as string | undefined) ?? load?.notes, stamp, "Carrier says delivered - waiting on POD.");
     } else if (patch.status === "complete") {
       patch.pod_pending = false;
+    }
+
+    if (u.on_site === true && loadPods.length === 0) {
+      const { data: siteStops } = await db.from("load_stops").select("id, client_name, position, on_site_at, delivered_at").eq("load_id", u.load_id).order("position");
+      const open = (siteStops ?? []).filter((s) => !s.delivered_at);
+      const target = (u.on_site_drop ? (siteStops ?? [])[u.on_site_drop - 1] : null) ?? open.find((s) => !s.on_site_at) ?? open[0];
+      if (target && !target.delivered_at) {
+        if (!target.on_site_at) await db.from("load_stops").update({ on_site_at: new Date().toISOString(), on_site_by: "HOPS (carrier email)" }).eq("id", target.id);
+        patch.notes = addAgentLine((patch.notes as string | undefined) ?? load?.notes, stamp, `Truck on site${target.client_name ? ` at ${target.client_name}` : ""}.`);
+        applied.push(`load #${u.load_number}: on site${target.client_name ? ` at ${target.client_name}` : ""}`);
+      }
     }
 
     if (Object.keys(patch).length === 0) continue;

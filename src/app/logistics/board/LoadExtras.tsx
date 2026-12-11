@@ -3,10 +3,11 @@
 import { useState, type ReactNode } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { formatDate } from "@/lib/dates";
+import { stopClient } from "@/lib/stopClient";
 import { createClient } from "@/lib/supabase/client";
 import { CHARGE_KINDS, payerSummary, payerTone, type LoadCharge } from "@/lib/loadCharges";
 import type { Load, LoadStop } from "@/lib/types";
-import { addLoadCharge, deleteLoadCharge, markStopDelivered, recordLoadPod, recordStopPod, cancelLoad, requestCarrierUpdate, sendCustomerDeliveredNotice, previewCustomerUpdate, sendCustomerUpdate, setLoadClaim } from "./actions";
+import { addLoadCharge, deleteLoadCharge, markStopDelivered, recordLoadPod, recordStopPod, cancelLoad, requestCarrierUpdate, setStopOnSite, sendCustomerDeliveredNotice, previewCustomerUpdate, sendCustomerUpdate, setLoadClaim } from "./actions";
 import ChargePayerPicker, { emptyPayer } from "./ChargePayerPicker";
 import { RejectionPanel } from "./RejectionPanel";
 
@@ -69,6 +70,55 @@ export function RequestUpdateButton({ load, className = smallBtn }: { load: Load
       className={`${className} ${state === "sent" ? "!border-green-600 !text-green-700" : ""}`}
     >
       {state === "sending" ? "Sending..." : state === "sent" ? "✓ Update requested" : "✉ Request update"}
+    </button>
+  );
+}
+
+// "On site" on an On the Road load: the truck is at a drop (the driver called, or the carrier said so). Pick the drop when
+// there are several. While a drop is on site and undelivered, the carrier isn't asked for updates. Click again to clear.
+export function OnSiteButton({ load, className = smallBtn }: { load: Load; className?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const stops = [...(load.load_stops ?? [])].sort((a, b) => a.position - b.position).filter((s) => !s.delivered_at);
+  const onSite = stops.filter((s) => s.on_site_at);
+  if (stops.length === 0) return null;
+
+  async function go(stopId: string, on: boolean) {
+    setBusy(true);
+    setPicking(false);
+    try {
+      const r = await setStopOnSite(stopId, on);
+      if ("error" in r) alert(r.error);
+    } catch {
+      alert("Couldn't save - try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (picking) {
+    return (
+      <span className="flex flex-wrap items-center gap-1">
+        {stops.map((s, i) => (
+          <button key={s.id} disabled={busy} onClick={() => void go(s.id, !s.on_site_at)} className={className}>
+            {s.on_site_at ? "Clear " : ""}
+            {stopClient(s) || `Drop ${i + 1}`}
+          </button>
+        ))}
+        <button onClick={() => setPicking(false)} className="text-[11px] text-black/50 hover:underline dark:text-white/50">
+          cancel
+        </button>
+      </span>
+    );
+  }
+  return (
+    <button
+      disabled={busy}
+      onClick={() => (stops.length > 1 ? setPicking(true) : void go(stops[0].id, !stops[0].on_site_at))}
+      title={onSite.length > 0 ? "Clear On site (update requests resume)" : "The truck is at the receiver - pauses update requests until it's delivered"}
+      className={`${className} ${onSite.length > 0 ? "!border-green-600 !text-green-700" : ""}`}
+    >
+      {onSite.length > 0 ? (stops.length > 1 ? "📍 On site - change" : "📍 On site ✓ (clear)") : "📍 On site"}
     </button>
   );
 }

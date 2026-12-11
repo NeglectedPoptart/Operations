@@ -13,12 +13,14 @@ import {
 } from "./actions";
 import { PodRow } from "./BrokerSubmissions";
 import type { Submissions } from "@/lib/brokerPortal/staffReview";
-import { AddPodButton, ClaimBanner, LoadClaimCharges, RequestUpdateButton, SendCustomerUpdateButton, SendDeliveredNoticeButton, StopPodControls } from "./LoadExtras";
+import { AddPodButton, ClaimBanner, LoadClaimCharges, OnSiteButton, RequestUpdateButton, SendCustomerUpdateButton, SendDeliveredNoticeButton, StopPodControls } from "./LoadExtras";
 import type { LoadCharge } from "@/lib/loadCharges";
 import type { LoadRejection } from "@/lib/loadRejections";
 import { RejectionBanner } from "./RejectionPanel";
 import { LOAD_STATUSES, type Load, type LoadStatus } from "@/lib/types";
 import LoadSummary from "@/components/LoadSummary";
+import { APP_TIMEZONE } from "@/lib/dates";
+import { stopClient } from "@/lib/stopClient";
 
 // The Delivery ETA tile: click it to type a new ETA right here (Enter or Save to keep it, Esc to cancel).
 function EditableEta({ load, size, set, missing, tag }: { load: Load; size: string; set: string; missing: string; tag: string }) {
@@ -138,6 +140,19 @@ function EtaTiles({ load, compact }: { load: Load; compact?: boolean }) {
       );
     }
   } else if (load.status === "on_the_road") {
+    // The truck is at a drop: shown first, in green, so it's the first thing seen on the tile.
+    const onSite = [...(load.load_stops ?? [])].sort((a, b) => a.position - b.position).filter((s) => s.on_site_at && !s.delivered_at);
+    const multi = (load.load_stops ?? []).length > 1;
+    for (const s of onSite) {
+      const t = new Date(s.on_site_at as string).toLocaleString("en-US", { timeZone: APP_TIMEZONE, month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
+      tiles.push(
+        <p key={`site-${s.id}`} className={`rounded ${size} ${compact ? "bg-green-100 font-semibold text-green-900 dark:bg-green-900/40 dark:text-green-100" : "border-l-4 border-green-600 bg-green-100 text-base font-semibold text-green-900 dark:bg-green-900/40 dark:text-green-100"}`}>
+          <span className="text-xs font-bold uppercase text-green-700 dark:text-green-300">📍 On site</span> {multi ? `${stopClient(s) || "a drop"} - ` : ""}since {t}
+          {s.on_site_by ? <span className="ml-1 text-xs font-normal opacity-70">· {s.on_site_by}</span> : null}
+          <span className="ml-2 text-xs font-normal opacity-80">waiting on POD</span>
+        </p>,
+      );
+    }
     tiles.push(<EditableEta key="delivery" load={load} size={size} set={set} missing={missing} tag={tag} />);
   }
   if (tiles.length === 0) return null;
@@ -409,6 +424,7 @@ export default function LoadCard({
                   📎 POD to review {showPod ? "▴" : "▾"}
                 </button>
               )}
+              {load.status === "on_the_road" && <OnSiteButton load={load} className="rounded px-2 py-0.5 text-xs font-medium border border-black/20 hover:bg-black/5 dark:border-white/20" />}
               {load.status === "on_the_road" && <RequestUpdateButton load={load} className="rounded px-2 py-0.5 text-xs font-medium border border-black/20 hover:bg-black/5 dark:border-white/20" />}
               {load.status === "on_the_road" && <SendCustomerUpdateButton load={load} className="rounded px-2 py-0.5 text-xs font-medium border border-black/20 hover:bg-black/5 dark:border-white/20" />}
             </>

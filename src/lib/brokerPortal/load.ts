@@ -97,6 +97,10 @@ export async function loadPortalLoads(admin: SupabaseClient, brokerId: string): 
       rateConSent: Boolean(l.rate_con_sent),
       pickups: pickups.map((p) => ({ puNumber: (p.pu_number as string | null) ?? null, vendor: (p.vendor as string | null) ?? null, location: (p.location as string | null) ?? null })),
       stops: stops.map((s) => ({
+        id: s.id as string,
+        onSiteAt: (s.on_site_at as string | null) ?? null,
+        onSiteBy: (s.on_site_by as string | null) ?? null,
+        delivered: Boolean(s.delivered_at),
         orderNumber: (s.order_number as string | null) ?? null,
         poNumber: (s.po_number as string | null) ?? null,
         client: stopClient(s as { client_name?: string | null; deliver_to?: string | null }) || null,

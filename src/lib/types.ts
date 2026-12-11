@@ -126,6 +126,9 @@ export interface LoadStop {
   // This one drop's own delivery, tracked separately on a multi-drop load (migration 172).
   delivered_at?: string | null;
   delivered_by?: string | null;
+  // The truck is at this drop (checked in / on the door) and not yet delivered (migration 217). Pauses update requests.
+  on_site_at?: string | null;
+  on_site_by?: string | null;
 }
 
 // An extra pickup beyond the load's primary one (loads.source is always the
