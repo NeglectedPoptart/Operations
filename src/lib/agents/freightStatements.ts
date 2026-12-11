@@ -32,7 +32,7 @@ export interface StatementDeps {
   notify: (title: string, body: string) => Promise<void>;
 }
 
-const STATEMENT_WORDS = /statement|aging|\bsoa\b|open invoices?|outstanding|a\/r\b/i;
+const STATEMENT_WORDS = /statement|aging|\bsoa\b|open invoices?|outstanding|a\/r\b|past[\s-]*due|overdue/i;
 // A forwarded freight INVOICE (rather than a statement) - one carrier's own invoice PDF per file.
 // ("Inv 10406", "PAYMENT REQUEST" and "payment status" are how carriers title them too.)
 const INVOICE_WORDS = /invoice|inv|payment|remittance/i;
@@ -261,7 +261,9 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
     await remember("not_statement");
     return false;
   }
-  const named = hintsIn(`${msg.subject} ${msg.fromEmail}`);
+  // A statement forwarded to HOPS names its carrier only in the quoted "From:" lines underneath ("From: Amber <amber@pgtrans.com>").
+  const forwardedFrom = [...body.slice(0, 8000).matchAll(/^\s*From:[^\n]*/gim)].map((m) => m[0]).join(" ");
+  const named = hintsIn(`${msg.subject} ${msg.fromEmail} ${forwardedFrom}`);
   const files = msg.hasAttachments ? await listStatementAttachments(msg.id).catch(() => []) : [];
   // A carrier's name alone (in the subject, say "...Jerue#20371724") doesn't make it a statement: it also needs a
   // statement file with it, statement words in the subject, or Jear's table pasted in the body.
@@ -276,7 +278,7 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
   }
   if (!maybeInvoice) await remember("handled");
 
-  const context = `${msg.subject} ${msg.fromEmail}`;
+  const context = `${msg.subject} ${msg.fromEmail} ${forwardedFrom}`;
   const sources: Source[] = [];
   for (const f of files) sources.push(await readFile(f));
   const fileSources = sources.length;
