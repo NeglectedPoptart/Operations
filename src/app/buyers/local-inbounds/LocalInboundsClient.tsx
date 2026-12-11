@@ -330,7 +330,6 @@ function ScreenshotImport({ entryDate, nextPosition, onAdded, onClose }: { entry
 export default function LocalInboundsClient({ initialItems, entryDate, canApproveTransfer }: { initialItems: LocalInbound[]; entryDate: string; canApproveTransfer: boolean }) {
   const confirm = useConfirm();
   const [items, setItems] = useState(initialItems);
-  const [tab, setTab] = useState<Status>("pending");
   const [openId, setOpenId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [imageStatus, setImageStatus] = useState<string | null>(null);
@@ -343,9 +342,6 @@ export default function LocalInboundsClient({ initialItems, entryDate, canApprov
 
   const q = search.trim().toLowerCase();
   const hits = (i: LocalInbound) => !q || localInboundRowValues(i).some((v) => v.toLowerCase().includes(q));
-  const countOf = (s: Status) => items.filter((i) => i.status === s && hits(i)).length;
-  const tabItems = items.filter((i) => i.status === tab && hits(i));
-  const otherHits = TABS.filter((t) => t.value !== tab && countOf(t.value) > 0);
 
   async function handleCopyImage() {
     try {
@@ -384,15 +380,14 @@ export default function LocalInboundsClient({ initialItems, entryDate, canApprov
   }
 
   async function handleAddRow() {
-    // New inbounds start Pending (or Loading Direct when that tab is open).
-    const status: Status = tab === "loading_direct" ? "loading_direct" : "pending";
+    // New inbounds start Pending.
+    const status: Status = "pending";
     setAdding(true);
     try {
       const nextPosition = items.length > 0 ? Math.max(...items.map((i) => i.position)) + 1 : 1;
       const row = (await addLocalInboundRow(entryDate, nextPosition, status)) as LocalInbound;
       setItems((prev) => [...prev, row]);
       setSearch("");
-      setTab(status);
       setOpenId(row.id);
     } finally {
       setAdding(false);
@@ -443,57 +438,36 @@ export default function LocalInboundsClient({ initialItems, entryDate, canApprov
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 border-b-2 border-green-600 pb-2">
-            {TABS.map((t) => (
-              <button
-                key={t.value}
-                onClick={() => {
-                  setTab(t.value);
-                  setOpenId(null);
-                }}
-                aria-pressed={tab === t.value}
-                className={`rounded-md border px-3 py-1.5 text-sm font-medium ${
-                  tab === t.value ? "border-green-600 bg-green-600 text-white" : "border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
-                }`}
-              >
-                {t.label} <span className={tab === t.value ? "opacity-80" : "text-black/45 dark:text-white/45"}>{countOf(t.value)}</span>
-              </button>
-            ))}
-          </div>
-
-          {tabItems.length === 0 ? (
-            <div className="py-6 text-sm text-black/50 dark:text-white/50">
-              <p>{q ? "No inbounds here match the search." : "No inbounds here."}</p>
-              {otherHits.length > 0 && (
-                <p className="mt-1">
-                  Matches in:{" "}
-                  {otherHits.map((t, i) => (
-                    <span key={t.value}>
-                      {i > 0 && ", "}
-                      <button onClick={() => setTab(t.value)} className="font-medium text-green-700 hover:underline dark:text-green-400">
-                        {t.label} ({countOf(t.value)})
-                      </button>
-                    </span>
-                  ))}
-                </p>
-              )}
-            </div>
-          ) : (
-            <div className="border-t border-black/10 dark:border-white/10">
-              {tabItems.map((item) => (
-                <InboundRow
-                  key={item.id}
-                  item={item}
-                  open={openId === item.id}
-                  onToggle={() => setOpenId(openId === item.id ? null : item.id)}
-                  onFieldSave={handleFieldSave}
-                  onChangeStatus={handleChangeStatus}
-                  onDelete={handleDelete}
-                  canApproveTransfer={canApproveTransfer}
-                />
-              ))}
-            </div>
-          )}
+          {/* Pending on top; Loading Direct and Arrived below it - all on one page. */}
+          {TABS.map((t) => {
+            const sectionItems = items.filter((i) => i.status === t.value && hits(i));
+            return (
+              <section key={t.value} className="space-y-1">
+                <div className="flex items-baseline gap-2 border-b-2 border-green-600 pb-1">
+                  <h2 className="text-sm font-bold">{t.label}</h2>
+                  <span className="text-sm text-black/45 dark:text-white/45">{sectionItems.length}</span>
+                </div>
+                {sectionItems.length === 0 ? (
+                  <p className="py-3 text-sm text-black/50 dark:text-white/50">{q ? "No inbounds here match the search." : "No inbounds here."}</p>
+                ) : (
+                  <div className="border-t border-black/10 dark:border-white/10">
+                    {sectionItems.map((item) => (
+                      <InboundRow
+                        key={item.id}
+                        item={item}
+                        open={openId === item.id}
+                        onToggle={() => setOpenId(openId === item.id ? null : item.id)}
+                        onFieldSave={handleFieldSave}
+                        onChangeStatus={handleChangeStatus}
+                        onDelete={handleDelete}
+                        canApproveTransfer={canApproveTransfer}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
 
           <p className="text-[11px] text-black/50 dark:text-white/50">
             Click a line to edit it, check it off for quality, or move it to Loading Direct / Arrived. A green bar on the left means quality is done; amber means it is still waiting on QC.
@@ -506,7 +480,6 @@ export default function LocalInboundsClient({ initialItems, entryDate, canApprov
           nextPosition={items.length > 0 ? Math.max(...items.map((i) => i.position)) + 1 : 1}
           onAdded={(rows) => {
             setItems((prev) => [...prev, ...rows]);
-            setTab("pending");
             setSearch("");
           }}
           onClose={() => setImporting(false)}
