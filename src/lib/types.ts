@@ -176,6 +176,8 @@ export interface Load {
   // Broker Pending List (migration 163): what the carrier did on their portal.
   ratecon_signed_at?: string | null;
   ratecon_signed_by?: string | null;
+  // Carriers that were on this load before it was recovered with a different one (migration 218), oldest first.
+  replaced_carriers?: { broker_name: string; rate: number | null; replaced_at: string; replaced_by: string | null; reason: string | null }[] | null;
   rate_confirmed_at?: string | null;
   rate_confirmed_amount?: number | null;
   eta_updated_at?: string | null;

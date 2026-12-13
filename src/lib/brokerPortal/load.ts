@@ -11,6 +11,8 @@ interface DocRow {
   review_status: "pending" | "approved" | "rejected" | null;
   review_note: string | null;
   charge_request_id: string | null;
+  // Set when the load was moved to a different carrier: the old carrier's paperwork is kept for staff only.
+  archived_at?: string | null;
   created_at: string;
 }
 
@@ -37,8 +39,9 @@ export async function loadPortalLoads(admin: SupabaseClient, brokerId: string): 
     admin.from("load_documents").select("*").in("load_id", ids).order("created_at", { ascending: true }),
     admin.from("broker_charge_requests").select("*").in("load_id", ids).order("submitted_at", { ascending: true }),
   ]);
-  const docs = (docsRes.error ? [] : docsRes.data ?? []) as DocRow[];
-  const charges = (chargesRes.error ? [] : chargesRes.data ?? []) as Record<string, unknown>[];
+  // Archived paperwork (a carrier this load was taken away from) is never shown - not to the new carrier, not to anyone on this list.
+  const docs = ((docsRes.error ? [] : docsRes.data ?? []) as DocRow[]).filter((d) => !d.archived_at);
+  const charges = ((chargesRes.error ? [] : chargesRes.data ?? []) as Record<string, unknown>[]).filter((c) => !c.archived_at);
 
   // Rate confirmations, their signed copies, PODs and charge receipts, each with a short-lived link.
   const visible = docs.filter((d) => ["ratecon", "ratecon_signed", "delivery_bol", "pod", "charge_support"].includes(d.kind));

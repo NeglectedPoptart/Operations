@@ -35,8 +35,8 @@ export async function loadSubmissions(supabase: SupabaseClient): Promise<Submiss
   const empty: Submissions = { pods: [], charges: [] };
   try {
     const [podRes, chargeRes] = await Promise.all([
-      supabase.from("load_documents").select("*").eq("kind", "pod").eq("review_status", "pending").order("created_at", { ascending: true }),
-      supabase.from("broker_charge_requests").select("*").eq("status", "pending").order("submitted_at", { ascending: true }),
+      supabase.from("load_documents").select("*").eq("kind", "pod").eq("review_status", "pending").is("archived_at", null).order("created_at", { ascending: true }),
+      supabase.from("broker_charge_requests").select("*").eq("status", "pending").is("archived_at", null).order("submitted_at", { ascending: true }),
     ]);
     if (podRes.error || chargeRes.error) return empty;
     const chargeIds = (chargeRes.data ?? []).map((c) => c.id as string);

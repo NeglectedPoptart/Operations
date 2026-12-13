@@ -48,7 +48,7 @@ export async function signRateCon(input: { loadId: string; name: string; title: 
   if (match[1].length > 600_000) return { error: "That signature is too large - clear it and sign again." };
   const signaturePng = new Uint8Array(Buffer.from(match[1], "base64"));
 
-  const { data: docs } = await admin.from("load_documents").select("*").eq("load_id", load.id).eq("kind", "ratecon").order("created_at", { ascending: true });
+  const { data: docs } = await admin.from("load_documents").select("*").eq("load_id", load.id).eq("kind", "ratecon").is("archived_at", null).order("created_at", { ascending: true });
   const pdfs = (docs ?? []).filter((d) => /\.pdf$/i.test(d.file_name as string) || d.content_type === "application/pdf");
   if (pdfs.length === 0) return { error: "The rate confirmation file isn't on this load yet - ask Harvest Best to attach it." };
 

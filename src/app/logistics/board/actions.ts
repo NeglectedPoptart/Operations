@@ -674,6 +674,8 @@ export interface LoadDocumentLink {
   url: string | null;
   // Which drop this belongs to on a multi-drop load - null for a whole-load document.
   stop_id: string | null;
+  // Set when the load went to a different carrier: this is the old carrier's paperwork, kept for staff only (migration 218).
+  archived_at: string | null;
 }
 
 export async function getLoadDocuments(loadId: string): Promise<LoadDocumentLink[]> {
@@ -695,6 +697,7 @@ export async function getLoadDocuments(loadId: string): Promise<LoadDocumentLink
         review_status: (d.review_status as string | null | undefined) ?? null,
         url: signed?.signedUrl ?? null,
         stop_id: (d.stop_id as string | null | undefined) ?? null,
+        archived_at: (d.archived_at as string | null | undefined) ?? null,
       };
     }),
   );
@@ -1040,7 +1043,7 @@ export async function recordLoadRateCon(input: {
 }): Promise<{ ok: true } | { error: string }> {
   const supabase = await createClient();
   if (input.revision) {
-    const { error: delError } = await supabase.from("load_documents").delete().eq("load_id", input.loadId).eq("kind", "ratecon");
+    const { error: delError } = await supabase.from("load_documents").delete().eq("load_id", input.loadId).eq("kind", "ratecon").is("archived_at", null);
     if (delError) return { error: delError.message };
   }
   const { error } = await supabase.from("load_documents").insert({
@@ -1061,6 +1064,92 @@ export async function recordLoadRateCon(input: {
     const note = input.revision.note?.trim() || null;
     after(() => notifyCarrierRateConRevised(input.loadId, note));
   }
+  revalidateAll();
+  return { ok: true };
+}
+
+// The truck fell out and a different carrier is recovering the load: same order and details, new carrier (and usually a new
+// price). The old carrier's rate confirmation, signed copy, PODs and charge requests are ARCHIVED on the load - staff still
+// see them, the new carrier never does - and everything the old carrier entered (ETAs, signature, rate confirmation) is
+// cleared. The new rate confirmation (already in storage) goes on the new carrier's Broker Pending List and they're emailed.
+export async function replaceLoadCarrier(input: {
+  loadId: string;
+  newBrokerId: string;
+  newRate: number | null;
+  reason: string | null;
+  fileName: string;
+  storagePath: string;
+  contentType: string | null;
+  sizeBytes: number;
+}): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data: load } = await supabase.from("loads").select("*, brokers(name)").eq("id", input.loadId).maybeSingle();
+  if (!load) return { error: "That load wasn't found." };
+  if (load.status === "complete" || load.status === "canceled") return { error: "Only a load that is still open can change carrier." };
+  if (!input.newBrokerId) return { error: "Pick the new carrier." };
+  if (input.newBrokerId === load.broker_id) return { error: "That's already this load's carrier - use 'Upload revised rate con' to just revise the rate confirmation." };
+  const { data: newBroker } = await supabase.from("brokers").select("id, name").eq("id", input.newBrokerId).maybeSingle();
+  if (!newBroker) return { error: "That carrier wasn't found." };
+
+  const now = new Date().toISOString();
+  const oldName = (load.brokers as { name?: string } | null)?.name ?? "the previous carrier";
+  const by = user ? await personName(supabase, user) : null;
+
+  // 1. The old carrier's paperwork goes to the archive.
+  const archive = await supabase
+    .from("load_documents")
+    .update({ archived_at: now, archived_note: `${oldName}${input.reason?.trim() ? ` - ${input.reason.trim()}` : ""}` })
+    .eq("load_id", input.loadId)
+    .in("kind", ["ratecon", "ratecon_signed", "pod", "charge_support"])
+    .is("archived_at", null);
+  if (archive.error) return { error: /archived_at/.test(archive.error.message) ? "Replacing a carrier isn't set up yet - ask the admin to run migration 218." : archive.error.message };
+  await supabase.from("broker_charge_requests").update({ archived_at: now }).eq("load_id", input.loadId).is("archived_at", null);
+
+  // 2. The new rate confirmation.
+  const { error: docError } = await supabase.from("load_documents").insert({
+    load_id: input.loadId,
+    kind: "ratecon",
+    file_name: input.fileName,
+    storage_path: input.storagePath,
+    content_type: input.contentType,
+    size_bytes: input.sizeBytes,
+    source: "manual",
+  });
+  if (docError) return { error: docError.message };
+
+  // 3. The load moves to the new carrier, with everything the old one entered cleared.
+  const history = [...(((load as { replaced_carriers?: unknown[] }).replaced_carriers as unknown[] | null) ?? []), { broker_name: oldName, rate: load.rate ?? null, replaced_at: now, replaced_by: by, reason: input.reason?.trim() || null }];
+  const { error } = await supabase
+    .from("loads")
+    .update({
+      broker_id: input.newBrokerId,
+      ...(input.newRate !== null && Number.isFinite(input.newRate) ? { rate: input.newRate } : {}),
+      rate_con_sent: true,
+      ratecon_signed_at: null,
+      ratecon_signed_by: null,
+      rate_confirmed_at: null,
+      rate_confirmed_by: null,
+      rate_confirmed_amount: null,
+      eta_note: null,
+      eta_updated_at: null,
+      eta_updated_by: null,
+      pickup_eta: null,
+      pickup_eta_updated_at: null,
+      pickup_eta_updated_by: null,
+      pod_submitted_at: null,
+      pod_rejected_note: null,
+      pod_pending: false,
+      replaced_carriers: history,
+    })
+    .eq("id", input.loadId);
+  if (error) return { error: error.message };
+  // A truck marked on site belonged to the old carrier.
+  await supabase.from("load_stops").update({ on_site_at: null, on_site_by: null }).eq("load_id", input.loadId).is("delivered_at", null);
+
+  after(() => notifyCarrierNewLoad(input.loadId));
   revalidateAll();
   return { ok: true };
 }

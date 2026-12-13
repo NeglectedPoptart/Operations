@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import { useConfirm } from "@/components/ConfirmProvider";
+import { formatDate } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/client";
 import {
   type LoadDocumentLink,
@@ -13,6 +15,7 @@ import {
   recordLoadPod,
   recordStopPod,
   recordLoadRateCon,
+  replaceLoadCarrier,
   removeLoadDocument,
   resetRateConSignature,
   setPodPending,
@@ -71,6 +74,7 @@ export default function LoadModal({
   initialStatus: LoadStatus;
   onClose: () => void;
 }) {
+  const confirm = useConfirm();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   // Editing a load that's already with a carrier: the changes to review (and pick which the carrier is told) before it saves.
@@ -94,7 +98,9 @@ export default function LoadModal({
 
   // Proof of delivery ------------------------------------------------------
   const [allDocs, setAllDocs] = useState<LoadDocumentLink[]>([]);
-  const podDocs = allDocs.filter((d) => d.kind === "pod");
+  // Paperwork from a carrier the load was taken away from is archived: listed under Archive, never in the live lists.
+  const archivedDocs = allDocs.filter((d) => d.archived_at);
+  const podDocs = allDocs.filter((d) => d.kind === "pod" && !d.archived_at);
   // Multi-drop loads: which drop a POD belongs to. The upload goes to the picked drop (default: the next
   // drop with no POD yet); "" = the whole load.
   const stopsSorted = load ? [...load.load_stops].sort((a, b) => a.position - b.position) : [];
@@ -106,12 +112,18 @@ export default function LoadModal({
     const st = stopsSorted[i];
     return `Drop ${i + 1}: ${st.deliver_to || st.client_name || "(no client)"}${st.order_number ? ` #${st.order_number}` : st.po_number ? ` PO ${st.po_number}` : ""}`;
   };
-  const rateConDocs = allDocs.filter((d) => d.kind === "ratecon" || d.kind === "ratecon_signed");
+  const rateConDocs = allDocs.filter((d) => (d.kind === "ratecon" || d.kind === "ratecon_signed") && !d.archived_at);
+  const [swapOpen, setSwapOpen] = useState(false);
+  const [swapBroker, setSwapBroker] = useState("");
+  const [swapRate, setSwapRate] = useState("");
+  const [swapReason, setSwapReason] = useState("");
+  const [swapFile, setSwapFile] = useState<File | null>(null);
+  const [swapBusy, setSwapBusy] = useState(false);
   const [rateConBusy, setRateConBusy] = useState(false);
   const [revisionNote, setRevisionNote] = useState("");
   // Delivery BOL (optional): on an existing load it uploads straight away; on a new load the chosen file is
   // uploaded right after the load is saved.
-  const bolDocs = allDocs.filter((d) => d.kind === "delivery_bol");
+  const bolDocs = allDocs.filter((d) => d.kind === "delivery_bol" && !d.archived_at);
   const [bolBusy, setBolBusy] = useState(false);
   const [bolFiles, setBolFiles] = useState<File[]>([]);
   const createdLoadId = useRef<string | null>(null);
@@ -141,6 +153,31 @@ export default function LoadModal({
       setPodError(e instanceof Error ? e.message : "Upload failed.");
     } finally {
       setRateConBusy(false);
+    }
+  }
+
+  // The truck fell out: a new carrier (and usually a new price) takes the load with a new rate confirmation.
+  async function handleSwapCarrier() {
+    if (!load) return;
+    setPodError(null);
+    if (!swapBroker) return setPodError("Pick the new carrier.");
+    if (!swapFile) return setPodError("Attach the new rate confirmation PDF.");
+    const newCarrier = brokers.find((b) => b.id === swapBroker)?.name ?? "the new carrier";
+    const rate = swapRate.trim() === "" ? null : Number(swapRate);
+    if (rate !== null && !Number.isFinite(rate)) return setPodError("The new rate isn't a number.");
+    if (!(await confirm(`Move this load to ${newCarrier}? The current rate confirmation and everything ${load.brokers?.name ?? "the old carrier"} entered goes to the Archive - ${newCarrier} won't see any of it - and ${newCarrier} is emailed the new load.`))) return;
+    setSwapBusy(true);
+    try {
+      const storagePath = `ratecons/${load.id}/${crypto.randomUUID()}.pdf`;
+      const { error: uploadError } = await createClient().storage.from("load-documents").upload(storagePath, swapFile, { contentType: "application/pdf" });
+      if (uploadError) throw new Error(uploadError.message);
+      const r = await replaceLoadCarrier({ loadId: load.id, newBrokerId: swapBroker, newRate: rate, reason: swapReason.trim() || null, fileName: swapFile.name, storagePath, contentType: "application/pdf", sizeBytes: swapFile.size });
+      if ("error" in r) throw new Error(r.error);
+      onClose();
+    } catch (e) {
+      setPodError(e instanceof Error ? e.message : "Couldn't change the carrier.");
+    } finally {
+      setSwapBusy(false);
     }
   }
 
@@ -628,6 +665,77 @@ export default function LoadModal({
                   </>
                 )}
               </div>
+              {load.broker_id && load.status !== "complete" && (
+                <div className="space-y-2 border-t border-black/10 pt-2 dark:border-white/10">
+                  <button type="button" onClick={() => setSwapOpen((v) => !v)} className="text-xs font-medium text-red-700 hover:underline dark:text-red-400">
+                    {swapOpen ? "Hide" : "⇄ Truck fell out? Replace the carrier"}
+                  </button>
+                  {swapOpen && (
+                    <div className="space-y-2 rounded-md border border-red-300 bg-red-50/60 p-2 text-xs dark:border-red-900 dark:bg-red-900/10">
+                      <p className="text-black/70 dark:text-white/70">
+                        Same order and details, new carrier. The current rate con goes to the Archive on this load (you can still open it) and the new carrier never sees anything about {load.brokers?.name ?? "the old carrier"}.
+                      </p>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <label className="block">
+                          <span className="block font-medium">New carrier</span>
+                          <select value={swapBroker} onChange={(e) => setSwapBroker(e.target.value)} className="rounded-md border border-gray-300 bg-white px-2 py-1 text-black">
+                            <option value="">-- Select --</option>
+                            {brokers.filter((b) => b.id !== load.broker_id).map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="block font-medium">New rate</span>
+                          <input type="number" step="0.01" value={swapRate} onChange={(e) => setSwapRate(e.target.value)} placeholder={load.rate !== null ? `was ${load.rate}` : "$"} className="w-28 rounded-md border border-gray-300 bg-white px-2 py-1 text-black" />
+                        </label>
+                        <label className="block min-w-[12rem] flex-1">
+                          <span className="block font-medium">Why (only you see this)</span>
+                          <input value={swapReason} onChange={(e) => setSwapReason(e.target.value)} placeholder="e.g. driver no-show, truck broke down" className="w-full rounded-md border border-gray-300 bg-white px-2 py-1 text-black" />
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="cursor-pointer rounded-md border border-black/20 px-2 py-1 font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10">
+                          {swapFile ? `📄 ${swapFile.name}` : "Attach the new rate confirmation PDF"}
+                          <input type="file" accept="application/pdf" className="hidden" disabled={swapBusy} onChange={(e) => setSwapFile(e.target.files?.[0] ?? null)} />
+                        </label>
+                        <button type="button" disabled={swapBusy} onClick={() => void handleSwapCarrier()} className="rounded-md bg-red-600 px-3 py-1 font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                          {swapBusy ? "Moving..." : "Replace carrier and archive the old rate con"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+              {(archivedDocs.length > 0 || (load.replaced_carriers ?? []).length > 0) && (
+                <div className="space-y-1 border-t border-black/10 pt-2 text-xs dark:border-white/10">
+                  <p className="font-semibold text-black/70 dark:text-white/70">Archive - previous carrier (only staff see this)</p>
+                  {(load.replaced_carriers ?? []).map((h, i) => (
+                    <p key={i} className="text-black/60 dark:text-white/60">
+                      {h.broker_name}
+                      {h.rate !== null ? ` at ${Number(h.rate).toLocaleString("en-US", { minimumFractionDigits: 2 })}` : ""} - replaced {formatDate(h.replaced_at.slice(0, 10))}
+                      {h.replaced_by ? ` by ${h.replaced_by}` : ""}
+                      {h.reason ? ` (${h.reason})` : ""}
+                    </p>
+                  ))}
+                  {archivedDocs.map((d) => (
+                    <p key={d.id}>
+                      {d.url ? (
+                        <a href={d.url} target="_blank" rel="noreferrer" className="font-medium text-black/70 hover:underline dark:text-white/70">
+                          {d.kind === "ratecon_signed" ? "✍" : d.kind === "pod" ? "📦" : "📄"} {d.file_name}
+                        </a>
+                      ) : (
+                        <span>{d.file_name}</span>
+                      )}{" "}
+                      <span className="text-black/45 dark:text-white/45">
+                        {d.kind === "ratecon_signed" ? "signed rate con" : d.kind === "ratecon" ? "rate con" : d.kind === "pod" ? "POD" : "charge receipt"}
+                      </span>
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
