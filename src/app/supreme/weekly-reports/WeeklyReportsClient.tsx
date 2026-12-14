@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useConfirm } from "@/components/ConfirmProvider";
 import type { BuiltReport } from "@/lib/weeklyReports/reports";
+import SendTimePicker from "@/components/SendTimePicker";
 import { emailWeeklyReports, saveReportRecipients } from "./actions";
 
 const field = "rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
@@ -30,6 +31,7 @@ export default function WeeklyReportsClient({
   const [recipients, setRecipients] = useState(initialRecipients);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
+  const [sendAt, setSendAt] = useState("");
 
   const toggle = (set: Set<string>, id: string) => {
     const next = new Set(set);
@@ -43,7 +45,7 @@ export default function WeeklyReportsClient({
     if (!(await confirm(`Email ${ids.length} report${ids.length === 1 ? "" : "s"} (${label}) to ${recipients}?`))) return;
     setResult(null);
     start(async () => {
-      const r = await emailWeeklyReports({ end, ids, to: recipients });
+      const r = await emailWeeklyReports({ end, ids, to: recipients, sendAt });
       setResult("error" in r ? { ok: false, text: r.error } : { ok: true, text: r.sent });
     });
   }
@@ -109,13 +111,14 @@ export default function WeeklyReportsClient({
           />
         </label>
         <p className="text-xs text-black/60 dark:text-white/60">One email with each ticked report as a section. You get a blind copy, and replies come back to you.</p>
+        <SendTimePicker value={sendAt} onChange={setSendAt} disabled={pending} />
         <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={() => void send()}
             disabled={pending || !canSend || selected.size === 0 || recipients.trim() === ""}
             className="rounded-md bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50"
           >
-            {pending ? "Sending..." : `Email ${selected.size} report${selected.size === 1 ? "" : "s"}`}
+            {pending ? (sendAt ? "Scheduling..." : "Sending...") : `${sendAt ? "Schedule" : "Email"} ${selected.size} report${selected.size === 1 ? "" : "s"}`}
           </button>
           {!canSend && <span className="text-xs text-amber-600">Outlook isn&apos;t connected, so email can&apos;t be sent.</span>}
           {result && <span className={`text-sm font-medium ${result.ok ? "text-green-700 dark:text-green-400" : "text-red-600"}`}>{result.text}</span>}

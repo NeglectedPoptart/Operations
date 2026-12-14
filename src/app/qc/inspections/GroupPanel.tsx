@@ -65,7 +65,7 @@ export default function GroupPanel({ items, onEmailed }: { items: QcInspection[]
       {emailing && (
         <EmailModal
           title={`Email all ${ids.length} reports`}
-          send={(to, message) => emailGroupReports(ids, to, message)}
+          send={(to, message, sendAt) => emailGroupReports(ids, to, message, sendAt)}
           onClose={() => setEmailing(false)}
           onSent={() => onEmailed(ids)}
         />

@@ -160,6 +160,7 @@ export const NAV: NavCategory[] = [
       { href: "/submanagement/agents", label: "Agents" },
       { href: "/submanagement/whatsapp", label: "WhatsApp Groups" },
       { href: "/submanagement/activity-log", label: "Activity Log" },
+      { href: "/submanagement/scheduled-emails", label: "Scheduled Emails" },
     ],
   },
   { label: "Documents", href: "/documents", tab: "documents" },

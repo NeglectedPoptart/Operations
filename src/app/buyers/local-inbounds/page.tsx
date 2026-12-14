@@ -23,5 +23,13 @@ export default async function LocalInboundsPage() {
     return <p className="text-red-600">Failed to load Local Inbounds: {error.message}</p>;
   }
 
-  return <LocalInboundsClient initialItems={(data ?? []) as LocalInbound[]} entryDate={today} canApproveTransfer={isSupremeUser(user?.email ?? null)} />;
+  // In-house transfer approvals held for later (time-release email, migration 220) - blank if that isn't set up yet.
+  const { data: held } = await supabase.from("scheduled_emails").select("ref, send_at").eq("kind", "iht_approval").eq("status", "scheduled");
+  const scheduledTransfers: Record<string, string> = {};
+  for (const h of held ?? []) {
+    const id = (h.ref as { inbound_id?: string } | null)?.inbound_id;
+    if (id) scheduledTransfers[id] = h.send_at as string;
+  }
+
+  return <LocalInboundsClient initialItems={(data ?? []) as LocalInbound[]} entryDate={today} canApproveTransfer={isSupremeUser(user?.email ?? null)} scheduledTransfers={scheduledTransfers} />;
 }

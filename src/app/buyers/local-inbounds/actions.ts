@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { LocalInbound } from "@/lib/types";
 import { personName } from "@/lib/displayName";
-import { graphConfigured, sendEmail } from "@/lib/agents/graph";
+import { graphConfigured } from "@/lib/agents/graph";
+import { sendOrSchedule } from "@/lib/scheduledEmail";
 import { buildInHouseTransferEmail } from "@/lib/inHouseTransferEmail";
 import { REPACK_WAREHOUSES } from "@/lib/repackRequests";
 import { isSupremeUser } from "@/lib/roles";
@@ -39,7 +40,7 @@ export async function updateLocalInboundRow(id: string, patch: Partial<Omit<Loca
 }
 
 // Emails Envision (same list as repack requests) approving an in-house transfer. Only Travis can do this for now.
-export async function approveInHouseTransfer(id: string): Promise<{ ok: true; approvedAt: string; approvedBy: string } | { error: string }> {
+export async function approveInHouseTransfer(id: string, sendAt?: string): Promise<{ ok: true; approvedAt: string; approvedBy: string } | { ok: true; scheduledFor: string; sendAtIso: string } | { error: string }> {
   const supabase = await createClient();
   const {
     data: { user },
@@ -59,7 +60,12 @@ export async function approveInHouseTransfer(id: string): Promise<{ ok: true; ap
   const email = buildInHouseTransferEmail({ ourPo, theirPo, approvedBy });
   const to = [...new Set([...REPACK_WAREHOUSES[0].emails, "invoice@harvestbestinc.com"])];
   try {
-    await sendEmail({ to, subject: email.subject, body: email.text, html: email.html });
+    const sent = await sendOrSchedule(supabase, { to, subject: email.subject, body: email.text, html: email.html }, { sendAtLocal: sendAt, kind: "iht_approval", ref: { inbound_id: id, approved_by: approvedBy }, createdBy: approvedBy });
+    // Held for later: the row is marked approved when the email actually goes out.
+    if (sent.scheduled) {
+      revalidateAll();
+      return { ok: true, scheduledFor: sent.when, sendAtIso: sent.sendAtIso };
+    }
   } catch (err) {
     return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
   }

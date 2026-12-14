@@ -1,7 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { graphConfigured, sendEmail } from "@/lib/agents/graph";
+import { graphConfigured } from "@/lib/agents/graph";
+import { sendOrSchedule } from "@/lib/scheduledEmail";
 import { isSupremeUser, SUPREME_EMAIL } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
 import { buildReports, rangeLabel, reportsEmailHtml, defaultRange } from "@/lib/weeklyReports/reports";
@@ -28,7 +29,7 @@ export async function saveReportRecipients(recipients: string): Promise<void> {
 
 // Builds the chosen reports again on the server (the page's preview is never trusted) and emails
 // them as one message. The sender gets a blind copy; replies go to the sender.
-export async function emailWeeklyReports(input: { end: string; ids: string[]; to: string }): Promise<{ sent: string } | { error: string }> {
+export async function emailWeeklyReports(input: { end: string; ids: string[]; to: string; sendAt?: string }): Promise<{ sent: string } | { error: string }> {
   const { supabase, email } = await supremeClient();
   if (!graphConfigured()) return { error: "Outlook isn't connected, so HOPS can't send email." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.end)) return { error: "That end date isn't valid." };
@@ -42,14 +43,16 @@ export async function emailWeeklyReports(input: { end: string; ids: string[]; to
   if (reports.length === 0) return { error: "None of those reports exist." };
 
   try {
-    await sendEmail({
+    const sent = await sendOrSchedule(supabase, {
       to,
       bcc: to.includes(email.toLowerCase()) ? undefined : [email],
       replyTo: [SUPREME_EMAIL],
       subject: `Harvest Best Weekly Report - ${rangeLabel(range)}`,
       body: `Harvest Best weekly report, ${rangeLabel(range)}: ${reports.map((r) => `${r.title} (${r.summary})`).join("; ")}. Open this email in an HTML-capable client to see the tables.`,
       html: reportsEmailHtml(reports, range),
-    });
+    }, { sendAtLocal: input.sendAt, kind: "weekly_reports", ref: { reports: reports.map((r) => r.id), range_start: range.start, range_end: range.end }, createdBy: email });
+    // Held for later: the recipients are remembered and the send logged once it actually goes out.
+    if (sent.scheduled) return { sent: `Scheduled ${reports.length} report${reports.length === 1 ? "" : "s"} for ${to.join(", ")} on ${sent.when}.` };
   } catch (e) {
     return { error: e instanceof Error ? e.message : "The email could not be sent." };
   }

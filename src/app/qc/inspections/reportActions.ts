@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { graphConfigured, sendEmail } from "@/lib/agents/graph";
+import { graphConfigured } from "@/lib/agents/graph";
+import { sendOrSchedule } from "@/lib/scheduledEmail";
 import { buildReportForInspection, buildReportsForInspections } from "@/lib/qcReportData";
 import { groupReportSubject, reportSubject } from "@/lib/qcEmailSubject";
 import { buildWhatsappText } from "@/lib/qcWhatsapp";
@@ -69,7 +70,8 @@ export async function emailInspectionReport(
   id: string,
   toText: string,
   message: string,
-): Promise<{ ok: true; sentTo: string[] } | { error: string }> {
+  sendAt?: string,
+): Promise<{ ok: true; sentTo: string[]; scheduledFor?: string } | { error: string }> {
   const to = parseRecipients(toText);
   if (to.length === 0) return { error: "Enter at least one email address." };
   if (!graphConfigured()) return { error: "Outlook isn't set up for HOPS yet (see SubManagement > Agents)." };
@@ -95,14 +97,15 @@ export async function emailInspectionReport(
   ].join("\n");
 
   try {
-    await sendEmail({
+    const sent = await sendOrSchedule(supabase, {
       to,
       subject: reportSubject(inspection),
       body,
       // Replies go to the person who sent it, not the unattended HOP@ mailbox.
       replyTo: user.email ? [user.email] : undefined,
       attachments: [{ name: report.fileName, contentType: "application/pdf", data: report.pdf }],
-    });
+    }, { sendAtLocal: sendAt, kind: "qc_report", ref: { inspection_ids: [id] }, createdBy: user.email ?? null });
+    if (sent.scheduled) return { ok: true, sentTo: to, scheduledFor: sent.when };
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Couldn't send the email." };
   }
@@ -178,7 +181,8 @@ export async function emailGroupReports(
   ids: string[],
   toText: string,
   message: string,
-): Promise<{ ok: true; sentTo: string[] } | { error: string }> {
+  sendAt?: string,
+): Promise<{ ok: true; sentTo: string[]; scheduledFor?: string } | { error: string }> {
   const to = parseRecipients(toText);
   if (to.length === 0) return { error: "Enter at least one email address." };
   if (ids.length === 0) return { error: "There are no reports to send." };
@@ -207,13 +211,14 @@ export async function emailGroupReports(
   ].join("\n");
 
   try {
-    await sendEmail({
+    const sent = await sendOrSchedule(supabase, {
       to,
       subject: groupReportSubject(reports.map((r) => r.inspection)),
       body,
       replyTo: user.email ? [user.email] : undefined,
       attachments: reports.map((r) => ({ name: r.fileName, contentType: "application/pdf", data: r.pdf })),
-    });
+    }, { sendAtLocal: sendAt, kind: "qc_report", ref: { inspection_ids: ids }, createdBy: user.email ?? null });
+    if (sent.scheduled) return { ok: true, sentTo: to, scheduledFor: sent.when };
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Couldn't send the email." };
   }

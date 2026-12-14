@@ -5,6 +5,7 @@ import SamplesEditor from "./SamplesEditor";
 import WhatsappShareButton from "@/components/WhatsappShare";
 import { createClient } from "@/lib/supabase/client";
 import { resizeImage } from "@/lib/imageResize";
+import SendTimePicker from "@/components/SendTimePicker";
 import { addInspectionPhotos, emailInspectionReport, getInspectionDetail, removeInspectionPhoto, type InspectionDetail } from "./reportActions";
 
 const btn =
@@ -19,7 +20,7 @@ export function EmailModal({
 }: {
   title?: string;
   // Sends the email; the modal supplies the recipients and the message.
-  send: (to: string, message: string) => Promise<{ ok: true; sentTo: string[] } | { error: string }>;
+  send: (to: string, message: string, sendAt: string) => Promise<{ ok: true; sentTo: string[]; scheduledFor?: string } | { error: string }>;
   onClose: () => void;
   onSent: () => void;
 }) {
@@ -34,21 +35,25 @@ export function EmailModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentTo, setSentTo] = useState<string[] | null>(null);
+  const [sendAt, setSendAt] = useState("");
+  const [scheduledFor, setScheduledFor] = useState<string | null>(null);
 
   async function submit() {
     setBusy(true);
     setError(null);
     try {
-      const result = await send(to, message);
+      const result = await send(to, message, sendAt);
       if ("error" in result) setError(result.error);
       else {
         setSentTo(result.sentTo);
+        setScheduledFor(result.scheduledFor ?? null);
         try {
           window.localStorage.setItem(RECIPIENTS_KEY, to);
         } catch {
           // remembering recipients is only a convenience
         }
-        onSent();
+        // A scheduled email isn't "emailed" yet - the history box is ticked when it actually goes out.
+        if (!result.scheduledFor) onSent();
       }
     } catch {
       setError("Couldn't send - try again.");
@@ -68,7 +73,9 @@ export function EmailModal({
         </div>
         {sentTo ? (
           <div className="space-y-3">
-            <p className="text-sm text-green-700">Sent to {sentTo.join(", ")} with the report attached (all of them, in one email).</p>
+            <p className="text-sm text-green-700">
+              {scheduledFor ? `Scheduled for ${scheduledFor} to ${sentTo.join(", ")} with the report attached.` : `Sent to ${sentTo.join(", ")} with the report attached (all of them, in one email).`}
+            </p>
             <button onClick={onClose} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">
               Done
             </button>
@@ -95,6 +102,7 @@ export function EmailModal({
               />
             </label>
             <p className="text-xs text-black/50">Sent from the HOPS mailbox with the PDF attached. Replies come to you.</p>
+            <SendTimePicker value={sendAt} onChange={setSendAt} disabled={busy} />
             {error && <p className="text-sm text-red-600">{error}</p>}
             <div className="flex justify-end gap-2">
               <button onClick={onClose} className="rounded-md px-3 py-1.5 text-sm font-medium text-black/60 hover:bg-black/5">
@@ -105,7 +113,7 @@ export function EmailModal({
                 disabled={busy || to.trim() === ""}
                 className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
               >
-                {busy ? "Sending..." : "Send"}
+                {busy ? (sendAt ? "Scheduling..." : "Sending...") : sendAt ? "Schedule" : "Send"}
               </button>
             </div>
           </>
@@ -284,7 +292,7 @@ export default function InspectionPanel({
         </div>
       )}
 
-      {emailing && <EmailModal send={(to, message) => emailInspectionReport(inspectionId, to, message)} onClose={() => setEmailing(false)} onSent={onEmailed} />}
+      {emailing && <EmailModal send={(to, message, sendAt) => emailInspectionReport(inspectionId, to, message, sendAt)} onClose={() => setEmailing(false)} onSent={onEmailed} />}
     </div>
   );
 }

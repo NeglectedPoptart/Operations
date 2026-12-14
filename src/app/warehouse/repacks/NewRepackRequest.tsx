@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { REPACK_WAREHOUSES, repackMovements, sumQty, type RepackRequest, type RepackTag } from "@/lib/repackRequests";
+import SendTimePicker from "@/components/SendTimePicker";
 import { sendRepackRequest } from "./actions";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1.5 text-sm text-black placeholder:text-black/40";
@@ -48,6 +49,7 @@ export default function NewRepackRequest({ defaultTo, requests }: { defaultTo: s
   const [specificOut, setSpecificOut] = useState(false);
   const [outQty, setOutQty] = useState("");
   const [instructions, setInstructions] = useState("");
+  const [sendAt, setSendAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<string | null>(null);
@@ -85,6 +87,7 @@ export default function NewRepackRequest({ defaultTo, requests }: { defaultTo: s
     setSpecificOut(false);
     setOutQty("");
     setInstructions("");
+    setSendAt("");
     setError(null);
   }
 
@@ -92,12 +95,12 @@ export default function NewRepackRequest({ defaultTo, requests }: { defaultTo: s
     setBusy(true);
     setError(null);
     try {
-      const result = await sendRepackRequest({ to, movement, screenshots: shots.map(({ name, contentType, base64 }) => ({ name, contentType, base64 })), product, repackNo, orderNo, tags: parsedTags, totalCases: toNum(totalCases), outTarget: specificOut ? toNum(outQty) ?? 0 : null, instructions });
+      const result = await sendRepackRequest({ to, movement, screenshots: shots.map(({ name, contentType, base64 }) => ({ name, contentType, base64 })), product, repackNo, orderNo, tags: parsedTags, totalCases: toNum(totalCases), outTarget: specificOut ? toNum(outQty) ?? 0 : null, instructions, sendAt });
       if ("error" in result) {
         setError(result.error);
         return;
       }
-      setSent(`Sent to ${result.sentTo.join(", ")}. It's listed below; the warehouse's price will be added when they reply.`);
+      setSent(result.scheduledFor ? `Scheduled to email ${result.sentTo.join(", ")} on ${result.scheduledFor}. It's listed below now; the warehouse's price will be added when they reply.` : `Sent to ${result.sentTo.join(", ")}. It's listed below; the warehouse's price will be added when they reply.`);
       setOpen(false);
       reset();
       router.refresh();
@@ -264,9 +267,11 @@ export default function NewRepackRequest({ defaultTo, requests }: { defaultTo: s
 
             {error && <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
+            <SendTimePicker value={sendAt} onChange={setSendAt} disabled={busy} />
+
             <div className="flex flex-wrap items-center gap-2">
               <button onClick={() => void submit()} disabled={busy} className="rounded-md bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50">
-                {busy ? "Sending..." : "Email the warehouse"}
+                {busy ? (sendAt ? "Scheduling..." : "Sending...") : sendAt ? "Schedule the email" : "Email the warehouse"}
               </button>
               <button onClick={() => setOpen(false)} disabled={busy} className="rounded-md border border-black/20 px-4 py-2 text-sm font-medium hover:bg-black/5">
                 Cancel

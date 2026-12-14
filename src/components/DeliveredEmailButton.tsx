@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
+import SendTimePicker from "@/components/SendTimePicker";
+import { formatSendAt, localToUtcIso } from "@/lib/scheduleTime";
 import { formatTimestamp } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/client";
 import { getDeliveredEmailList, saveDeliveredEmailList, sendDeliveredSheet, type DeliveredEmailList } from "@/app/sales/delivered/emailActions";
@@ -39,6 +41,7 @@ export default function DeliveredEmailButton({ lane, buildBlob }: { lane: string
   const [list, setList] = useState<DeliveredEmailList | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sendAt, setSendAt] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ to: string; cc: string; bcc: string } | null>(null);
   const label = DESTINATION[lane] ?? lane;
@@ -56,9 +59,11 @@ export default function DeliveredEmailButton({ lane, buildBlob }: { lane: string
     const day = (iso: string) => new Date(iso).toLocaleDateString("en-US");
     const sentToday = !!list.lastSentAt && day(list.lastSentAt) === day(new Date().toISOString());
     const warning = sentToday ? `\n\nHeads up: it was already sent today (${formatTimestamp(list.lastSentAt)} by ${list.lastSentBy}).` : "";
-    if (!(await confirm(`Send the ${label} Delivered price sheet now? (${counts})${warning}`))) return;
+    const whenIso = sendAt ? localToUtcIso(sendAt) : null;
+    const later = !!whenIso && new Date(whenIso).getTime() > Date.now() + 60_000;
+    if (!(await confirm(later ? `Schedule the ${label} Delivered price sheet for ${formatSendAt(whenIso as string)}? (${counts}) The picture is the sheet as it is right now.${warning}` : `Send the ${label} Delivered price sheet now? (${counts})${warning}`))) return;
     setBusy(true);
-    setStatus("Sending...");
+    setStatus(sendAt ? "Scheduling..." : "Sending...");
     try {
       const image = await emailImage(await buildBlob());
       // The picture goes to storage straight from the browser (a server action cannot carry something this
@@ -70,13 +75,14 @@ export default function DeliveredEmailButton({ lane, buildBlob }: { lane: string
         alert(`Couldn't prepare the price sheet picture (${(image.data.size / 1_000_000).toFixed(1)} MB): ${uploadError.message}`);
         return;
       }
-      const result = await sendDeliveredSheet(lane, path, image.contentType);
+      const result = await sendDeliveredSheet(lane, path, image.contentType, sendAt);
       if ("error" in result) {
         setStatus(null);
         alert(result.error);
         return;
       }
-      setStatus(`Sent: ${result.subject}`);
+      setStatus(result.scheduledFor ? `Scheduled for ${result.scheduledFor}: ${result.subject}` : `Sent: ${result.subject}`);
+      if (result.scheduledFor) setSendAt("");
       const refreshed = await getDeliveredEmailList(lane);
       if (!("error" in refreshed)) setList(refreshed);
     } catch (e) {
@@ -110,7 +116,7 @@ export default function DeliveredEmailButton({ lane, buildBlob }: { lane: string
             title={loadError ?? (total === 0 ? "Add recipients first" : "Send the price sheet image to the customer list")}
             className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
           >
-            {busy ? "Sending..." : "Email to customers"}
+            {busy ? (sendAt ? "Scheduling..." : "Sending...") : sendAt ? "Schedule for customers" : "Email to customers"}
           </button>
           <button
             onClick={() => list && setEditing({ to: list.to.join("\n"), cc: list.cc.join("\n"), bcc: list.bcc.join("\n") })}
@@ -120,6 +126,7 @@ export default function DeliveredEmailButton({ lane, buildBlob }: { lane: string
             Recipients
           </button>
         </div>
+        <SendTimePicker value={sendAt} onChange={setSendAt} disabled={busy} />
         <p className="text-[11px] text-black/50 dark:text-white/50">
           {status ?? loadError ?? (list?.lastSentAt ? `Last sent ${formatTimestamp(list.lastSentAt)} by ${list.lastSentBy ?? "?"}` : list ? `${total} recipients` : "")}
         </p>

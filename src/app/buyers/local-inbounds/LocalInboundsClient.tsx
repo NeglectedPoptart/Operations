@@ -6,6 +6,8 @@ import UpdateStatusButton from "@/components/UpdateStatusButton";
 import { formatDate } from "@/lib/dates";
 import { copyOrDownloadPng, renderPriceSheetPng, type CanvasBlock, type MonoRow } from "@/lib/fobPricing";
 import type { LocalInbound } from "@/lib/types";
+import SendTimePicker from "@/components/SendTimePicker";
+import { formatSendAt } from "@/lib/scheduleTime";
 import { addLocalInboundRow, addLocalInboundRows, approveInHouseTransfer, readInboundsScreenshot, type InboundDraft, deleteLocalInboundRow, updateLocalInboundRow } from "./actions";
 
 const LOCAL_INBOUND_HEADERS = ["PO", "PU", "Vendor", "Loading Warehouse", "ETA", "Notes"];
@@ -59,6 +61,7 @@ function InboundRow({
   onChangeStatus,
   onDelete,
   canApproveTransfer,
+  scheduledFor,
 }: {
   item: LocalInbound;
   open: boolean;
@@ -67,7 +70,10 @@ function InboundRow({
   onChangeStatus: (id: string, status: Status) => void;
   onDelete: (id: string) => void;
   canApproveTransfer: boolean;
+  scheduledFor?: string;
 }) {
+  const [sendAt, setSendAt] = useState("");
+  const [scheduledLabel, setScheduledLabel] = useState<string | null>(scheduledFor ? formatSendAt(scheduledFor) : null);
   const [approving, setApproving] = useState(false);
   const [approveError, setApproveError] = useState<string | null>(null);
   const arrived = item.status === "arrived";
@@ -77,8 +83,9 @@ function InboundRow({
     setApproving(true);
     setApproveError(null);
     try {
-      const res = await approveInHouseTransfer(item.id);
+      const res = await approveInHouseTransfer(item.id, sendAt);
       if ("error" in res) setApproveError(res.error);
+      else if ("scheduledFor" in res) setScheduledLabel(res.scheduledFor);
       else onFieldSave(item.id, { transfer_approved_at: res.approvedAt, transfer_approved_by: res.approvedBy }, true);
     } finally {
       setApproving(false);
@@ -181,12 +188,17 @@ function InboundRow({
                   <p className="text-xs font-medium text-green-700 dark:text-green-400">
                     Approved by {item.transfer_approved_by ?? "Travis"} on {formatDate(item.transfer_approved_at.slice(0, 10))} - emailed to Envision.
                   </p>
+                ) : scheduledLabel ? (
+                  <p className="text-xs font-medium text-blue-700 dark:text-blue-400">Approval email scheduled for {scheduledLabel}. Cancel it on SubManagement &gt; Scheduled Emails.</p>
                 ) : canApproveTransfer ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button onClick={approve} disabled={approving} className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60">
-                      {approving ? "Sending..." : "Approve Transfer"}
-                    </button>
-                    <span className="text-[11px] text-black/50 dark:text-white/50">Emails Envision with our PO and their PO (the PU above).</span>
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button onClick={approve} disabled={approving} className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60">
+                        {approving ? (sendAt ? "Scheduling..." : "Sending...") : sendAt ? "Schedule Approval" : "Approve Transfer"}
+                      </button>
+                      <span className="text-[11px] text-black/50 dark:text-white/50">Emails Envision with our PO and their PO (the PU above).</span>
+                    </div>
+                    <SendTimePicker value={sendAt} onChange={setSendAt} disabled={approving} />
                   </div>
                 ) : (
                   <p className="text-[11px] text-black/50 dark:text-white/50">Waiting on Travis to approve.</p>
@@ -327,7 +339,7 @@ function ScreenshotImport({ entryDate, nextPosition, onAdded, onClose }: { entry
   );
 }
 
-export default function LocalInboundsClient({ initialItems, entryDate, canApproveTransfer }: { initialItems: LocalInbound[]; entryDate: string; canApproveTransfer: boolean }) {
+export default function LocalInboundsClient({ initialItems, entryDate, canApproveTransfer, scheduledTransfers }: { initialItems: LocalInbound[]; entryDate: string; canApproveTransfer: boolean; scheduledTransfers: Record<string, string> }) {
   const confirm = useConfirm();
   const [items, setItems] = useState(initialItems);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -461,6 +473,7 @@ export default function LocalInboundsClient({ initialItems, entryDate, canApprov
                         onChangeStatus={handleChangeStatus}
                         onDelete={handleDelete}
                         canApproveTransfer={canApproveTransfer}
+                        scheduledFor={scheduledTransfers[item.id]}
                       />
                     ))}
                   </div>

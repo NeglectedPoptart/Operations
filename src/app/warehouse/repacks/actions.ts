@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { todayISO } from "@/lib/dates";
 import { personName } from "@/lib/displayName";
-import { graphConfigured, sendEmail } from "@/lib/agents/graph";
+import { graphConfigured } from "@/lib/agents/graph";
+import { sendOrSchedule } from "@/lib/scheduledEmail";
 import { buildRepackEmail } from "@/lib/repackEmail";
 import { REPACK_EMAILS_KEY, sumQty, type RepackMaterial, type RepackTag } from "@/lib/repackRequests";
 import { createClient } from "@/lib/supabase/server";
@@ -117,11 +118,13 @@ export interface NewRepackRequestInput {
   instructions: string;
   // Screenshots of the tags, sent as base64 (no "data:" prefix) and shown in the email.
   screenshots?: { name: string; contentType: string; base64: string }[];
+  // Time-release: company-time "YYYY-MM-DDTHH:mm" to send it later; empty = send now.
+  sendAt?: string;
 }
 
 // Enters the request on Warehouse > Repacks and emails it to the warehouse (the signed-in user is copied). The
 // warehouse's price reply comes back to HOP@ and the Repack Requests agent adds it to this request by its REF number.
-export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{ ok: true; sentTo: string[] } | { error: string }> {
+export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{ ok: true; sentTo: string[]; scheduledFor?: string } | { error: string }> {
   const supabase = await createClient();
   const {
     data: { user },
@@ -154,15 +157,21 @@ export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{
   const requestedBy = await personName(supabase, user);
   const instructions = input.instructions.trim() || null;
   const email = buildRepackEmail({ movement, product, repackNo, orderNo: orderNo || null, totalCases, outTarget, tags, instructions, requestedBy, screenshots: screenshots.map((f, n) => ({ name: f.name || `tags-${n + 1}.png`, contentType: f.contentType, data: new Uint8Array(Buffer.from(f.base64, "base64")) })) });
-  let sent: { messageId: string; conversationId: string };
+  const repackId = crypto.randomUUID();
+  let sent: Awaited<ReturnType<typeof sendOrSchedule>>;
   try {
-    sent = await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html, attachments: email.screenshots.map((f, n) => ({ ...f, contentId: `repack-tags-${n + 1}` })) });
+    sent = await sendOrSchedule(
+      supabase,
+      { to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html, attachments: email.screenshots.map((f, n) => ({ ...f, contentId: `repack-tags-${n + 1}` })) },
+      { sendAtLocal: input.sendAt, kind: "repack_request", ref: { repack_id: repackId }, createdBy: requestedBy },
+    );
   } catch (err) {
     return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
   }
 
   const now = new Date().toISOString();
   const { error } = await supabase.from("repack_requests").insert({
+    id: repackId,
     repack_no: repackNo,
     order_no: orderNo.replace(/^0+(?=\d)/, "") || null,
     name: movement,
@@ -175,15 +184,16 @@ export async function sendRepackRequest(input: NewRepackRequestInput): Promise<{
     requested_by: requestedBy,
     requested_on: todayISO(),
     status: "requested",
-    timeline: [{ at: now, kind: "requested", by: requestedBy, text: `Repack requested in HOPS and emailed to ${to.join(", ")}` }],
-    conversation_id: sent.conversationId,
-    request_message_id: sent.messageId,
+    timeline: [{ at: now, kind: "requested", by: requestedBy, text: sent.scheduled ? `Repack requested in HOPS - the email to ${to.join(", ")} is scheduled for ${sent.when}` : `Repack requested in HOPS and emailed to ${to.join(", ")}` }],
+    conversation_id: sent.scheduled ? null : sent.conversationId,
+    request_message_id: sent.scheduled ? null : sent.messageId,
   });
-  if (error) return { error: `The email went out, but the request couldn't be saved here: ${/repack_requests/.test(error.message) ? REQUESTS_MISSING : error.message}` };
+  if (error && sent.scheduled) await supabase.from("scheduled_emails").delete().eq("id", sent.id);
+  if (error) return { error: sent.scheduled ? `The request couldn't be saved here: ${error.message}` : `The email went out, but the request couldn't be saved here: ${/repack_requests/.test(error.message) ? REQUESTS_MISSING : error.message}` };
 
   await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: now });
   revalidateAll();
-  return { ok: true, sentTo: to };
+  return { ok: true, sentTo: to, ...(sent.scheduled ? { scheduledFor: sent.when } : {}) };
 }
 
 // ---- Repack requests read from email (migration 184) ----------------------------------------------
