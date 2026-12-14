@@ -11,6 +11,7 @@ import zipcodes from "zipcodes";
 import { createClient } from "@/lib/supabase/server";
 import { draftCustomerEtaUpdate, requestLoadUpdate, sendCustomerEtaUpdate, type CustomerEtaDraft, sendDeliveredNotice, serviceClient, triggerCustomerDelivered } from "@/lib/agents/run";
 import { personName } from "@/lib/displayName";
+import { logCarrierEvent } from "@/lib/carrierEvents";
 import { ensureCustomers } from "@/lib/customers";
 import { isChargeCause } from "@/lib/loadCharges";
 import { todayISO } from "@/lib/dates";
@@ -1059,6 +1060,8 @@ export async function recordLoadRateCon(input: {
     return { error: /kind|check|constraint/i.test(error.message) ? "The Broker Pending List isn't set up yet - run migration 163." : error.message };
   }
   // On the carrier's Broker Pending List the moment it is attached.
+  const { data: rcLoad } = await supabase.from("loads").select("broker_id").eq("id", input.loadId).maybeSingle();
+  await logCarrierEvent(supabase, { brokerId: rcLoad?.broker_id, loadId: input.loadId, kind: "ratecon_sent", meta: input.revision ? { revision: true } : {} });
   await supabase.from("loads").update(input.revision ? { rate_con_sent: true, ratecon_signed_at: null, ratecon_signed_by: null } : { rate_con_sent: true }).eq("id", input.loadId);
   if (input.revision) {
     const note = input.revision.note?.trim() || null;
@@ -1146,6 +1149,8 @@ export async function replaceLoadCarrier(input: {
     })
     .eq("id", input.loadId);
   if (error) return { error: error.message };
+  await logCarrierEvent(supabase, { brokerId: load.broker_id, loadId: input.loadId, kind: "carrier_replaced", at: now, meta: { reason: input.reason?.trim() || null, rate: load.rate ?? null, new_broker_id: input.newBrokerId, by } });
+  await logCarrierEvent(supabase, { brokerId: input.newBrokerId, loadId: input.loadId, kind: "ratecon_sent", at: now, meta: { replacement: true } });
   // A truck marked on site belonged to the old carrier.
   await supabase.from("load_stops").update({ on_site_at: null, on_site_by: null }).eq("load_id", input.loadId).is("delivered_at", null);
 

@@ -60,6 +60,7 @@ export const NAV: NavCategory[] = [
       { href: "/logistics/board", label: "List", excludeRoles: LOGISTICS_OVERSIGHT_ONLY_ROLES },
       { href: "/logistics/rates", label: "Freight Rates" },
       { href: "/logistics/broker-pending", label: "Broker Pending List", excludeRoles: LOGISTICS_OVERSIGHT_ONLY_ROLES },
+      { href: "/logistics/scorecards", label: "Carrier Scorecards", excludeRoles: LOGISTICS_OVERSIGHT_ONLY_ROLES },
       { href: "/logistics/charges", label: "Load Charges", excludeRoles: LOGISTICS_OVERSIGHT_ONLY_ROLES },
       {
         href: "/logistics/broker-rate-entry",

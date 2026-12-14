@@ -8,6 +8,7 @@ import { notifyStaff } from "@/lib/brokerPortal/notify";
 import { signRateConPdf } from "@/lib/brokerPortal/signPdf";
 import { PORTAL_CHARGE_KINDS } from "@/lib/brokerPortal/types";
 import { adminClient } from "@/lib/supabase/admin";
+import { logCarrierEvent } from "@/lib/carrierEvents";
 
 // Every action here is for a carrier login only, and only ever touches loads booked under that
 // carrier's own company (requireBroker + ownedLoad). Nothing here lets a carrier change the load's
@@ -122,6 +123,7 @@ export async function signRateCon(input: { loadId: string; name: string; title: 
     .update({ ratecon_signed_at: signedAt.toISOString(), ratecon_signed_by: title ? `${name}, ${title}` : name })
     .eq("id", load.id);
   if (loadError) return { error: loadError.message };
+  await logCarrierEvent(admin, { brokerId: broker.brokerId, loadId: load.id, kind: "ratecon_signed", at: signedAt.toISOString() });
 
   refresh();
   return { ok: true, message: "Signed. Use Download PDF on the load to keep a copy for your records." };
@@ -145,6 +147,7 @@ export async function confirmRate(loadId: string): Promise<Result> {
     })
     .eq("id", load.id);
   if (error) return { error: error.message };
+  await logCarrierEvent(admin, { brokerId: who.broker.brokerId, loadId: load.id, kind: "rate_confirmed" });
   refresh();
   return { ok: true };
 }
