@@ -104,7 +104,10 @@ export function formatWeekRangeMonToSat(weekStart: string): string {
 // (already-formatted text like "8:30 AM", partial input, etc.) passes through
 // unchanged so manual entries are never mangled.
 export function formatMilitaryInput(raw: string): string {
-  const trimmed = raw.trim();
+  let trimmed = raw.trim().replace(/\s*(hrs?|hours)$/i, "");
+  // "14:00" / "08:30" - a colon with a 24-hour look (13+ or a leading zero); "8:30" alone stays as typed.
+  const colon = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (colon && (Number(colon[1]) >= 13 || colon[1].length === 2 && colon[1].startsWith("0"))) trimmed = colon[1] + colon[2];
   if (!/^\d{3,4}$/.test(trimmed)) return raw;
 
   const padded = trimmed.padStart(4, "0");

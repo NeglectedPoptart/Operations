@@ -335,7 +335,7 @@ export default function RateConfirmationImport({
             destination_city: city || null,
             destination_state: state || null,
             delivery_date: s.deliveryDate || null,
-            delivery_time: s.deliveryTime || null,
+            delivery_time: null,
             appointment: s.appointment || null,
           };
         }),
@@ -362,7 +362,7 @@ export default function RateConfirmationImport({
         destination_city: city || null,
         destination_state: state || null,
         delivery_date: s.deliveryDate || null,
-        delivery_time: s.deliveryTime || null,
+        delivery_time: null,
         appointment: s.appointment || null,
       };
     });
@@ -770,21 +770,15 @@ export default function RateConfirmationImport({
                           className={field}
                         />
                       </div>
-                      <div>
-                        <label className={label}>Delivery Time</label>
-                        <input
-                          value={stop.deliveryTime}
-                          onChange={(e) => updateStop(draft.id, stop.id, { deliveryTime: formatMilitaryInput(e.target.value) })}
-                          placeholder="e.g. 0830"
-                          className={field}
-                        />
-                      </div>
-                      <div>
-                        <label className={label}>Appointment</label>
+                      <div className="sm:col-span-2">
+                        <label className={label}>
+                          Appointment <span className="font-normal text-black/40">(or FCFS)</span>
+                        </label>
                         <input
                           value={stop.appointment}
                           onChange={(e) => updateStop(draft.id, stop.id, { appointment: e.target.value })}
-                          placeholder="e.g. 830am"
+                          onBlur={(e) => updateStop(draft.id, stop.id, { appointment: formatMilitaryInput(e.target.value) })}
+                          placeholder="e.g. 1400 (becomes 2:00 PM) or FCFS"
                           className={field}
                         />
                       </div>
