@@ -187,6 +187,12 @@ export default function ArrivalsClient({
     [initialWeekStart]: { arrivals: initialArrivals },
   }));
   const [extraSlots, setExtraSlots] = useState<Record<string, number>>({});
+  // An order already linked to one arrival is left out of every other arrival's order list (arrival id by order id).
+  const linkedElsewhere = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const w of Object.values(cache)) for (const a of w.arrivals) if (a.linked_load_id) m.set(a.linked_load_id, a.id);
+    return m;
+  }, [cache]);
   const [imageStatus, setImageStatus] = useState<string | null>(null);
   const [showPaste, setShowPaste] = useState(false);
   const [pasteText, setPasteText] = useState("");
@@ -821,11 +827,13 @@ export default function ArrivalsClient({
                               className={cellField}
                             >
                               <option value="">--</option>
-                              {loadOptions.map((l) => (
-                                <option key={l.id} value={l.id}>
-                                  {l.label}
-                                </option>
-                              ))}
+                              {loadOptions
+                                .filter((l) => l.id === row.linked_load_id || !linkedElsewhere.has(l.id))
+                                .map((l) => (
+                                  <option key={l.id} value={l.id}>
+                                    {l.label}
+                                  </option>
+                                ))}
                             </select>
                           </td>
                           <td className="px-1.5 py-1">
