@@ -25,6 +25,8 @@ export interface RepackEmailInput {
   requestedBy: string;
   // Screenshots of the tags (the iSolve To Repack screen), shown in the body.
   screenshots?: RepackScreenshot[];
+  // A revised request: what changed. The email leads with it and the subject starts REVISED.
+  revisionNote?: string | null;
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -34,7 +36,8 @@ export function repackEmailSubject(i: Pick<RepackEmailInput, "movement" | "repac
 }
 
 export function buildRepackEmail(i: RepackEmailInput): { subject: string; html: string; text: string; screenshots: RepackScreenshot[] } {
-  const subject = repackEmailSubject(i);
+  const revised = i.revisionNote !== undefined && i.revisionNote !== null;
+  const subject = revised ? `REVISED - ${repackEmailSubject(i)}` : repackEmailSubject(i);
   const tags = i.tags.filter((t) => t.tag || t.document || t.description || t.size || t.qty !== null);
   const shots = i.screenshots ?? [];
   const facts: [string, string][] = [
@@ -49,6 +52,7 @@ export function buildRepackEmail(i: RepackEmailInput): { subject: string; html: 
   const text = [
     "Hi,",
     "",
+    ...(revised ? [`*** REVISED REQUEST - this replaces our earlier email for REF ${i.repackNo}. ${i.revisionNote?.trim() ? `CHANGE: ${i.revisionNote.trim()}` : ""}`.trim(), "Please use the numbers below and let us know your price per case again.", ""] : []),
     "Please repack the following for Harvest Best Inc.:",
     "",
     ...facts.map(([k, v]) => `${k}: ${v}`),
@@ -72,6 +76,7 @@ export function buildRepackEmail(i: RepackEmailInput): { subject: string; html: 
   const cell = "padding:4px 10px;border:1px solid #d4d4d4;text-align:left;";
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.5">
 <p>Hi,</p>
+${revised ? `<div style="margin:0 0 12px;padding:10px 14px;background:#fde8e8;border:2px solid #c81e1e;font-size:15px"><b>REVISED REQUEST</b> &mdash; this replaces our earlier email for REF ${esc(i.repackNo)}.${i.revisionNote?.trim() ? `<br><b>Change:</b> ${esc(i.revisionNote.trim())}` : ""}<br>Please use the numbers below and send your price per case again.</div>` : ""}
 <p style="font-size:20px;margin:0 0 4px"><b>REF ${esc(i.repackNo)}</b>${i.orderNo ? `<span style="font-size:14px;color:#555"> &nbsp;Order ${esc(i.orderNo)}</span>` : ""}</p>
 <p>Please repack the following for Harvest Best Inc.:</p>
 <table style="border-collapse:collapse;margin:0 0 12px">${facts.map(([k, v]) => `<tr><td style="padding:2px 14px 2px 0;color:#555">${esc(k)}</td><td style="padding:2px 0"><b>${esc(v)}</b></td></tr>`).join("")}</table>

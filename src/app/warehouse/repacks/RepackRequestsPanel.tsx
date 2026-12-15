@@ -15,7 +15,7 @@ import {
   type RepackTag,
 } from "@/lib/repackRequests";
 import type { RepackItem } from "@/lib/types";
-import { completeRepackRequest, confirmRepackRequest, deleteRepackRequest, updateRepackRequest } from "./actions";
+import { completeRepackRequest, confirmRepackRequest, deleteRepackRequest, reviseRepackRequest, updateRepackRequest } from "./actions";
 import NewRepackRequest from "./NewRepackRequest";
 
 const BADGE: Record<RepackRequestStatus, string> = {
@@ -76,6 +76,11 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
   const [price, setPrice] = useState<string>(r.price_per_case !== null ? String(r.price_per_case) : "");
   const [dirty, setDirty] = useState(false);
   const [naming, setNaming] = useState(false);
+  const [revising, setRevising] = useState(false);
+  const [revTags, setRevTags] = useState<RepackTag[]>([]);
+  const [revOut, setRevOut] = useState("");
+  const [revNote, setRevNote] = useState("");
+  const [revInstr, setRevInstr] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [confirmTo, setConfirmTo] = useState(warehouseEmails);
   const [confirmNotes, setConfirmNotes] = useState("");
@@ -146,6 +151,24 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
   const label = r.name?.trim() || r.product;
   // The warehouse has priced it (or a price was entered) and we haven't confirmed yet.
   const canConfirm = isActive && (r.status === "priced" || r.status === "requested") && r.price_per_case !== null;
+
+  function startRevise() {
+    setError(null);
+    setRevTags((r.tags ?? []).map((t) => ({ ...t, qty_out: null })));
+    setRevOut(r.out_qty_target !== null && r.out_qty_target !== undefined ? String(r.out_qty_target) : "");
+    setRevNote("");
+    setRevInstr(r.instructions ?? "");
+    setConfirmTo(warehouseEmails);
+    setRevising(true);
+  }
+
+  async function sendRevision() {
+    if (await run(reviseRepackRequest(r.id, { to: confirmTo, note: revNote, tags: revTags, outTarget: toNum(revOut), instructions: revInstr }))) {
+      setRevising(false);
+      setTags(revTags);
+      setDirty(false);
+    }
+  }
 
   async function sendConfirmation() {
     if (await run(confirmRepackRequest(r.id, { to: confirmTo, notes: confirmNotes }))) {
@@ -405,6 +428,11 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
                 </option>
               ))}
             </select>
+            {isActive && (
+              <button disabled={busy} onClick={startRevise} className={smallBtn}>
+                Revise &amp; resend
+              </button>
+            )}
             {canConfirm && (
               <button disabled={busy} onClick={() => { setError(null); setConfirming(true); }} className="rounded-md bg-orange-500 px-3 py-1 text-xs font-medium text-white hover:bg-orange-600 disabled:opacity-50">
                 Confirm with the warehouse
@@ -423,6 +451,70 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
             >
               Delete
             </button>
+          </div>
+        </div>
+      )}
+
+      {revising && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={() => !busy && setRevising(false)}>
+          <div className="w-full max-w-2xl space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold">Revise repack REF {r.repack_no ?? "?"} and resend it</h3>
+            <p className="text-xs text-black/60">The warehouse gets the whole request again, marked REVISED, with what changed at the top. The request goes back to Requested so their new price is picked up.</p>
+            <label className="block text-xs text-black/60">
+              To
+              <input value={confirmTo} onChange={(e) => setConfirmTo(e.target.value)} className={`${field} mt-0.5 w-full`} />
+            </label>
+            <label className="block text-xs font-semibold text-black/70">
+              What changed (goes at the top of the email)
+              <input autoFocus value={revNote} onChange={(e) => setRevNote(e.target.value)} placeholder="e.g. 2 pallets less - run 1,160 cases instead of 1,280" className={`${field} mt-0.5 w-full font-normal`} />
+            </label>
+            <div className="overflow-x-auto">
+              <table className="text-xs">
+                <thead className="text-left text-black/50">
+                  <tr>
+                    <th className="pr-2">Tag</th>
+                    <th className="pr-2">Document</th>
+                    <th className="pr-2">Description</th>
+                    <th className="pr-2">Size</th>
+                    <th className="pr-2">Cases IN</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {revTags.map((t, i) => (
+                    <tr key={i}>
+                      <td className="pr-2 pb-1"><input value={t.tag} onChange={(e) => setRevTags((p) => p.map((x, j) => (j === i ? { ...x, tag: e.target.value } : x)))} className={`${field} w-20`} /></td>
+                      <td className="pr-2 pb-1"><input value={t.document} onChange={(e) => setRevTags((p) => p.map((x, j) => (j === i ? { ...x, document: e.target.value } : x)))} className={`${field} w-32`} /></td>
+                      <td className="pr-2 pb-1"><input value={t.description} onChange={(e) => setRevTags((p) => p.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} className={`${field} w-36`} /></td>
+                      <td className="pr-2 pb-1"><input value={t.size} onChange={(e) => setRevTags((p) => p.map((x, j) => (j === i ? { ...x, size: e.target.value } : x)))} className={`${field} w-16`} /></td>
+                      <td className="pr-2 pb-1"><input type="number" value={t.qty ?? ""} onChange={(e) => setRevTags((p) => p.map((x, j) => (j === i ? { ...x, qty: toNum(e.target.value) } : x)))} className={`${field} w-20`} /></td>
+                      <td className="pb-1"><button onClick={() => setRevTags((p) => p.filter((_, j) => j !== i))} className="text-xs font-medium text-red-600 hover:underline">Remove</button></td>
+                    </tr>
+                  ))}
+                  <tr className="border-t border-black/10 font-semibold">
+                    <td colSpan={4} className="pt-1 pr-2 text-right">Total IN</td>
+                    <td className="pt-1">{sumQty(revTags, "qty") ?? ""}{r.total_cases !== null && sumQty(revTags, "qty") !== null && sumQty(revTags, "qty") !== Number(r.total_cases) ? <span className="ml-1 font-normal text-orange-700">(was {r.total_cases})</span> : null}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="text-xs text-black/60">
+                Cases needed OUT (blank = run all of the IN)
+                <input type="number" value={revOut} onChange={(e) => setRevOut(e.target.value)} className={`${field} mt-0.5 block w-28`} />
+              </label>
+            </div>
+            <label className="block text-xs text-black/60">
+              Instructions
+              <textarea value={revInstr} onChange={(e) => setRevInstr(e.target.value)} rows={2} className={`${field} mt-0.5 w-full`} />
+            </label>
+            {error && <p className="text-sm text-red-600">{error}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setRevising(false)} disabled={busy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">Cancel</button>
+              <button disabled={busy || !confirmTo.trim() || !revNote.trim()} onClick={sendRevision} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+                {busy ? "Sending..." : "Send revised request"}
+              </button>
+            </div>
           </div>
         </div>
       )}

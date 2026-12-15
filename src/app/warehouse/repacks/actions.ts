@@ -344,3 +344,61 @@ export async function confirmRepackRequest(id: string, input: { to: string; note
   revalidateAll();
   return { ok: true, sentTo: to };
 }
+
+// ---- Revise a repack request and resend it ------------------------------------------------------------
+
+// A change to a repack that is already out (say, two pallets less): saves the new tags / cases, emails the warehouse the full request again
+// marked REVISED with what changed, and puts the request back to "Requested" so their new price is picked up when they reply.
+export async function reviseRepackRequest(
+  id: string,
+  input: { to: string; note: string; tags: RepackTag[]; outTarget: number | null; instructions: string },
+): Promise<{ ok: true; sentTo: string[] } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  const to = [...new Set(input.to.split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  if (to.length === 0) return { error: "Add the warehouse's email address." };
+  const bad = to.find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  if (bad) return { error: `"${bad}" isn't a valid email address.` };
+  const note = input.note.trim();
+  if (!note) return { error: "Say what changed (for example: 2 pallets less) - it goes at the top of the email." };
+  if (!graphConfigured()) return { error: "Email isn't set up on this server." };
+
+  const { data: r, error } = await supabase.from("repack_requests").select("*").eq("id", id).maybeSingle();
+  if (error || !r) return { error: error?.message ?? "That request isn't there any more." };
+  const status = r.status as RepackRequestStatus;
+  if (status === "completed" || status === "cancelled" || r.repack_id) return { error: "This request is already closed." };
+  if (!r.repack_no) return { error: "This request has no repack number (REF) - add it before revising." };
+
+  const tags = input.tags.filter((t) => t.tag.trim() || t.document.trim() || t.description.trim() || t.size.trim() || t.qty !== null);
+  const totalCases = sumQty(tags, "qty") ?? (r.total_cases === null ? null : Number(r.total_cases));
+  if (totalCases === null) return { error: "Enter the cases on each tag." };
+  const outTarget = input.outTarget;
+  if (outTarget !== null && (!Number.isFinite(outTarget) || outTarget <= 0)) return { error: "Enter the cases needed OUT, or leave it blank to run all of the IN." };
+
+  const by = await personName(supabase, user);
+  const instructions = input.instructions.trim() || null;
+  const movement = ((r.name as string | null) ?? "").trim() || ((r.product as string) ?? "");
+  const email = buildRepackEmail({ movement, product: (r.product as string) ?? "", repackNo: r.repack_no as string, orderNo: (r.order_no as string | null) ?? null, totalCases, outTarget, tags, instructions, requestedBy: by, revisionNote: note });
+  try {
+    await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html });
+  } catch (err) {
+    return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
+  }
+
+  const was = r.price_per_case !== null ? ` (was priced ${usd(Number(r.price_per_case))} per case)` : "";
+  const timeline: RepackTimelineEvent[] = [
+    ...(((r.timeline as RepackTimelineEvent[] | null) ?? []) as RepackTimelineEvent[]),
+    { at: new Date().toISOString(), kind: "requested", by, text: `${by} revised the request and re-sent it to ${to.join(", ")}: ${note}. Now ${totalCases} cases IN${outTarget !== null ? `, ${outTarget} OUT` : ""}${was}` },
+  ];
+  const { error: upError } = await supabase
+    .from("repack_requests")
+    .update({ tags, total_cases: totalCases, instructions, status: "requested", price_per_case: null, timeline, ...(outTarget !== null || r.out_qty_target !== null ? { out_qty_target: outTarget } : {}) })
+    .eq("id", id);
+  if (upError) return { error: `The revised email went out, but the request couldn't be updated: ${upError.message}` };
+  await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
+  revalidateAll();
+  return { ok: true, sentTo: to };
+}
