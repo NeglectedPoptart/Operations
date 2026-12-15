@@ -19,11 +19,14 @@ import {
   addHbwRate,
   deleteHbwLine,
   deleteHbwRate,
+  addHbwOrders,
   importHbwWorkbook,
+  readHbwOrdersPdf,
   saveHbwRate,
   updateHbwLine,
   type HbwImportResult,
   type HbwLinePatch,
+  type HbwOrdersPreview,
 } from "./actions";
 import { downloadBlob, tableAsPng, tableAsXlsx, type ExportCell, type ExportTable } from "./hbwExport";
 
@@ -190,7 +193,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
   const [month, setMonth] = useState("all");
   const [search, setSearch] = useState("");
   const [showVoid, setShowVoid] = useState(true);
-  const [panel, setPanel] = useState<"" | "add" | "rates" | "import">("");
+  const [panel, setPanel] = useState<"" | "add" | "rates" | "import" | "orders">("");
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
@@ -485,6 +488,9 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
           <button className={`${btn} border border-gray-300 hover:bg-gray-50`} onClick={() => setPanel(panel === "rates" ? "" : "rates")}>
             Fee rates
           </button>
+          <button className={`${btn} border border-gray-300 hover:bg-gray-50`} onClick={() => setPanel(panel === "orders" ? "" : "orders")}>
+            Upload orders report
+          </button>
           <button className={`${btn} border border-gray-300 hover:bg-gray-50`} onClick={() => setPanel(panel === "import" ? "" : "import")}>
             Import workbook
           </button>
@@ -563,6 +569,16 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
         />
       )}
       {panel === "import" && <ImportPanel onDone={() => router.refresh()} />}
+      {panel === "orders" && (
+        <OrdersPdfPanel
+          onAdded={(added, m) => {
+            setLines((prev) => [...prev, ...added]);
+            setLedger("hb");
+            setMonth(m);
+            router.refresh();
+          }}
+        />
+      )}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
         {[
@@ -945,6 +961,159 @@ function RatesPanel({
         </button>
       </div>
       <div className="text-xs text-gray-400">New commodities appear here after the page refreshes (set their rates then).</div>
+    </div>
+  );
+}
+
+// Upload the iSolve "Orders summary" PDF (Harvest Best Inc -> HBW): shows the orders, then adds the ticked ones to the chosen month.
+function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], month: string) => void }) {
+  const [preview, setPreview] = useState<HbwOrdersPreview | null>(null);
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [month, setMonth] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  // The chosen month, 14 months back and 2 ahead.
+  const monthOptions = useMemo(() => {
+    const out: string[] = [];
+    const now = new Date();
+    for (let i = -2; i <= 14; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+    }
+    if (preview?.suggestedMonth && !out.includes(preview.suggestedMonth)) out.push(preview.suggestedMonth);
+    return out.sort().reverse();
+  }, [preview]);
+
+  async function read(file: File | null) {
+    setPreview(null);
+    setDone(null);
+    setErr(null);
+    if (!file) return;
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.set("file", file);
+      const p = await readHbwOrdersPdf(fd);
+      setPreview(p);
+      setMonth(p.suggestedMonth ?? "");
+      setTicked(new Set(p.orders.filter((o) => !o.duplicate).map((o) => o.order_no)));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not read that file.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function add() {
+    if (!preview) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const picked = preview.orders.filter((o) => ticked.has(o.order_no));
+      const r = await addHbwOrders({ month, orders: picked.map((o) => ({ order_no: o.order_no, order_date: o.order_date, qty: o.qty, total: o.total })) });
+      setDone(`Added ${r.inserted} line${r.inserted === 1 ? "" : "s"} to ${monthLabel(month)}${r.skipped ? ` (${r.skipped} skipped - already on the sheet)` : ""}. Fill in each line's commodity and source - the fees come from them.`);
+      setPreview(null);
+      onAdded(r.lines, month);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not add the orders.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const pickedOrders = preview ? preview.orders.filter((o) => ticked.has(o.order_no)) : [];
+  const sumQty = pickedOrders.reduce((a, o) => a + o.qty, 0);
+  const sumTotal = pickedOrders.reduce((a, o) => a + o.total, 0);
+  const allQty = preview ? preview.orders.reduce((a, o) => a + o.qty, 0) : 0;
+  const allTotal = preview ? preview.orders.reduce((a, o) => a + o.total, 0) : 0;
+  const matches = !!preview && (preview.reportedCount === null || preview.reportedCount === preview.orders.length) && (preview.reportedTotal === null || Math.abs(preview.reportedTotal - allTotal) < 0.005);
+
+  return (
+    <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+      <div>
+        <div className="font-semibold text-gray-900">Upload the HBW orders report</div>
+        <div className="text-xs text-gray-500">
+          The iSolve &quot;Orders summary&quot; PDF for Harvest Best West. Each order becomes a line on the HB → HBW sheet in the month you pick: order number, date, cases, and the price per case from the order total. Orders already on the sheet are skipped.
+        </div>
+      </div>
+      <input type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(e) => void read(e.target.files?.[0] ?? null)} className="text-sm" />
+      {busy && !preview && <div className="text-sm text-gray-500">Reading...</div>}
+      {err && <div className="text-sm text-red-600">{err}</div>}
+      {done && <div className="text-sm text-green-700">{done}</div>}
+      {preview && (
+        <>
+          <div className={`text-xs ${matches ? "text-green-700" : "text-amber-700"}`}>
+            {matches
+              ? `Matches the report: ${preview.orders.length} orders, ${allQty.toLocaleString("en-US")} cases, ${fmtMoney(allTotal)}.`
+              : `Heads up: the report says ${preview.reportedCount ?? "?"} orders and ${preview.reportedTotal === null ? "?" : fmtMoney(preview.reportedTotal)}, but ${preview.orders.length} orders adding to ${fmtMoney(allTotal)} were read. Check the list.`}
+          </div>
+          <div className="max-h-80 overflow-y-auto rounded border border-gray-200">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-gray-50 text-left text-xs text-gray-500">
+                <tr>
+                  <th className="px-2 py-1.5">
+                    <input
+                      type="checkbox"
+                      checked={preview.orders.filter((o) => !o.duplicate).every((o) => ticked.has(o.order_no))}
+                      onChange={(e) => setTicked(e.target.checked ? new Set(preview.orders.filter((o) => !o.duplicate).map((o) => o.order_no)) : new Set())}
+                    />
+                  </th>
+                  <th className="px-2 py-1.5">Order #</th>
+                  <th className="px-2 py-1.5">Date</th>
+                  <th className="px-2 py-1.5 text-right">Cases</th>
+                  <th className="px-2 py-1.5 text-right">Total</th>
+                  <th className="px-2 py-1.5 text-right">Per case</th>
+                  <th className="px-2 py-1.5" />
+                </tr>
+              </thead>
+              <tbody>
+                {preview.orders.map((o) => (
+                  <tr key={o.order_no} className={`border-t border-gray-100 ${o.duplicate ? "text-gray-400" : "text-gray-900"}`}>
+                    <td className="px-2 py-1">
+                      <input
+                        type="checkbox"
+                        checked={ticked.has(o.order_no)}
+                        disabled={o.duplicate}
+                        onChange={(e) =>
+                          setTicked((p) => {
+                            const n = new Set(p);
+                            if (e.target.checked) n.add(o.order_no);
+                            else n.delete(o.order_no);
+                            return n;
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="px-2 py-1">{o.order_no.replace(/^0+(?=\d)/, "")}</td>
+                    <td className="px-2 py-1">{fmtD(o.order_date)}</td>
+                    <td className="px-2 py-1 text-right">{o.qty.toLocaleString("en-US")}</td>
+                    <td className="px-2 py-1 text-right">{fmtMoney(o.total)}</td>
+                    <td className="px-2 py-1 text-right">{fmtMoney(Math.round((o.total / o.qty) * 100) / 100)}</td>
+                    <td className="px-2 py-1 text-xs">{o.duplicate ? "already on the sheet" : o.status === "Invoicing" ? "invoicing" : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              Add to the month
+              <select className={fieldCls} value={month} onChange={(e) => setMonth(e.target.value)}>
+                {monthOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {monthLabel(m)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button disabled={busy || !month || pickedOrders.length === 0} className={`${btn} bg-green-700 text-white hover:bg-green-800 disabled:opacity-50`} onClick={() => void add()}>
+              {busy ? "Adding..." : `Add ${pickedOrders.length} line${pickedOrders.length === 1 ? "" : "s"} (${sumQty.toLocaleString("en-US")} cases, ${fmtMoney(sumTotal)})`}
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
