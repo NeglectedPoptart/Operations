@@ -1,70 +1,166 @@
-// Reads the iSolve "Orders summary" PDF (report Pds0013, run for Customer = Harvest Best West) into one row per order.
-// Only what the sheet can use is kept: the order number, the order date, the cases and the total amount.
+// Reads the iSolve "Orders - Data" PDF (report Pds0126, run for Customer = Harvest Best West, by ship date) into one row per
+// order line. The report is a wide table whose cells wrap, so it is read by position: each line is anchored by its order
+// number in the first column, and every other piece of text is given to the line it sits under.
 
-export interface HbwOrderRow {
+export interface PdfTextItem {
+  s: string;
+  x: number;
+  y: number;
+}
+
+export interface HbwOrderLine {
   order_no: string; // as printed, leading zeros included
   status: string;
-  order_date: string; // YYYY-MM-DD
-  ship_date: string | null;
+  po: string; // HBW's PO text, e.g. "TUE 5172/70"
+  grower: string; // grower code - 800 means a purchase, anything else is a grower
+  document: string; // the lot / purchase-order document, e.g. G094.FCON-40 or 15860
+  warehouse: string;
+  comm: string;
+  description: string; // e.g. "Broccoli - Asian Cut"
+  pack_style: string;
+  size: string;
+  label: string;
+  grade: string;
+  ship_date: string; // YYYY-MM-DD
   qty: number;
-  total: number;
+  unit_price: number;
+  amount: number;
 }
 
 export interface HbwOrdersReport {
-  orders: HbwOrderRow[];
-  // What the report's own "Orders Total" line says, to check nothing was missed.
-  reportedCount: number | null;
-  reportedQty: number | null;
-  reportedTotal: number | null;
+  lines: HbwOrderLine[];
   rangeFrom: string | null;
   rangeTo: string | null;
 }
 
 const money = (s: string) => Number(s.replace(/,/g, ""));
-const iso = (us: string): string | null => {
+const isoDate = (us: string): string | null => {
   const m = us.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   return m ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : null;
 };
 
-export function parseHbwOrdersText(raw: string): HbwOrdersReport {
-  const text = raw.replace(/\r/g, "");
-  const orders: HbwOrderRow[] = [];
-  const seen = new Set<string>();
-  const add = (order_no: string, status: string, d1: string, d2: string, qty: string, total: string) => {
-    const order_date = iso(d1);
-    if (!order_date || seen.has(order_no)) return;
-    seen.add(order_no);
-    orders.push({ order_no, status, order_date, ship_date: iso(d2), qty: money(qty), total: money(total) });
-  };
-  const STATUS = "Invoiced|Invoicing|Shipped|Shipping|Open|Picking|Packing|Entered|Confirmed|Released";
-  // How the PDF's text comes out of the reader, columns run together:
-  // 0035856 JR 11/02/2026 11/03/2026HBW Harvest Best West, LLC. 440Normal NormalHB 44001 9,310.00Invoiced
-  const glued = new RegExp(`\\b(\\d{6,8})\\s+[A-Z]{2}\\s+(\\d{1,2}/\\d{1,2}/\\d{4})\\s+(\\d{1,2}/\\d{1,2}/\\d{4})[^\\n]*?([\\d,]+)Normal\\s+Normal[A-Z]{1,3}\\s+[\\d,]+\\d{2}\\s+([\\d,]+\\.\\d{2})(${STATUS})\\b`, "g");
-  for (const m of text.matchAll(glued)) add(m[1], m[6], m[2], m[3], m[4], m[5]);
-  // Or one row per line, in the order the report prints them:
-  // 0035856 HB Invoiced HBW Harvest Best West, LLC. JR 01 Normal Normal 11/02/2026 11/03/2026 440 9,310.00 440
-  if (orders.length === 0) {
-    const plain = new RegExp(`\\b(\\d{6,8})\\s+[A-Z]{1,3}\\s+(${STATUS})\\b[^\\n]*?(\\d{1,2}/\\d{1,2}/\\d{4})\\s+(\\d{1,2}/\\d{1,2}/\\d{4})\\s+([\\d,]+)\\s+([\\d,]+\\.\\d{2})\\s+[\\d,]+`, "g");
-    for (const m of text.matchAll(plain)) add(m[1], m[2], m[3], m[4], m[5], m[6]);
-  }
+// The report's columns, by where their text starts on the page (the layout is fixed; right-aligned numbers start a little past
+// their header, so the edges sit between the columns, not on the headers).
+const COLUMN_EDGES: [number, string][] = [
+  [40, "Status"],
+  [151, "PO"],
+  [253, "Grower"],
+  [278, "Document"],
+  [309, "Whse"],
+  [398, "Comm"],
+  [433, "Var"],
+  [442, "Description"],
+  [486, "Pack Style"],
+  [526, "Size"],
+  [561, "Label"],
+  [587, "Grade"],
+  [611, "Ship date"],
+  [641, "Invoice date"],
+  [675, "Ship Qty"],
+  [710, "U. Price"],
+  [735, "Amount"],
+];
+type Col = "Status" | "PO" | "Grower" | "Document" | "Whse" | "Comm" | "Var" | "Description" | "Pack Style" | "Size" | "Label" | "Grade" | "Ship date" | "Invoice date" | "Ship Qty" | "U. Price" | "Amount";
+// Text in the columns this report does not need (Cust Code, Cust Name, Ship To, Slp, COO, Whse Name, Order Type) comes out as null.
+const SKIP: [number, number][] = [
+  [80, 151],
+  [176, 253],
+  [329, 398],
+];
 
-  // The report's own totals line, to check nothing was missed.
-  let reportedCount: number | null = null;
-  let reportedQty: number | null = null;
-  let reportedTotal: number | null = null;
-  const plainTot = text.match(/Orders Total\s+(\d+)\s+([\d,]+)\s+([\d,]+\.\d{2})/i);
-  const gluedTot = text.match(/([\d,]+)\s+(\S+)Orders Total\s+(\d+)/i);
-  if (plainTot) {
-    reportedCount = Number(plainTot[1]);
-    reportedQty = money(plainTot[2]);
-    reportedTotal = money(plainTot[3]);
-  } else if (gluedTot) {
-    reportedCount = Number(gluedTot[3]);
-    reportedQty = money(gluedTot[1]);
-    // "8,393143,672.00" = the shipped qty "8,393" run into the total "143,672.00"
-    const rest = gluedTot[2].startsWith(gluedTot[1]) ? gluedTot[2].slice(gluedTot[1].length) : gluedTot[2];
-    reportedTotal = /^[\d,]+\.\d{2}$/.test(rest) ? money(rest) : null;
+export function parseHbwOrdersPages(pages: PdfTextItem[][]): HbwOrdersReport {
+  const lines: HbwOrderLine[] = [];
+  let rangeFrom: string | null = null;
+  let rangeTo: string | null = null;
+
+  for (const items of pages) {
+    const all = items.filter((i) => i.s.trim() !== "");
+    const joined = all.map((i) => i.s).join(" ");
+    const range = joined.match(/Ship Date From\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4})\s*;\s*To\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4})/i);
+    if (range && !rangeFrom) {
+      rangeFrom = isoDate(range[1]);
+      rangeTo = isoDate(range[2]);
+    }
+
+    // The header row: "Order No" ... "Amount".
+    const headerOrder = all.find((i) => i.s === "Order No");
+    if (!headerOrder) continue;
+    const colOf = (x: number): Col | null => {
+      if (SKIP.some(([lo, hi]) => x >= lo && x < hi)) return null;
+      let hit: Col | null = null;
+      for (const [left, c] of COLUMN_EDGES) if (x >= left) hit = c as Col;
+      return hit;
+    };
+
+    const anchors = all.filter((i) => i.y < headerOrder.y - 3 && i.x < 40 && /^\d{6,8}$/.test(i.s));
+    const body = all.filter((i) => i.y < headerOrder.y - 3);
+    const cells = new Map<number, { y: number; items: Map<Col, PdfTextItem[]> }>();
+    anchors.forEach((a, idx) => cells.set(idx, { y: a.y, items: new Map() }));
+    const anchorYs = anchors.map((a) => a.y);
+
+    for (const it of body) {
+      if (it.x < 40) continue;
+      // Belongs to the nearest anchor that is not more than a few points below it - wrapped text sits under its line.
+      let best = -1;
+      for (let k = 0; k < anchors.length; k++) {
+        if (anchorYs[k] >= it.y - 4 && (best === -1 || anchorYs[k] < anchorYs[best])) best = k;
+      }
+      if (best === -1) continue;
+      const col = colOf(it.x);
+      if (!col) continue;
+      const row = cells.get(best)!;
+      const arr = row.items.get(col) ?? [];
+      arr.push(it);
+      row.items.set(col, arr);
+    }
+
+    anchors.forEach((a, idx) => {
+      const row = cells.get(idx)!;
+      // Top to bottom, then left to right, joined.
+      const text = (c: Col, glue = " ") =>
+        (row.items.get(c) ?? [])
+          .slice()
+          .sort((p, q) => q.y - p.y || p.x - q.x)
+          .map((i) => i.s.trim())
+          .join(glue)
+          .replace(/\s+/g, glue === "" ? "" : " ")
+          .trim();
+      const ship = isoDate(text("Ship date"));
+      const qty = money(text("Ship Qty") || "x");
+      const price = money(text("U. Price") || "x");
+      const amount = money(text("Amount") || "x");
+      if (!ship || !Number.isFinite(qty) || !Number.isFinite(price) || !Number.isFinite(amount)) return;
+      // "PO" runs over several lines ("TUE" / "5172/70"), and "Ship To" (not kept) shares the same wrapped rows.
+      lines.push({
+        order_no: a.s,
+        status: text("Status"),
+        po: text("PO"),
+        grower: text("Grower"),
+        document: text("Document", ""), // a long lot code wraps mid-word: G094.FCO / N-40
+        warehouse: text("Whse"),
+        comm: text("Comm"),
+        description: text("Description"),
+        pack_style: text("Pack Style"),
+        size: text("Size"),
+        label: text("Label"),
+        grade: text("Grade"),
+        ship_date: ship,
+        qty,
+        unit_price: price,
+        amount,
+      });
+    });
   }
-  const range = text.match(/Order Date From\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4})\s*;\s*To\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4})/i);
-  return { orders, reportedCount, reportedQty, reportedTotal, rangeFrom: range ? iso(range[1]) : null, rangeTo: range ? iso(range[2]) : null };
+  return { lines, rangeFrom, rangeTo };
+}
+
+// "Broccoli - Asian Cut" + size FCR -> "Broccoli Asian Cut FCR"; "Celery - Celery" -> "Celery 24"; peppers keep their pack (BP11# -> 11lb).
+export function hbwCommodityName(l: Pick<HbwOrderLine, "description" | "pack_style" | "size">): string {
+  const parts = l.description.split(/\s+-\s+/).map((p) => p.trim()).filter(Boolean);
+  const name = parts[0] ?? "";
+  const variety = parts.slice(1).join(" ");
+  const base = variety && variety.toLowerCase() !== name.toLowerCase() ? `${name} ${variety}` : name;
+  const bp = l.pack_style.match(/^BP(\d+)#?$/i);
+  const pack = bp ? `${bp[1]}lb` : "";
+  return [base, pack, l.size].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
 }

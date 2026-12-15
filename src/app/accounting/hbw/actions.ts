@@ -4,8 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import type { HbwLedger } from "@/lib/hbw";
 import { parseHbwWorkbook, type ParsedHbwLine } from "@/lib/hbwImport";
-import { parseHbwOrdersText } from "@/lib/hbwOrdersPdf";
-import type { HbwLine } from "@/lib/hbw";
+import { hbwCommodityName, parseHbwOrdersPages, type PdfTextItem } from "@/lib/hbwOrdersPdf";
+import { feesFromRate, guessRateGroup, type HbwLine, type HbwRate } from "@/lib/hbw";
 
 const MIGRATION_HINT = "The HBW tables are missing - run supabase/migration_187_hbw.sql in the Supabase SQL editor first.";
 
@@ -153,108 +153,174 @@ export async function importHbwWorkbook(formData: FormData): Promise<HbwImportRe
   return { inserted: fresh.length, skipped, notes: parsed.notes };
 }
 
-// Import the iSolve "Orders summary" PDF (Harvest Best Inc -> HBW) ----------------------------------------------
+// Import the iSolve "Orders - Data" PDF (Harvest Best Inc -> HBW, by ship date) ---------------------------------
 
-export interface HbwOrderPreview {
+export interface HbwLinePreview {
+  key: string;
   order_no: string;
-  status: string;
-  order_date: string;
+  ship_date: string;
+  source: "PUR" | "Grower";
+  grower: string;
+  document: string;
+  commodity: string;
   qty: number;
-  total: number;
+  unit_price: number;
+  amount: number;
   duplicate: boolean;
 }
 export interface HbwOrdersPreview {
-  orders: HbwOrderPreview[];
+  lines: HbwLinePreview[];
   suggestedMonth: string | null;
-  reportedCount: number | null;
-  reportedQty: number | null;
-  reportedTotal: number | null;
+  // Blank lines an earlier upload of the wrong (Orders summary) report left on the sheet for these orders.
+  earlierLines: number;
 }
 
 const stripZeros = (s: string | null | undefined) => (s ?? "").trim().replace(/^0+(?=\d)/, "").toLowerCase();
+const EARLIER = "iSolve Orders summary";
 
-async function existingHbOrders(supabase: Awaited<ReturnType<typeof createClient>>): Promise<Set<string>> {
-  const out = new Set<string>();
+interface ExistingHb {
+  id: string;
+  order_ref: string | null;
+  cases: number | null;
+  imported_from: string | null;
+  commodity: string;
+}
+async function existingHbLines(supabase: Awaited<ReturnType<typeof createClient>>): Promise<ExistingHb[]> {
+  const out: ExistingHb[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase.from("hbw_lines").select("order_ref").eq("ledger", "hb").range(from, from + 999);
+    const { data, error } = await supabase.from("hbw_lines").select("id, order_ref, cases, imported_from, commodity").eq("ledger", "hb").range(from, from + 999);
     if (error) fail(error.message);
-    for (const r of (data ?? []) as { order_ref: string | null }[]) if (r.order_ref) out.add(stripZeros(r.order_ref));
+    for (const r of (data ?? []) as ExistingHb[]) out.push({ ...r, cases: r.cases === null ? null : Number(r.cases) });
     if (!data || data.length < 1000) break;
   }
   return out;
 }
 
-// Reads the PDF and shows what is in it; nothing is saved yet. Orders already on the HB -> HBW sheet are flagged.
+// Reads the PDF and shows what is in it; nothing is saved yet. Lines already on the HB -> HBW sheet are flagged.
 export async function readHbwOrdersPdf(formData: FormData): Promise<HbwOrdersPreview> {
   const file = formData.get("file");
-  if (!(file instanceof File) || file.size === 0) throw new Error("Choose the Orders summary PDF first.");
-  if (file.size > 8_000_000) throw new Error("That file is too big to be the Orders summary report.");
-  let text: string;
+  if (!(file instanceof File) || file.size === 0) throw new Error("Choose the HBW Orders - Data PDF first.");
+  if (file.size > 8_000_000) throw new Error("That file is too big to be the Orders - Data report.");
+  let report;
   try {
-    const { extractText, getDocumentProxy } = await import("unpdf");
+    const { getDocumentProxy } = await import("unpdf");
     const pdf = await getDocumentProxy(new Uint8Array(await file.arrayBuffer()));
-    text = (await extractText(pdf, { mergePages: true })).text;
+    const pages: PdfTextItem[][] = [];
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const tc = await (await pdf.getPage(p)).getTextContent();
+      pages.push(
+        (tc.items as { str?: string; transform?: number[] }[])
+          .filter((i) => typeof i.str === "string" && i.str.trim() !== "" && i.transform)
+          .map((i) => ({ s: i.str as string, x: Math.round((i.transform as number[])[4]), y: Math.round((i.transform as number[])[5]) })),
+      );
+    }
+    report = parseHbwOrdersPages(pages);
   } catch {
-    throw new Error("That file could not be read - upload the Orders summary as a PDF.");
+    throw new Error("That file could not be read - upload the Orders - Data report as a PDF.");
   }
-  const report = parseHbwOrdersText(text);
-  if (report.orders.length === 0) throw new Error("No orders were found in that PDF - is it the iSolve Orders summary (Pds0013) for Harvest Best West?");
+  if (report.lines.length === 0) throw new Error("No order lines were found in that PDF - is it the iSolve Orders - Data report (Pds0126) for Harvest Best West?");
   const supabase = await createClient();
-  const have = await existingHbOrders(supabase);
-  const byMonth = new Map<string, number>();
-  for (const o of report.orders) byMonth.set(o.order_date.slice(0, 7), (byMonth.get(o.order_date.slice(0, 7)) ?? 0) + 1);
-  const common = [...byMonth.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-  return {
-    orders: report.orders.map((o) => ({ order_no: o.order_no, status: o.status, order_date: o.order_date, qty: o.qty, total: o.total, duplicate: have.has(stripZeros(o.order_no)) })),
-    suggestedMonth: report.rangeFrom ? report.rangeFrom.slice(0, 7) : common,
-    reportedCount: report.reportedCount,
-    reportedQty: report.reportedQty,
-    reportedTotal: report.reportedTotal,
-  };
+  const existing = await existingHbLines(supabase);
+  const have = new Map<string, number>();
+  for (const e of existing) {
+    if (e.imported_from === EARLIER && !e.commodity) continue;
+    const k = `${stripZeros(e.order_ref)}|${e.cases ?? ""}`;
+    have.set(k, (have.get(k) ?? 0) + 1);
+  }
+  const orders = new Set(report.lines.map((l) => stripZeros(l.order_no)));
+  const earlierLines = existing.filter((e) => e.imported_from === EARLIER && !e.commodity && orders.has(stripZeros(e.order_ref))).length;
+  const out: HbwLinePreview[] = report.lines.map((l, i) => {
+    const k = `${stripZeros(l.order_no)}|${l.qty}`;
+    const n = have.get(k) ?? 0;
+    if (n > 0) have.set(k, n - 1);
+    return {
+      key: String(i),
+      order_no: l.order_no,
+      ship_date: l.ship_date,
+      source: l.grower === "800" ? "PUR" : "Grower",
+      grower: l.grower,
+      document: l.document,
+      commodity: hbwCommodityName(l),
+      qty: l.qty,
+      unit_price: l.unit_price,
+      amount: l.amount,
+      duplicate: n > 0,
+    };
+  });
+  return { lines: out, suggestedMonth: report.rangeFrom ? report.rangeFrom.slice(0, 7) : report.lines[0].ship_date.slice(0, 7), earlierLines };
 }
 
 const NUMERIC = ["cases", "price", "customs", "qc", "admin", "in_out", "temp_recorder", "other_expenses", "unit_price", "product_cost", "freight_cost", "warehouse_cost", "additional_charges"];
 
-// Adds the ticked orders to the HB -> HBW sheet in the chosen month ("YYYY-MM"): order number, date, cases, and the price per
-// case worked out from the order total. The commodity and the fees are filled in on the sheet afterwards.
-export async function addHbwOrders(input: { month: string; orders: { order_no: string; order_date: string; qty: number; total: number }[] }): Promise<{ inserted: number; skipped: number; lines: HbwLine[] }> {
+// Adds the ticked lines to the HB -> HBW sheet in the chosen month ("YYYY-MM"). Grower code 800 is a purchase (PUR); every other
+// code is a grower. The commodity, price and cases come from the report, the fees from the commodity's rate. A purchase line still
+// needs the vendor's cost per case filled in on the sheet.
+export async function addHbwOrders(input: {
+  month: string;
+  removeEarlier: boolean;
+  lines: Omit<HbwLinePreview, "key" | "duplicate">[];
+}): Promise<{ inserted: number; skipped: number; lines: HbwLine[]; removedIds: string[] }> {
   const m = input.month.match(/^(\d{4})-(\d{2})$/);
   if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) throw new Error("Pick the month to add these to.");
-  if (input.orders.length === 0) throw new Error("Tick at least one order.");
+  if (input.lines.length === 0) throw new Error("Tick at least one line.");
   const supabase = await createClient();
-  const have = await existingHbOrders(supabase);
+  const existing = await existingHbLines(supabase);
+  const have = new Map<string, number>();
+  for (const e of existing) {
+    if (e.imported_from === EARLIER && !e.commodity) continue;
+    const k = `${stripZeros(e.order_ref)}|${e.cases ?? ""}`;
+    have.set(k, (have.get(k) ?? 0) + 1);
+  }
+  const { data: rateRows, error: rateErr } = await supabase.from("hbw_rates").select("*").order("position");
+  if (rateErr) fail(rateErr.message);
+  const rates = ((rateRows ?? []) as Record<string, unknown>[]).map((r) => ({ ...r, customs: Number(r.customs), qc: Number(r.qc), admin: Number(r.admin), in_out: Number(r.in_out) })) as unknown as HbwRate[];
+  const rateNames = rates.map((r) => r.name);
+
   const daysIn = new Date(Number(m[1]), Number(m[2]), 0).getDate();
   const rows: Record<string, unknown>[] = [];
   let skipped = 0;
-  const seen = new Set<string>();
-  for (const o of input.orders) {
-    const ref = stripZeros(o.order_no);
-    if (!ref || have.has(ref) || seen.has(ref) || !(o.qty > 0)) {
+  for (const o of input.lines) {
+    const k = `${stripZeros(o.order_no)}|${o.qty}`;
+    const n = have.get(k) ?? 0;
+    const d = o.ship_date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!o.order_no.trim() || !(o.qty > 0) || !d || n > 0) {
+      if (n > 0) have.set(k, n - 1);
       skipped++;
       continue;
     }
-    seen.add(ref);
-    const d = o.order_date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (!d) {
-      skipped++;
-      continue;
-    }
-    // An order from another month goes onto the chosen month's sheet on the same day of the month; its real date is kept in Notes.
+    const isPur = o.grower === "800";
+    // A line shipped in another month goes onto the chosen month on the same day of the month; its real ship date is kept in Notes.
     const sameMonth = `${d[1]}-${d[2]}` === input.month;
-    const sale_date = sameMonth ? o.order_date : `${input.month}-${String(Math.min(Number(d[3]), daysIn)).padStart(2, "0")}`;
+    const sale_date = sameMonth ? o.ship_date : `${input.month}-${String(Math.min(Number(d[3]), daysIn)).padStart(2, "0")}`;
+    const rate_group = guessRateGroup(o.commodity, rateNames);
+    const fees = feesFromRate(rates.find((r) => r.name === rate_group), o.qty);
     rows.push({
       ledger: "hb",
       status: "active",
       order_ref: o.order_no.trim().replace(/^0+(?=\d)/, ""),
       sale_date,
       cases: o.qty,
-      commodity: "",
-      source: "Grower",
-      price: Math.round((o.total / o.qty) * 1e8) / 1e8,
-      notes: sameMonth ? null : `Order date ${Number(d[2])}/${Number(d[3])}/${d[1]}`,
-      imported_from: "iSolve Orders summary",
+      commodity: o.commodity,
+      rate_group,
+      source: isPur ? "PUR" : "Grower",
+      price: o.unit_price,
+      ...(isPur ? { customs: null, qc: null, admin: fees.admin, in_out: fees.in_out } : fees),
+      notes: [isPur ? `Purchase - PO ${o.document}` : `Grower ${o.grower} - lot ${o.document}`, sameMonth ? "" : `shipped ${Number(d[2])}/${Number(d[3])}/${d[1]}`].filter(Boolean).join(" - "),
+      imported_from: "iSolve Orders - Data",
     });
   }
+
+  const removedIds: string[] = [];
+  if (input.removeEarlier) {
+    const orders = new Set(input.lines.map((l) => stripZeros(l.order_no)));
+    const ids = existing.filter((e) => e.imported_from === EARLIER && !e.commodity && orders.has(stripZeros(e.order_ref))).map((e) => e.id);
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await supabase.from("hbw_lines").delete().in("id", ids.slice(i, i + 100)).eq("imported_from", EARLIER).eq("commodity", "");
+      if (error) fail(error.message);
+    }
+    removedIds.push(...ids);
+  }
+
   const lines: HbwLine[] = [];
   for (let i = 0; i < rows.length; i += 200) {
     const { data, error } = await supabase.from("hbw_lines").insert(rows.slice(i, i + 200)).select();
@@ -266,5 +332,5 @@ export async function addHbwOrders(input: { month: string; orders: { order_no: s
     }
   }
   revalidatePath("/accounting/hbw");
-  return { inserted: rows.length, skipped, lines };
+  return { inserted: rows.length, skipped, lines, removedIds };
 }

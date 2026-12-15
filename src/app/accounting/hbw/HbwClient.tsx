@@ -193,6 +193,8 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
   const [month, setMonth] = useState("all");
   const [search, setSearch] = useState("");
   const [showVoid, setShowVoid] = useState(true);
+  // Purchases (grower code 800 -> PUR) or growers (every other code)
+  const [sourceFilter, setSourceFilter] = useState<"all" | "PUR" | "Grower">("all");
   const [panel, setPanel] = useState<"" | "add" | "rates" | "import" | "orders">("");
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -216,10 +218,11 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
     return inLedger.filter((l) => {
       if (month !== "all" && monthKey(l.sale_date) !== month) return false;
       if (!showVoid && l.status === "void") return false;
+      if (sourceFilter !== "all" && (l.source === "PUR" ? "PUR" : "Grower") !== sourceFilter) return false;
       if (!q) return true;
       return [l.order_ref, l.po_ref, l.so_ref, l.so2_ref, l.commodity, l.notes].some((v) => (v ?? "").toLowerCase().includes(q));
     });
-  }, [inLedger, month, search, showVoid]);
+  }, [inLedger, month, search, showVoid, sourceFilter]);
 
   // Lines of one order sit together, in the order the order first appears.
   const groups = useMemo(() => {
@@ -517,6 +520,11 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
             </button>
           ))}
         </div>
+        <select className={fieldCls} value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value as "all" | "PUR" | "Grower")} title="Purchases are grower code 800; every other code is a grower">
+          <option value="all">All sources</option>
+          <option value="PUR">Purchases only</option>
+          <option value="Grower">Growers only</option>
+        </select>
         <select className={fieldCls} value={month} onChange={(e) => setMonth(e.target.value)}>
           <option value="all">All months</option>
           {months.map((m) => (
@@ -571,8 +579,9 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
       {panel === "import" && <ImportPanel onDone={() => router.refresh()} />}
       {panel === "orders" && (
         <OrdersPdfPanel
-          onAdded={(added, m) => {
-            setLines((prev) => [...prev, ...added]);
+          onAdded={(added, removedIds, m) => {
+            const gone = new Set(removedIds);
+            setLines((prev) => [...prev.filter((l) => !gone.has(l.id)), ...added]);
             setLedger("hb");
             setMonth(m);
             router.refresh();
@@ -965,16 +974,18 @@ function RatesPanel({
   );
 }
 
-// Upload the iSolve "Orders summary" PDF (Harvest Best Inc -> HBW): shows the orders, then adds the ticked ones to the chosen month.
-function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], month: string) => void }) {
+// Upload the iSolve "Orders - Data" PDF (Harvest Best Inc -> HBW): shows every order line, then adds the ticked ones to the chosen month.
+// Grower code 800 is a purchase (PUR); every other code is a grower.
+function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], removedIds: string[], month: string) => void }) {
   const [preview, setPreview] = useState<HbwOrdersPreview | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [month, setMonth] = useState("");
+  const [removeEarlier, setRemoveEarlier] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
-  // The chosen month, 14 months back and 2 ahead.
+  // The chosen month: 14 months back and 2 ahead.
   const monthOptions = useMemo(() => {
     const out: string[] = [];
     const now = new Date();
@@ -998,7 +1009,8 @@ function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], month: string
       const p = await readHbwOrdersPdf(fd);
       setPreview(p);
       setMonth(p.suggestedMonth ?? "");
-      setTicked(new Set(p.orders.filter((o) => !o.duplicate).map((o) => o.order_no)));
+      setRemoveEarlier(true);
+      setTicked(new Set(p.lines.filter((l) => !l.duplicate).map((l) => l.key)));
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not read that file.");
     } finally {
@@ -1011,92 +1023,107 @@ function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], month: string
     setBusy(true);
     setErr(null);
     try {
-      const picked = preview.orders.filter((o) => ticked.has(o.order_no));
-      const r = await addHbwOrders({ month, orders: picked.map((o) => ({ order_no: o.order_no, order_date: o.order_date, qty: o.qty, total: o.total })) });
-      setDone(`Added ${r.inserted} line${r.inserted === 1 ? "" : "s"} to ${monthLabel(month)}${r.skipped ? ` (${r.skipped} skipped - already on the sheet)` : ""}. Fill in each line's commodity and source - the fees come from them.`);
+      const picked = preview.lines.filter((l) => ticked.has(l.key));
+      const r = await addHbwOrders({
+        month,
+        removeEarlier: removeEarlier && preview.earlierLines > 0,
+        lines: picked.map((l) => ({ order_no: l.order_no, ship_date: l.ship_date, source: l.source, grower: l.grower, document: l.document, commodity: l.commodity, qty: l.qty, unit_price: l.unit_price, amount: l.amount })),
+      });
+      setDone(
+        `Added ${r.inserted} line${r.inserted === 1 ? "" : "s"} to ${monthLabel(month)}${r.skipped ? ` (${r.skipped} skipped - already on the sheet)` : ""}${r.removedIds.length ? `; removed ${r.removedIds.length} blank line${r.removedIds.length === 1 ? "" : "s"} from the earlier upload` : ""}. Purchase lines still need the vendor cost per case.`,
+      );
       setPreview(null);
-      onAdded(r.lines, month);
+      onAdded(r.lines, r.removedIds, month);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not add the orders.");
+      setErr(e instanceof Error ? e.message : "Could not add the lines.");
     } finally {
       setBusy(false);
     }
   }
 
-  const pickedOrders = preview ? preview.orders.filter((o) => ticked.has(o.order_no)) : [];
-  const sumQty = pickedOrders.reduce((a, o) => a + o.qty, 0);
-  const sumTotal = pickedOrders.reduce((a, o) => a + o.total, 0);
-  const allQty = preview ? preview.orders.reduce((a, o) => a + o.qty, 0) : 0;
-  const allTotal = preview ? preview.orders.reduce((a, o) => a + o.total, 0) : 0;
-  const matches = !!preview && (preview.reportedCount === null || preview.reportedCount === preview.orders.length) && (preview.reportedTotal === null || Math.abs(preview.reportedTotal - allTotal) < 0.005);
+  const picked = preview ? preview.lines.filter((l) => ticked.has(l.key)) : [];
+  const sum = (xs: HbwOrdersPreview["lines"], f: (l: HbwOrdersPreview["lines"][number]) => number) => xs.reduce((a, l) => a + f(l), 0);
+  const purchases = picked.filter((l) => l.source === "PUR");
+  const growers = picked.filter((l) => l.source !== "PUR");
 
   return (
     <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
       <div>
         <div className="font-semibold text-gray-900">Upload the HBW orders report</div>
         <div className="text-xs text-gray-500">
-          The iSolve &quot;Orders summary&quot; PDF for Harvest Best West. Each order becomes a line on the HB → HBW sheet in the month you pick: order number, date, cases, and the price per case from the order total. Orders already on the sheet are skipped.
+          The iSolve &quot;Orders - Data&quot; PDF for Harvest Best West. Each line becomes a line on the HB → HBW sheet in the month you pick, with the order number, commodity, cases and price. Grower code 800 is a purchase (PUR); every other code is a grower. Lines already on the sheet are skipped.
         </div>
       </div>
       <input type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(e) => void read(e.target.files?.[0] ?? null)} className="text-sm" />
-      {busy && !preview && <div className="text-sm text-gray-500">Reading...</div>}
+      {busy && !preview && <div className="text-sm text-gray-500">Working...</div>}
       {err && <div className="text-sm text-red-600">{err}</div>}
       {done && <div className="text-sm text-green-700">{done}</div>}
       {preview && (
         <>
-          <div className={`text-xs ${matches ? "text-green-700" : "text-amber-700"}`}>
-            {matches
-              ? `Matches the report: ${preview.orders.length} orders, ${allQty.toLocaleString("en-US")} cases, ${fmtMoney(allTotal)}.`
-              : `Heads up: the report says ${preview.reportedCount ?? "?"} orders and ${preview.reportedTotal === null ? "?" : fmtMoney(preview.reportedTotal)}, but ${preview.orders.length} orders adding to ${fmtMoney(allTotal)} were read. Check the list.`}
+          <div className="text-xs text-gray-600">
+            {preview.lines.length} lines in the report: {preview.lines.filter((l) => l.source === "PUR").length} purchases, {preview.lines.filter((l) => l.source !== "PUR").length} growers. {sum(preview.lines, (l) => l.qty).toLocaleString("en-US")} cases, $
+            {fmtMoney(sum(preview.lines, (l) => l.amount))}.
           </div>
-          <div className="max-h-80 overflow-y-auto rounded border border-gray-200">
+          <div className="max-h-96 overflow-y-auto rounded border border-gray-200">
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-gray-50 text-left text-xs text-gray-500">
                 <tr>
                   <th className="px-2 py-1.5">
                     <input
                       type="checkbox"
-                      checked={preview.orders.filter((o) => !o.duplicate).every((o) => ticked.has(o.order_no))}
-                      onChange={(e) => setTicked(e.target.checked ? new Set(preview.orders.filter((o) => !o.duplicate).map((o) => o.order_no)) : new Set())}
+                      checked={preview.lines.filter((l) => !l.duplicate).every((l) => ticked.has(l.key))}
+                      onChange={(e) => setTicked(e.target.checked ? new Set(preview.lines.filter((l) => !l.duplicate).map((l) => l.key)) : new Set())}
                     />
                   </th>
                   <th className="px-2 py-1.5">Order #</th>
-                  <th className="px-2 py-1.5">Date</th>
+                  <th className="px-2 py-1.5">Ship date</th>
+                  <th className="px-2 py-1.5">Source</th>
+                  <th className="px-2 py-1.5">Commodity</th>
                   <th className="px-2 py-1.5 text-right">Cases</th>
-                  <th className="px-2 py-1.5 text-right">Total</th>
-                  <th className="px-2 py-1.5 text-right">Per case</th>
+                  <th className="px-2 py-1.5 text-right">Price</th>
+                  <th className="px-2 py-1.5 text-right">Amount</th>
                   <th className="px-2 py-1.5" />
                 </tr>
               </thead>
               <tbody>
-                {preview.orders.map((o) => (
-                  <tr key={o.order_no} className={`border-t border-gray-100 ${o.duplicate ? "text-gray-400" : "text-gray-900"}`}>
+                {preview.lines.map((l) => (
+                  <tr key={l.key} className={`border-t border-gray-100 ${l.duplicate ? "text-gray-400" : "text-gray-900"}`}>
                     <td className="px-2 py-1">
                       <input
                         type="checkbox"
-                        checked={ticked.has(o.order_no)}
-                        disabled={o.duplicate}
+                        checked={ticked.has(l.key)}
+                        disabled={l.duplicate}
                         onChange={(e) =>
                           setTicked((p) => {
                             const n = new Set(p);
-                            if (e.target.checked) n.add(o.order_no);
-                            else n.delete(o.order_no);
+                            if (e.target.checked) n.add(l.key);
+                            else n.delete(l.key);
                             return n;
                           })
                         }
                       />
                     </td>
-                    <td className="px-2 py-1">{o.order_no.replace(/^0+(?=\d)/, "")}</td>
-                    <td className="px-2 py-1">{fmtD(o.order_date)}</td>
-                    <td className="px-2 py-1 text-right">{o.qty.toLocaleString("en-US")}</td>
-                    <td className="px-2 py-1 text-right">{fmtMoney(o.total)}</td>
-                    <td className="px-2 py-1 text-right">{fmtMoney(Math.round((o.total / o.qty) * 100) / 100)}</td>
-                    <td className="px-2 py-1 text-xs">{o.duplicate ? "already on the sheet" : o.status === "Invoicing" ? "invoicing" : ""}</td>
+                    <td className="px-2 py-1">{l.order_no.replace(/^0+(?=\d)/, "")}</td>
+                    <td className="px-2 py-1">{fmtD(l.ship_date)}</td>
+                    <td className="px-2 py-1">
+                      <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${l.source === "PUR" ? "bg-amber-100 text-amber-800" : "bg-green-100 text-green-800"}`}>{l.source === "PUR" ? "Purchase" : `Grower ${l.grower}`}</span>
+                    </td>
+                    <td className="px-2 py-1">{l.commodity}</td>
+                    <td className="px-2 py-1 text-right">{l.qty.toLocaleString("en-US")}</td>
+                    <td className="px-2 py-1 text-right">{l.unit_price.toFixed(4).replace(/0{1,2}$/, "")}</td>
+                    <td className="px-2 py-1 text-right">{fmtMoney(l.amount)}</td>
+                    <td className="px-2 py-1 text-xs">{l.duplicate ? "already on the sheet" : ""}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {preview.earlierLines > 0 && (
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={removeEarlier} onChange={(e) => setRemoveEarlier(e.target.checked)} />
+              Remove the {preview.earlierLines} blank line{preview.earlierLines === 1 ? "" : "s"} the earlier Orders summary upload left for these orders
+            </label>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-sm text-gray-700">
               Add to the month
@@ -1108,8 +1135,8 @@ function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], month: string
                 ))}
               </select>
             </label>
-            <button disabled={busy || !month || pickedOrders.length === 0} className={`${btn} bg-green-700 text-white hover:bg-green-800 disabled:opacity-50`} onClick={() => void add()}>
-              {busy ? "Adding..." : `Add ${pickedOrders.length} line${pickedOrders.length === 1 ? "" : "s"} (${sumQty.toLocaleString("en-US")} cases, ${fmtMoney(sumTotal)})`}
+            <button disabled={busy || !month || picked.length === 0} className={`${btn} bg-green-700 text-white hover:bg-green-800 disabled:opacity-50`} onClick={() => void add()}>
+              {busy ? "Adding..." : `Add ${picked.length} line${picked.length === 1 ? "" : "s"} (${purchases.length} purchase, ${growers.length} grower - ${sum(picked, (l) => l.qty).toLocaleString("en-US")} cases, $${fmtMoney(sum(picked, (l) => l.amount))})`}
             </button>
           </div>
         </>
