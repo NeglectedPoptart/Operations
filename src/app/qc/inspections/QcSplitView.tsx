@@ -157,26 +157,38 @@ export default function QcSplitView({
     const sub = [first.lot?.trim(), first.po?.trim() ? `PO ${first.po.trim()}` : "", resultText(e.items) || "Waiting"].filter(Boolean).join(" · ");
     const sel = e.key === current?.key;
     rows.push(
-      <button
+      <div
         key={e.key}
         data-sel={sel}
+        role="button"
+        tabIndex={0}
         onClick={() => onSelect(e.key)}
-        className={`grid w-full grid-cols-[10px_1fr] items-center gap-2.5 border-b border-black/10 px-3 py-2 text-left dark:border-white/10 ${sel ? "bg-blue-50 dark:bg-blue-950/30" : "hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"}`}
+        onKeyDown={(ev) => {
+          if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) {
+            ev.preventDefault();
+            onSelect(e.key);
+          }
+        }}
+        className={`grid w-full cursor-pointer grid-cols-[10px_1fr_auto] items-center gap-2.5 border-b border-black/10 px-3 py-2 text-left dark:border-white/10 ${sel ? "bg-blue-50 dark:bg-blue-950/30" : "hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"}`}
       >
         <span className={`h-2 w-2 rounded-full ${worst ? DOT[worst] ?? "bg-black/20" : "bg-black/20 dark:bg-white/25"}`} />
         <span className="min-w-0">
-          <span className="flex items-center gap-1.5">
-            <span className="truncate text-[13px] font-medium">{title}</span>
-            {multi && <span className="shrink-0 rounded-full bg-black/10 px-1.5 text-[10px] font-medium dark:bg-white/15">{e.items.length}</span>}
+          <span className="block break-words text-[13px] font-medium leading-snug">
+            {title}
+            {multi && <span className="ml-1.5 rounded-full bg-black/10 px-1.5 align-middle text-[10px] font-medium dark:bg-white/15">{e.items.length}</span>}
           </span>
-          <span className="block truncate text-[11px] text-black/50 dark:text-white/50">{sub}</span>
+          <span className="block break-words text-[11px] text-black/50 dark:text-white/50">{sub}</span>
         </span>
-      </button>,
+        <span className="flex gap-3" onClick={(ev) => ev.stopPropagation()} onKeyDown={(ev) => ev.stopPropagation()}>
+          <RowCheck label="Chat" items={e.items} field="chat" onSave={onSave} />
+          <RowCheck label="Report" items={e.items} field="report" onSave={onSave} />
+        </span>
+      </div>,
     );
   }
 
   return (
-    <div className="grid overflow-hidden rounded-xl border border-black/10 bg-white text-black lg:grid-cols-[320px_minmax(0,1fr)] dark:border-white/10 dark:bg-transparent dark:text-white" onKeyDown={onKey}>
+    <div className="grid overflow-hidden rounded-xl border border-black/10 bg-white text-black lg:grid-cols-[480px_minmax(0,1fr)] dark:border-white/10 dark:bg-transparent dark:text-white" onKeyDown={onKey}>
       <div className="border-b border-black/10 lg:border-b-0 lg:border-r dark:border-white/10">
         <div className="flex gap-1 border-b border-black/10 px-3 py-2 text-xs dark:border-white/10">
           {(
@@ -204,6 +216,27 @@ export default function QcSplitView({
         )}
       </div>
     </div>
+  );
+}
+
+// Chat / Report tick on a list line: for a lot with several commodities it ticks (or unticks) them all, with a dash when only some are.
+function RowCheck({ label, items, field: f, onSave }: { label: string; items: QcInspection[]; field: "chat" | "report"; onSave: (id: string, patch: Partial<QcInspection>) => void }) {
+  const ticked = items.filter((i) => i[f]).length;
+  const all = ticked === items.length;
+  return (
+    <label className="flex cursor-pointer flex-col items-center gap-0.5 text-[10px] text-black/50 dark:text-white/50" title={items.length > 1 ? `${label} - every commodity on this lot` : label}>
+      {label}
+      <input
+        type="checkbox"
+        checked={all}
+        ref={(el) => {
+          if (el) el.indeterminate = ticked > 0 && !all;
+        }}
+        onChange={(e) => {
+          for (const i of items) if (i[f] !== e.target.checked) onSave(i.id, { [f]: e.target.checked });
+        }}
+      />
+    </label>
   );
 }
 
