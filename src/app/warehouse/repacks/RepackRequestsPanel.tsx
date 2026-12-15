@@ -15,7 +15,7 @@ import {
   type RepackTag,
 } from "@/lib/repackRequests";
 import type { RepackItem } from "@/lib/types";
-import { completeRepackRequest, deleteRepackRequest, updateRepackRequest } from "./actions";
+import { completeRepackRequest, confirmRepackRequest, deleteRepackRequest, updateRepackRequest } from "./actions";
 import NewRepackRequest from "./NewRepackRequest";
 
 const BADGE: Record<RepackRequestStatus, string> = {
@@ -58,14 +58,14 @@ export default function RepackRequestsPanel({ requests, supplyItems, warehouseEm
       {shown.length === 0 && <p className="py-3 text-sm text-black/50 dark:text-white/50">No open repack requests.</p>}
       <div className="space-y-1.5">
         {shown.map((r) => (
-          <RequestCard key={r.id} r={r} supplyItems={supplyItems} />
+          <RequestCard key={r.id} r={r} supplyItems={supplyItems} warehouseEmails={warehouseEmails} />
         ))}
       </div>
     </section>
   );
 }
 
-function RequestCard({ r, supplyItems }: { r: RepackRequest; supplyItems: RepackItem[] }) {
+function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; supplyItems: RepackItem[]; warehouseEmails: string }) {
   const router = useRouter();
   const confirm = useConfirm();
   const [open, setOpen] = useState(false);
@@ -76,6 +76,9 @@ function RequestCard({ r, supplyItems }: { r: RepackRequest; supplyItems: Repack
   const [price, setPrice] = useState<string>(r.price_per_case !== null ? String(r.price_per_case) : "");
   const [dirty, setDirty] = useState(false);
   const [naming, setNaming] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmTo, setConfirmTo] = useState(warehouseEmails);
+  const [confirmNotes, setConfirmNotes] = useState("");
   const [nameDraft, setNameDraft] = useState(r.name ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,6 +144,15 @@ function RequestCard({ r, supplyItems }: { r: RepackRequest; supplyItems: Repack
   }
 
   const label = r.name?.trim() || r.product;
+  // The warehouse has priced it (or a price was entered) and we haven't confirmed yet.
+  const canConfirm = isActive && (r.status === "priced" || r.status === "requested") && r.price_per_case !== null;
+
+  async function sendConfirmation() {
+    if (await run(confirmRepackRequest(r.id, { to: confirmTo, notes: confirmNotes }))) {
+      setConfirming(false);
+      setConfirmNotes("");
+    }
+  }
 
   return (
     <div className="rounded-md border border-black/10 dark:border-white/10">
@@ -393,6 +405,11 @@ function RequestCard({ r, supplyItems }: { r: RepackRequest; supplyItems: Repack
                 </option>
               ))}
             </select>
+            {canConfirm && (
+              <button disabled={busy} onClick={() => { setError(null); setConfirming(true); }} className="rounded-md bg-orange-500 px-3 py-1 text-xs font-medium text-white hover:bg-orange-600 disabled:opacity-50">
+                Confirm with the warehouse
+              </button>
+            )}
             {isActive && (
               <button disabled={busy} onClick={finish} className="rounded-md bg-green-600 px-3 py-1 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50">
                 Done - log it as a repack
@@ -406,6 +423,44 @@ function RequestCard({ r, supplyItems }: { r: RepackRequest; supplyItems: Repack
             >
               Delete
             </button>
+          </div>
+        </div>
+      )}
+
+      {confirming && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-16" onClick={() => !busy && setConfirming(false)}>
+          <div className="w-full max-w-lg space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold">Confirm repack REF {r.repack_no ?? "?"} with the warehouse</h3>
+            <label className="block text-xs text-black/60">
+              To
+              <input value={confirmTo} onChange={(e) => setConfirmTo(e.target.value)} className={`${field} mt-0.5 w-full`} placeholder="warehouse@example.com, another@example.com" />
+            </label>
+            <label className="block text-xs text-black/60">
+              Notes to add (optional)
+              <textarea value={confirmNotes} onChange={(e) => setConfirmNotes(e.target.value)} rows={3} className={`${field} mt-0.5 w-full`} placeholder="e.g. Please run it tomorrow morning and hold the pallets in cooler 2." />
+            </label>
+            <div className="rounded border border-black/10 bg-black/[0.03] p-2 text-xs leading-relaxed">
+              <div className="mb-1 font-semibold text-black/60">The email says:</div>
+              <div>Confirmed - please go ahead with this repack at the price below.</div>
+              <div className="mt-1">
+                REF {r.repack_no ?? "?"}
+                {r.order_no ? ` - Order ${r.order_no}` : ""} - {r.product}
+                {r.total_cases !== null ? ` - ${r.total_cases} cases IN` : ""}
+              </div>
+              <div className="font-semibold">
+                {money(r.price_per_case ?? 0)} per case{total !== null ? ` (${money(total)} total)` : ""}
+              </div>
+              {confirmNotes.trim() && <div className="mt-1 whitespace-pre-wrap">Notes: {confirmNotes.trim()}</div>}
+            </div>
+            {error && <p className="text-sm text-red-600">{error}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setConfirming(false)} disabled={busy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">
+                Cancel
+              </button>
+              <button disabled={busy || !confirmTo.trim()} onClick={sendConfirmation} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+                {busy ? "Sending..." : "Send confirmation"}
+              </button>
+            </div>
           </div>
         </div>
       )}

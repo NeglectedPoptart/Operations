@@ -3,10 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { todayISO } from "@/lib/dates";
 import { personName } from "@/lib/displayName";
-import { graphConfigured } from "@/lib/agents/graph";
+import { graphConfigured, sendEmail } from "@/lib/agents/graph";
 import { sendOrSchedule } from "@/lib/scheduledEmail";
-import { buildRepackEmail } from "@/lib/repackEmail";
-import { REPACK_EMAILS_KEY, sumQty, type RepackMaterial, type RepackTag } from "@/lib/repackRequests";
+import { buildRepackEmail, repackEmailSubject } from "@/lib/repackEmail";
+import { REPACK_EMAILS_KEY, repackRequestTotal, sumQty, type RepackMaterial, type RepackRequestStatus, type RepackTag, type RepackTimelineEvent } from "@/lib/repackRequests";
 import { createClient } from "@/lib/supabase/server";
 
 function revalidateAll() {
@@ -268,4 +268,79 @@ export async function completeRepackRequest(id: string): Promise<{ ok: true } | 
   if (updateError) return { error: updateError.message };
   revalidateAll();
   return { ok: true };
+}
+
+// ---- Confirm the warehouse's price from HOPS ---------------------------------------------------------
+
+const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// What the confirmation email says, shown as a preview and sent as written: it repeats the price and the total back to the warehouse
+// and adds any notes typed on the confirm window.
+async function confirmationText(r: { repack_no: string | null; order_no: string | null; name: string | null; product: string; total_cases: number | null; price_per_case: number | null }, notes: string, by: string): Promise<string> {
+  const total = repackRequestTotal(r);
+  return [
+    "Hi,",
+    "",
+    "Confirmed - please go ahead with this repack at the price below.",
+    "",
+    `Repack # (REF): ${r.repack_no ?? "?"}`,
+    ...(r.order_no ? [`Order: ${r.order_no}`] : []),
+    `Description: ${r.product}`,
+    ...(r.total_cases !== null ? [`Total cases IN: ${r.total_cases}`] : []),
+    `Price: ${r.price_per_case !== null ? usd(r.price_per_case) : "?"} per case${total !== null ? ` (${usd(total)} total)` : ""}`,
+    ...(notes.trim() ? ["", "Notes:", notes.trim()] : []),
+    "",
+    "Thank you,",
+    by,
+    "Harvest Best Inc.",
+  ].join("\n");
+}
+
+// "Confirm" on a priced request: emails the warehouse that we accept the price (repeating it, plus any notes), and marks the request confirmed.
+export async function confirmRepackRequest(id: string, input: { to: string; notes: string }): Promise<{ ok: true; sentTo: string[] } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  const to = [...new Set(input.to.split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  if (to.length === 0) return { error: "Add the warehouse's email address." };
+  const bad = to.find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  if (bad) return { error: `"${bad}" isn't a valid email address.` };
+  if (!graphConfigured()) return { error: "Email isn't set up on this server." };
+
+  const { data: r, error } = await supabase.from("repack_requests").select("*").eq("id", id).maybeSingle();
+  if (error || !r) return { error: error?.message ?? "That request isn't there any more." };
+  const status = r.status as RepackRequestStatus;
+  if (status === "completed" || status === "cancelled") return { error: "This request is already closed." };
+  if (r.price_per_case === null) return { error: "Enter the warehouse's price first (Save price), then confirm." };
+  if (!r.repack_no) return { error: "This request has no repack number (REF) - add it before confirming." };
+
+  const by = await personName(supabase, user);
+  const row = { repack_no: r.repack_no as string, order_no: (r.order_no as string | null) ?? null, name: (r.name as string | null) ?? null, product: (r.product as string) ?? "", total_cases: r.total_cases === null ? null : Number(r.total_cases), price_per_case: Number(r.price_per_case) };
+  const notes = input.notes.trim();
+  const text = await confirmationText(row, notes, by);
+  const total = repackRequestTotal(row);
+  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#111">${text
+    .split("\n")
+    .map((l) => (l === "" ? "<br>" : `<div>${escHtml(l)}</div>`))
+    .join("")}</div>`;
+  const movement = row.name?.trim() || row.product;
+  const subject = `Re: ${repackEmailSubject({ movement, repackNo: row.repack_no, orderNo: row.order_no })} - CONFIRMED`;
+  try {
+    await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject, body: text, html });
+  } catch (err) {
+    return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
+  }
+
+  const timeline: RepackTimelineEvent[] = [
+    ...(((r.timeline as RepackTimelineEvent[] | null) ?? []) as RepackTimelineEvent[]),
+    { at: new Date().toISOString(), kind: "confirmed", by, text: `${by} confirmed to ${to.join(", ")} at ${usd(row.price_per_case)} per case${total !== null ? ` (${usd(total)})` : ""}${notes ? ` - ${notes}` : ""}` },
+  ];
+  const { error: upError } = await supabase.from("repack_requests").update({ status: "confirmed", timeline }).eq("id", id);
+  if (upError) return { error: `The confirmation went out, but the request couldn't be marked confirmed: ${upError.message}` };
+  await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
+  revalidateAll();
+  return { ok: true, sentTo: to };
 }
