@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { QC_RESULTS, type QcInspection } from "@/lib/types";
 import GroupPanel from "./GroupPanel";
 import InspectionPanel from "./InspectionPanel";
+import QcSplitView from "./QcSplitView";
 import { addQcInspectionRow, deleteQcInspectionRow, resetInspectionColumnWidths, saveInspectionColumnWidths, updateQcInspectionRow } from "./actions";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
@@ -91,6 +92,24 @@ export default function QcInspectionsClient({
   const [filterResult, setFilterResult] = useState("");
   const [search, setSearch] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  // Split = a short list with the picked inspection beside it; Table = the original spreadsheet-style grid.
+  const [view, setView] = useState<"split" | "table">("split");
+  const [selected, setSelected] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem("qc-history-view") === "table") setView("table");
+    } catch {
+      // remembering the view is only a convenience
+    }
+  }, []);
+  function chooseView(v: "split" | "table") {
+    setView(v);
+    try {
+      window.localStorage.setItem("qc-history-view", v);
+    } catch {
+      // ignore
+    }
+  }
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   // Months that are open - the newest one to start with; the rest are folded away.
   const [openMonths, setOpenMonths] = useState<Set<string>>(() => {
@@ -280,6 +299,7 @@ export default function QcInspectionsClient({
       const nextPosition = items.length > 0 ? Math.max(...items.map((i) => i.position)) + 1 : 1;
       const row = await addQcInspectionRow(nextPosition);
       setItems((prev) => [...prev, row as QcInspection]);
+      setSelected((row as QcInspection).id);
     } finally {
       setAdding(false);
     }
@@ -288,6 +308,10 @@ export default function QcInspectionsClient({
   function handleFieldSave(id: string, patch: Partial<QcInspection>) {
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
     updateQcInspectionRow(id, patch).catch(() => {});
+  }
+
+  function markMailed(itemIds: string[]) {
+    setItems((prev) => prev.map((i) => (itemIds.includes(i.id) ? { ...i, mail: true } : i)));
   }
 
   async function handleDelete(id: string) {
@@ -443,7 +467,14 @@ export default function QcInspectionsClient({
             >
               + New Inspection
             </Link>
-            {canEditLayout && !editing && (
+            <div className="flex overflow-hidden rounded-md border border-black/20 text-sm font-medium dark:border-white/20">
+              {(["split", "table"] as const).map((v) => (
+                <button key={v} onClick={() => chooseView(v)} className={`px-3 py-1.5 ${view === v ? "bg-black text-white dark:bg-white dark:text-black" : "hover:bg-black/5 dark:hover:bg-white/10"}`}>
+                  {v === "split" ? "Split view" : "Table"}
+                </button>
+              ))}
+            </div>
+            {view === "table" && canEditLayout && !editing && (
               <button
                 onClick={startEditingLayout}
                 className="rounded-md border border-black/20 px-3 py-1.5 text-sm font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"
@@ -527,7 +558,21 @@ export default function QcInspectionsClient({
           )}
         </div>
 
-        {editing && (
+        {view === "split" && (
+          <QcSplitView
+            items={displayedItems}
+            selected={selected}
+            onSelect={setSelected}
+            openMonths={openMonths}
+            onToggleMonth={toggleMonth}
+            filtering={filtering}
+            onSave={handleFieldSave}
+            onDelete={handleDelete}
+            onMailed={markMailed}
+          />
+        )}
+
+        {view === "table" && editing && (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border-2 border-green-600 bg-green-50 p-3 text-sm dark:bg-green-950/20">
             <span className="font-medium">
               Editing the layout: drag the green edge of a column heading to make it wider or narrower (double-click an edge to reset that column).
@@ -544,6 +589,7 @@ export default function QcInspectionsClient({
           </div>
         )}
 
+        {view === "table" && (
         <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10">
           <table className="text-sm" style={{ tableLayout: "fixed", width: totalWidth }}>
             <colgroup>
@@ -722,6 +768,7 @@ export default function QcInspectionsClient({
             </tbody>
           </table>
         </div>
+        )}
       </div>
     </div>
   );
