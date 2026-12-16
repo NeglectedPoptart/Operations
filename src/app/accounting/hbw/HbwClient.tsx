@@ -134,7 +134,7 @@ type Col =
 
 const HB_COLS: Col[] = [
   { k: "edit", field: "order_ref", label: "HB Order #", kind: "text", width: "w-20" },
-  { k: "edit", field: "po_ref", label: "HB Inc PO #", kind: "text", width: "w-16" },
+  { k: "edit", field: "po_ref", label: "HB Inc PO #", kind: "text", width: "w-28" },
   { k: "edit", field: "so_ref", label: "HBW SO #", kind: "text", width: "w-20" },
   { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-16" },
   { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-14" },
@@ -163,7 +163,7 @@ const HB_COLS: Col[] = [
 
 const HBI_COLS: Col[] = [
   { k: "edit", field: "order_ref", label: "HBW SO #", kind: "text", width: "w-20" },
-  { k: "edit", field: "po_ref", label: "HB Inc PO #", kind: "text", width: "w-16" },
+  { k: "edit", field: "po_ref", label: "HB Inc PO #", kind: "text", width: "w-28" },
   { k: "edit", field: "so_ref", label: "HBI PO #", kind: "text", width: "w-20" },
   { k: "edit", field: "so2_ref", label: "HBI SO #", kind: "text", width: "w-20" },
   { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-16" },
