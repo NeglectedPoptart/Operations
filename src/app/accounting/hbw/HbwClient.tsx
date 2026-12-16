@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   calcHb,
@@ -20,6 +20,7 @@ import {
   deleteHbwLine,
   deleteHbwRate,
   addHbwOrders,
+  logHbwOpened,
   importHbwWorkbook,
   readHbwOrdersPdf,
   saveHbwRate,
@@ -189,6 +190,10 @@ const HBI_COLS: Col[] = [
 const LEAD = { hb: 4, hbi: 5 } as const; // columns before (and including) the date
 
 export default function HbwClient({ initialLines, initialRates }: { initialLines: HbwLine[]; initialRates: HbwRate[] }) {
+  // Recorded in the Activity Log (SubManagement) - once per visit.
+  useEffect(() => {
+    logHbwOpened().catch(() => {});
+  }, []);
   const router = useRouter();
   const [lines, setLines] = useState(initialLines);
   const [rates, setRates] = useState(initialRates);

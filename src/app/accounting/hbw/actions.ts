@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { logActivity } from "@/lib/auditLog";
 import type { HbwLedger } from "@/lib/hbw";
 import { parseHbwWorkbook, type ParsedHbwLine } from "@/lib/hbwImport";
 import { hbwCommodityName, parseHbwOrdersPages, type PdfTextItem } from "@/lib/hbwOrdersPdf";
@@ -40,6 +41,23 @@ export interface HbwLinePatch {
   notes?: string | null;
 }
 
+// ---- activity log (SubManagement > Activity Log, same as AR) ---------------------------------------------------
+
+const FIELD_LABEL: Record<string, string> = {
+  status: "status", order_ref: "order #", po_ref: "HB Inc PO #", so_ref: "SO #", so2_ref: "HBI SO #", sale_date: "date", cases: "cases", commodity: "commodity",
+  rate_group: "fees from", source: "source", price: "price", customs: "customs", qc: "QC", admin: "admin", in_out: "in & out", temp_recorder: "temp recorder",
+  other_expenses: "other expenses", unit_price: "unit price", product_cost: "vendor cost", freight_cost: "freight", warehouse_cost: "warehouse",
+  additional_charges: "additional charges", cooling_carton: "cooling carton", notes: "notes",
+};
+const show = (v: unknown) => (v === null || v === undefined || v === "" ? "(blank)" : String(v));
+const same = (a: unknown, b: unknown) => (a === null || a === undefined || a === "" ? null : String(a)) === (b === null || b === undefined || b === "" ? null : String(b));
+const lineLabel = (r: Record<string, unknown> | null | undefined) =>
+  r ? `${r.ledger === "hbi" ? "HBW → HBI" : "HB → HBW"} order ${show(r.order_ref)}${r.commodity ? ` (${r.commodity})` : ""}` : "a line";
+
+export async function logHbwOpened() {
+  await logActivity("hbw_open", "Opened Accounting > HBW");
+}
+
 export async function addHbwLine(ledger: HbwLedger, fields: HbwLinePatch) {
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -48,21 +66,32 @@ export async function addHbwLine(ledger: HbwLedger, fields: HbwLinePatch) {
     .select()
     .single();
   if (error) fail(error.message);
+  await logActivity("hbw_change", `Added a line: ${lineLabel(data as Record<string, unknown>)}, ${show((data as Record<string, unknown>).cases)} cases`, { line_id: (data as { id: string }).id, ledger });
   revalidatePath("/accounting/hbw");
   return data;
 }
 
 export async function updateHbwLine(id: string, patch: HbwLinePatch) {
   const supabase = await createClient();
+  const { data: before } = await supabase.from("hbw_lines").select("*").eq("id", id).maybeSingle();
   const { error } = await supabase.from("hbw_lines").update(patch).eq("id", id);
   if (error) fail(error.message);
+  const b = (before ?? null) as Record<string, unknown> | null;
+  const changes = Object.entries(patch)
+    .filter(([k, v]) => !same(b?.[k], v))
+    .map(([k, v]) => ({ field: k, from: b?.[k] ?? null, to: v ?? null }));
+  if (changes.length > 0) {
+    await logActivity("hbw_change", `${lineLabel(b)}: ${changes.map((x) => `${FIELD_LABEL[x.field] ?? x.field} ${show(x.from)} -> ${show(x.to)}`).join("; ")}`, { line_id: id, changes });
+  }
   revalidatePath("/accounting/hbw");
 }
 
 export async function deleteHbwLine(id: string) {
   const supabase = await createClient();
+  const { data: before } = await supabase.from("hbw_lines").select("*").eq("id", id).maybeSingle();
   const { error } = await supabase.from("hbw_lines").delete().eq("id", id);
   if (error) fail(error.message);
+  await logActivity("hbw_change", `Deleted ${lineLabel(before as Record<string, unknown> | null)}`, { line_id: id });
   revalidatePath("/accounting/hbw");
 }
 
@@ -70,8 +99,14 @@ export async function deleteHbwLine(id: string) {
 
 export async function saveHbwRate(id: string, patch: { name?: string; customs?: number; qc?: number; admin?: number; in_out?: number }) {
   const supabase = await createClient();
+  const { data: before } = await supabase.from("hbw_rates").select("*").eq("id", id).maybeSingle();
   const { error } = await supabase.from("hbw_rates").update(patch).eq("id", id);
   if (error) fail(error.message);
+  const b = (before ?? null) as Record<string, unknown> | null;
+  const changes = Object.entries(patch)
+    .filter(([k, v]) => String(b?.[k] ?? "") !== String(v ?? ""))
+    .map(([k, v]) => `${k === "in_out" ? "in & out" : k} ${show(b?.[k])} -> ${show(v)}`);
+  if (changes.length > 0) await logActivity("hbw_change", `Fee rate ${show(b?.name)}: ${changes.join("; ")}`, { rate_id: id });
   revalidatePath("/accounting/hbw");
 }
 
@@ -83,13 +118,16 @@ export async function addHbwRate(name: string) {
   const position = ((last?.[0] as { position?: number } | undefined)?.position ?? 0) + 1;
   const { error } = await supabase.from("hbw_rates").insert({ name: trimmed, position });
   if (error) fail(error.message);
+  await logActivity("hbw_change", `Added fee rate ${trimmed}`);
   revalidatePath("/accounting/hbw");
 }
 
 export async function deleteHbwRate(id: string) {
   const supabase = await createClient();
+  const { data: gone } = await supabase.from("hbw_rates").select("name").eq("id", id).maybeSingle();
   const { error } = await supabase.from("hbw_rates").delete().eq("id", id);
   if (error) fail(error.message);
+  await logActivity("hbw_change", `Deleted fee rate ${show((gone as { name?: string } | null)?.name)}`);
   revalidatePath("/accounting/hbw");
 }
 
@@ -149,6 +187,7 @@ export async function importHbwWorkbook(formData: FormData): Promise<HbwImportRe
     const { error } = await supabase.from("hbw_lines").insert(fresh.slice(i, i + 200));
     if (error) fail(error.message);
   }
+  await logActivity("hbw_upload", `Imported the HB-HBW workbook (${sheets.join(", ")}): ${fresh.length} lines added, ${skipped} already there`, { inserted: fresh.length, skipped, sheets });
   revalidatePath("/accounting/hbw");
   return { inserted: fresh.length, skipped, notes: parsed.notes };
 }
@@ -352,6 +391,11 @@ export async function addHbwOrders(input: {
       lines.push(out as unknown as HbwLine);
     }
   }
+  await logActivity(
+    "hbw_upload",
+    `Uploaded the HBW orders report for ${input.month}: ${rows.length} lines added${skipped ? `, ${skipped} already on the sheet` : ""}${poFilled ? `, HB Inc PO # filled in on ${poFilled} existing lines` : ""}${removedIds.length ? `, ${removedIds.length} blank lines from the earlier upload removed` : ""}`,
+    { month: input.month, added: rows.length, skipped, poFilled, removed: removedIds.length },
+  );
   revalidatePath("/accounting/hbw");
   return { inserted: rows.length, skipped, lines, removedIds, poFilled };
 }

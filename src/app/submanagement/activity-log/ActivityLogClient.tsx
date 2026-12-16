@@ -13,6 +13,9 @@ const EVENT_BADGE: Record<AuditEventType, string> = {
   ar_open: "bg-gray-200 text-gray-800 dark:bg-white/10 dark:text-white/80",
   ar_upload: "bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300",
   ar_change: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
+  hbw_open: "bg-gray-200 text-gray-800 dark:bg-white/10 dark:text-white/80",
+  hbw_upload: "bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300",
+  hbw_change: "bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300",
 };
 
 function handleOf(email: string): string {
@@ -68,6 +71,10 @@ export default function ActivityLogClient({
         lastUpload: latest("ar_upload"),
         lastChange: latest("ar_change"),
         changesThisWeek: mine.filter((r) => r.event_type === "ar_change" && new Date(r.created_at).getTime() >= weekAgo).length,
+        lastHbwOpen: latest("hbw_open"),
+        lastHbwUpload: latest("hbw_upload"),
+        lastHbwChange: latest("hbw_change"),
+        hbwChangesThisWeek: mine.filter((r) => r.event_type === "hbw_change" && new Date(r.created_at).getTime() >= weekAgo).length,
       };
     });
   }, [rows, nowMs, timezoneByEmail]);
@@ -82,7 +89,7 @@ export default function ActivityLogClient({
       <div>
         <h1 className="text-2xl font-bold">Activity Log</h1>
         <p className="text-sm text-black/60 dark:text-white/60">
-          Logins, Accounts Receivable opens, AR report uploads, and AR edits for the people below. Records actions only
+          Logins, Accounts Receivable opens, AR report uploads and AR edits, plus HBW opens, uploads and edits, for the people below. Records actions only
           - not keystrokes.
         </p>
       </div>
@@ -98,6 +105,10 @@ export default function ActivityLogClient({
               <th className="px-2 py-2">Last AR Upload</th>
               <th className="px-2 py-2">Last AR Change</th>
               <th className="px-2 py-2 text-right">Changes (7 days)</th>
+              <th className="px-2 py-2">Last Opened HBW</th>
+              <th className="px-2 py-2">Last HBW Upload</th>
+              <th className="px-2 py-2">Last HBW Change</th>
+              <th className="px-2 py-2 text-right">HBW Changes (7 days)</th>
             </tr>
           </thead>
           <tbody>
@@ -117,6 +128,16 @@ export default function ActivityLogClient({
                   <When ts={s.lastChange} theirZone={s.zone} />
                 </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{s.changesThisWeek}</td>
+                <td className="px-2 py-1.5">
+                  <When ts={s.lastHbwOpen} theirZone={s.zone} />
+                </td>
+                <td className="px-2 py-1.5">
+                  <When ts={s.lastHbwUpload} theirZone={s.zone} />
+                </td>
+                <td className="px-2 py-1.5">
+                  <When ts={s.lastHbwChange} theirZone={s.zone} />
+                </td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{s.hbwChangesThisWeek}</td>
               </tr>
             ))}
           </tbody>
