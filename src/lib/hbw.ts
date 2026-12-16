@@ -98,7 +98,7 @@ export interface HbCalc {
   invoiceTotal: number;
 }
 
-export function calcHb(l: Pick<HbwLine, "cases" | "price" | "product_cost" | "source" | "customs" | "qc" | "admin" | "in_out" | "temp_recorder" | "other_expenses">): HbCalc {
+export function calcHb(l: Pick<HbwLine, "cases" | "price" | "product_cost" | "source" | "customs" | "qc" | "admin" | "in_out" | "temp_recorder" | "other_expenses" | "freight_cost" | "warehouse_cost">): HbCalc {
   const cases = n(l.cases);
   const price = n(l.price);
   const totalSale = price * cases;
@@ -108,7 +108,7 @@ export function calcHb(l: Pick<HbwLine, "cases" | "price" | "product_cost" | "so
   const grossProfit = (price - productCostPerCase) * cases;
   const hbCost = isGrower(l.source)
     ? cases * HBW_TERMS.growerPerCase + n(l.customs) + n(l.qc) + n(l.admin) + n(l.in_out)
-    : n(l.admin) + n(l.in_out) + n(l.customs) + n(l.qc); // a purchase-order (PUR) line: Admin and In & Out, and Customs / QC when entered (blank = N/A)
+    : n(l.admin) + n(l.in_out) + n(l.customs) + n(l.qc) + n(l.freight_cost) + n(l.warehouse_cost); // a purchase-order (PUR) line: Admin and In & Out, plus Customs / QC / Freight / Warehouse when entered (blank = N/A)
   const net = grossProfit - hbCost;
   const hbNet = net * HBW_TERMS.smallShare;
   const hbwNet = net * HBW_TERMS.bigShare;
@@ -128,11 +128,12 @@ export interface HbiCalc {
   total: number;
 }
 
-export function calcHbi(l: Pick<HbwLine, "cases" | "price" | "unit_price" | "source" | "additional_charges">): HbiCalc {
+export function calcHbi(l: Pick<HbwLine, "cases" | "price" | "unit_price" | "source" | "additional_charges" | "freight_cost" | "warehouse_cost">): HbiCalc {
   const cases = n(l.cases);
   const totalSale = n(l.price) * cases;
   const acquisition = n(l.unit_price) * cases;
-  const hbwCost = cases * (isGrower(l.source) ? HBW_TERMS.growerPerCase : HBW_TERMS.otherPerCase) + acquisition;
+  // PUR lines also carry their freight and warehouse cost (blank = 0); grower lines have neither.
+  const hbwCost = cases * (isGrower(l.source) ? HBW_TERMS.growerPerCase : HBW_TERMS.otherPerCase) + acquisition + (isGrower(l.source) ? 0 : n(l.freight_cost) + n(l.warehouse_cost));
   const net = totalSale - hbwCost;
   const hbwProfit = net * HBW_TERMS.smallShare;
   const hbiProfit = net * HBW_TERMS.bigShare;
