@@ -13,6 +13,7 @@ import {
   parseJearPastedTable,
   parseJearStatementCsv,
   parsePgtransPastedTable,
+  SCOTLYNN_TABLE,
   splitCsvLine,
 } from "@/lib/carrierStatementParse";
 import { mergeInvoices } from "@/lib/invoiceImport";
@@ -45,7 +46,7 @@ const STATEMENT_REQUEST_SUBJECT = /statement request\s*-/i;
 const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "FREIGHTUP", "PGTRANS", "RAPIDO", "ROCA", "RWB"]);
 // A scanned proof-of-delivery file sent along with an invoice ("POD_Invoice_AF271B.pdf"): no text to read, not a statement.
 const POD_FILE = /(^|[^a-z])pod([^a-z]|$)|camscanner/i;
-const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Freightup (statements and invoices), Griffith, Jear, Jerue, PGTrans (statements and invoices), Primary Freight, Profreight, Rapido y Furioso (statements and invoices), Ro-Ca (invoices, typed or scanned), RWB and Vita Transport";
+const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Freightup (statements and invoices), Griffith, Jear, Jerue, PGTrans (statements and invoices), Primary Freight, Profreight, Rapido y Furioso (statements and invoices), Ro-Ca (invoices, typed or scanned), RWB, Scotlynn (the table in their email) and Vita Transport";
 
 // ---- reading the files -----------------------------------------------------------------------------
 
@@ -172,6 +173,9 @@ function applyParser(carrier: string, source: Source): ParseResult | null {
     if (source.kind === "sheet") result = parsePgtransPastedTable(source.tsv);
     else if (source.kind === "body") result = parsePgtransPastedTable(trimToTable(source.text));
     else if (source.kind === "pdf") result = parser(source.text);
+  } else if (carrier === "SCOTLYNN") {
+    // Scotlynn's statement is the table in the email - its attachments are only banking details.
+    if (source.kind === "body") result = parser(source.text);
   } else if (PDF_CARRIERS.has(carrier)) {
     if (source.kind === "pdf") result = parser(source.text);
   }
@@ -267,7 +271,9 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
   const files = msg.hasAttachments ? await listStatementAttachments(msg.id).catch(() => []) : [];
   // A carrier's name alone (in the subject, say "...Jerue#20371724") doesn't make it a statement: it also needs a
   // statement file with it, statement words in the subject, or Jear's table pasted in the body.
-  const looksLike = STATEMENT_WORDS.test(msg.subject) || /\bJEAR PO\b/i.test(body) || (named.length > 0 && files.length > 0);
+  // Scotlynn's "Welcome back" email carries its statement as an Order / Reference / Bill date / Amount / Age table.
+  const scotlynnEmail = SCOTLYNN_TABLE.test(body);
+  const looksLike = STATEMENT_WORDS.test(msg.subject) || /\bJEAR PO\b/i.test(body) || scotlynnEmail || (named.length > 0 && files.length > 0);
   const fileHints = files.some((f) => hintsIn(f.fileName).length > 0 || STATEMENT_WORDS.test(f.fileName));
   // Not obviously a statement, but it says "invoice" and has a file: it might be a carrier's invoice. That is only
   // acted on if a file turns out to be one a parser reads - anything else is left for the other readers, silently.
@@ -293,6 +299,7 @@ export async function handleStatementEmail(db: SupabaseClient, msg: InboxMessage
   for (const source of sources) {
     const isBody = source.kind === "body";
     if (!isBody && POD_FILE.test(source.label)) continue;
+    if (!isBody && scotlynnEmail) continue; // the bank letter and other attachments aren't statements
     if (source.quiet) continue;
     if (source.error) {
       outcomes.push({ label: source.label, error: source.error, scanFailed: source.scanFailed });

@@ -324,6 +324,26 @@ export function parseJearPastedTable(raw: string): ParseResult {
 // unrecognized. There's no Customer PO column at all in this format.
 const PGTRANS_COL = { date: 0, invoiceNo: 2, amount: 5 } as const;
 
+// Scotlynn's statement of account, a small table in the body of their "Welcome back" / statement email:
+//   Order | Reference | Bill date | Amount | Age
+// Order is Scotlynn's own number (the invoice), Reference is our order / PO. The email text has each cell on its own line, so the whole
+// thing is read as one run of text after the header.
+export const SCOTLYNN_TABLE = /Order\s+Reference\s+Bill\s+date\s+Amount\s+Age/i;
+
+export function parseScotlynnStatementText(raw: string): ParseResult {
+  const flat = raw.replace(/\r/g, "").replace(/[\t\n]+/g, " ").replace(/\s+/g, " ");
+  const head = flat.match(SCOTLYNN_TABLE);
+  if (!head || head.index === undefined) return { rows: [], error: "Couldn't find Scotlynn's statement table (Order / Reference / Bill date / Amount / Age)." };
+  let after = flat.slice(head.index + head[0].length);
+  const end = after.search(/Accepted Payment|Remittance\s*&|Thank you/i);
+  if (end > 0) after = after.slice(0, end);
+  const rows: ParsedInvoiceRow[] = [];
+  for (const m of after.matchAll(/(\d{5,})\s+(.+?)\s+(\d{1,2}\/\d{1,2}\/\d{4})\s+\$?\s*(-?[\d,]+\.\d{2})\s+(\d+)(?=\s|$)/g)) {
+    rows.push({ invoice_no: m[1], invoice_date: parseUsDateToIso(m[3]), customer_po: m[2].trim(), amount: parseMoney(m[4]) });
+  }
+  return rows.length > 0 ? { rows } : { rows: [], error: "No invoice rows found in Scotlynn's table." };
+}
+
 export function parsePgtransPastedTable(raw: string): ParseResult {
   const lines = raw
     .split(/\r?\n/)
@@ -772,6 +792,8 @@ export const CARRIER_PARSERS = new Map<string, StatementParser>([
   ["U&P", parseUpPdfText],
   // Matched to the broker whose name starts with "RWB" (its full name is "RWB Trucking, LLC./Wintrust Bank").
   ["RWB", parseFreightBillingPdfText],
+  // Scotlynn: the statement is the table in the email itself.
+  ["SCOTLYNN", parseScotlynnStatementText],
   // Primary Freight, LLC (a different carrier from Freightup Logistics Inc).
   ["PRIMARY FREIGHT", parseFreightBillingPdfText],
   ["VITA", parseVitaStatementPdfText],
@@ -798,6 +820,7 @@ export const CARRIER_NAME_HINTS: [string, RegExp][] = [
   ["PRIMARY FREIGHT", /primary[\s_-]?freight/i],
   ["PROFREIGHT", /pro[\s_-]?freight/i],
   ["RAPIDO", /rapido/i],
+  ["SCOTLYNN", /scotlynn/i],
   ["ROCA", ROCA_NAME],
   ["RWB", /RWB\s+Trucking|(?<![A-Za-z])RWB(?![A-Za-z])/i],
   // "U & P Transport LLC" - the factoring report spells it with spaces around the ampersand.
@@ -813,6 +836,7 @@ const BROKER_NAME_ALIASES: [string, RegExp][] = [
   ["AMP", /^a\.?\s?m\.?\s?p\.?(?![a-z])/i],
   ["RAPIDO", /^rapido/i],
   ["ROCA", /^ro[\s._-]?ca(?![a-z])/i],
+  ["SCOTLYNN", /^scotlynn/i],
   ["PRIMARY FREIGHT", /^primary/i],
   ["PGTRANS", /^(?:premier[\s_-]?global|pgt(?![a-z]))/i],
   ["U&P", /^u\s?(?:&|and)\s?p(?![a-z])/i],
