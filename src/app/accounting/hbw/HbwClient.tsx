@@ -65,9 +65,12 @@ function EditCell({
   list,
   alert,
   lead,
+  blank,
 }: {
   alert?: boolean;
   lead?: React.ReactNode;
+  // Shown (grey) when the cell is empty, e.g. "N/A" for a charge that doesn't apply.
+  blank?: string;
   value: string | number | null;
   kind: "text" | "num" | "date";
   onSave: (v: string | number | null) => void;
@@ -83,7 +86,7 @@ function EditCell({
       inputMode={kind === "num" ? "decimal" : undefined}
       list={list}
       title={kind === "text" ? shown : undefined}
-      placeholder={alert ? "COST" : kind === "date" ? "m/d/yy" : undefined}
+      placeholder={alert ? "COST" : (blank ?? (kind === "date" ? "m/d/yy" : undefined))}
       className={
         alert
           ? "w-16 rounded border border-red-600 bg-red-50 px-1 py-0 text-right text-[13px] font-bold leading-6 tabular-nums text-red-700 placeholder:text-[10px] placeholder:font-bold placeholder:text-red-500"
@@ -131,7 +134,7 @@ type Col =
 
 const HB_COLS: Col[] = [
   { k: "edit", field: "order_ref", label: "HB Order #", kind: "text", width: "w-20" },
-  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-16" },
+  { k: "edit", field: "po_ref", label: "HB Inc PO #", kind: "text", width: "w-16" },
   { k: "edit", field: "so_ref", label: "HBW SO #", kind: "text", width: "w-20" },
   { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-16" },
   { k: "edit", field: "cases", label: "Cases", kind: "num", width: "w-14" },
@@ -160,7 +163,7 @@ const HB_COLS: Col[] = [
 
 const HBI_COLS: Col[] = [
   { k: "edit", field: "order_ref", label: "HBW SO #", kind: "text", width: "w-20" },
-  { k: "edit", field: "po_ref", label: "HBW PO #", kind: "text", width: "w-16" },
+  { k: "edit", field: "po_ref", label: "HB Inc PO #", kind: "text", width: "w-16" },
   { k: "edit", field: "so_ref", label: "HBI PO #", kind: "text", width: "w-20" },
   { k: "edit", field: "so2_ref", label: "HBI SO #", kind: "text", width: "w-20" },
   { k: "edit", field: "sale_date", label: "Date", kind: "date", width: "w-16" },
@@ -313,7 +316,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
         if (c.field === "rate_group") return l.rate_group ?? "";
         return l.cooling_carton === null ? "" : l.cooling_carton ? "Yes" : "No";
       }
-      if (ledger === "hb" && l.source === "PUR" && (c.field === "customs" || c.field === "qc")) return "n/a";
+      if (ledger === "hb" && l.source === "PUR" && (c.field === "customs" || c.field === "qc") && (l[c.field as "customs" | "qc"] ?? null) === null) return "n/a";
       if ((c.field === "freight_cost" || c.field === "warehouse_cost") && l.source !== "PUR") return "n/a";
       const v = l[c.field as keyof HbwLine] as string | number | null;
       if (c.kind === "date") return fmtD(v as string | null);
@@ -425,14 +428,8 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
       );
     }
     const value = l[c.field as keyof HbwLine] as string | number | null;
-    // A purchase-order (PUR) line pays no Customs / QC - only Admin and In & Out.
-    if (ledger === "hb" && l.source === "PUR" && (c.field === "customs" || c.field === "qc")) {
-      return (
-        <td key={i} className="bg-gray-100 px-1 py-0 text-right text-[10px] text-gray-400">
-          n/a
-        </td>
-      );
-    }
+    // A purchase-order (PUR) line: Customs / QC default to N/A (blank) but can be entered.
+    const purCharge = ledger === "hb" && l.source === "PUR" && (c.field === "customs" || c.field === "qc");
     if ((c.field === "freight_cost" || c.field === "warehouse_cost") && l.source !== "PUR") {
       return (
         <td key={i} className="bg-gray-100 px-1 py-0 text-right text-[10px] text-gray-400">
@@ -460,6 +457,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
           lead={lead}
           alert={alert}
           value={value}
+          blank={purCharge ? "N/A" : undefined}
           kind={c.kind}
           width={c.width}
           list={c.list}
@@ -812,7 +810,7 @@ function AddLinePanel({
       <div className="font-semibold text-gray-900">Add a line - {ledger === "hb" ? "HB → HBW" : "HBW → HBI"}</div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
         {field("order", ledger === "hb" ? "HB Order #" : "HBW SO #")}
-        {field("po", "HBW PO #")}
+        {field("po", "HB Inc PO #")}
         {ledger === "hb" ? field("so", "HBW SO #") : field("so", "HBI PO #")}
         {ledger === "hbi" && field("so2", "HBI SO #")}
         {field("date", "Date", { type: "date" })}

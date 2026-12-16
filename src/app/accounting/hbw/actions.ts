@@ -255,6 +255,21 @@ const NUMERIC = ["cases", "price", "customs", "qc", "admin", "in_out", "temp_rec
 // Adds the ticked lines to the HB -> HBW sheet in the chosen month ("YYYY-MM"). Grower code 800 is a purchase (PUR); every other
 // code is a grower. The commodity, price and cases come from the report, the fees from the commodity's rate. A purchase line still
 // needs the vendor's cost per case filled in on the sheet.
+// The next PO numbers for the HB Inc PO # column: carries on from the highest plain number already in that column.
+async function nextPoNumbers(supabase: Awaited<ReturnType<typeof createClient>>, count: number): Promise<string[]> {
+  let max = 0;
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from("hbw_lines").select("po_ref").not("po_ref", "is", null).range(from, from + 999);
+    if (error) fail(error.message);
+    for (const r of (data ?? []) as { po_ref: string | null }[]) {
+      const t = (r.po_ref ?? "").trim();
+      if (/^\d{1,7}$/.test(t)) max = Math.max(max, Number(t));
+    }
+    if (!data || data.length < 1000) break;
+  }
+  return Array.from({ length: count }, (_, i) => String(max + 1 + i));
+}
+
 export async function addHbwOrders(input: {
   month: string;
   removeEarlier: boolean;
@@ -309,6 +324,12 @@ export async function addHbwOrders(input: {
       imported_from: "iSolve Orders - Data",
     });
   }
+
+  // Every line added from the report gets its own HB Inc PO #.
+  const pos = await nextPoNumbers(supabase, rows.length);
+  rows.forEach((r, i) => {
+    r.po_ref = pos[i];
+  });
 
   const removedIds: string[] = [];
   if (input.removeEarlier) {
