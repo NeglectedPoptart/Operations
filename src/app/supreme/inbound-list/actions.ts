@@ -35,11 +35,11 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
 
   const { data: old, error: oldError } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_inbound_rows/.test(oldError.message) ? SETUP : oldError.message };
-  const carried = new Map<string, { mark: string; note: string | null; ot: boolean }[]>();
-  for (const o of (old ?? []) as { whse: string | null; type: string | null; document: string | null; truck_ref: string | null; mark: string; note: string | null; ot_required?: boolean }[]) {
-    if (o.mark === "none" && !o.note && !o.ot_required) continue;
+  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; truck: number | null }[]>();
+  for (const o of (old ?? []) as { whse: string | null; type: string | null; document: string | null; truck_ref: string | null; mark: string; note: string | null; ot_required?: boolean; truck_group?: number | null }[]) {
+    if (o.mark === "none" && !o.note && !o.ot_required && !o.truck_group) continue;
     const k = keyOf(o);
-    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required }]);
+    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, truck: o.truck_group ?? null }]);
   }
 
   const by = await personName(supabase, user);
@@ -47,7 +47,7 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
   const rows = read.rows.map((cells, position) => {
     const carry = carried.get(keyOf(cells))?.shift();
     if (carry) kept++;
-    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ...(carry?.ot ? { ot_required: true } : {}) };
+    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ...(carry?.ot ? { ot_required: true } : {}), ...(carry?.truck ? { truck_group: carry.truck } : {}) };
     for (const c of DAILY_INBOUND_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
     return row;
   });
@@ -77,6 +77,23 @@ export async function setInboundOt(id: string, ot: boolean): Promise<{ ok: true 
   return error ? { error: /ot_required/.test(error.message) ? "Run migration 224 first (OT required)." : error.message } : { ok: true };
 }
 
+// Puts the chosen lines on one truck (they share a number), or - with group false - takes them off their truck. Billing is per truck.
+export async function setInboundTruck(listDate: string, ids: string[], group: boolean): Promise<{ ok: true; truck: number | null } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  if (ids.length === 0) return { error: "Tick the lines first." };
+  let truck: number | null = null;
+  if (group) {
+    if (ids.length < 2) return { error: "Tick at least two lines that came on the same truck." };
+    const { data, error: maxError } = await supabase.from("daily_inbound_rows").select("truck_group").eq("list_date", listDate).not("truck_group", "is", null).order("truck_group", { ascending: false }).limit(1);
+    if (maxError) return { error: /truck_group/.test(maxError.message) ? "Run migration 225 first (same-truck lines)." : maxError.message };
+    truck = ((data?.[0] as { truck_group?: number } | undefined)?.truck_group ?? 0) + 1;
+  }
+  const { error } = await supabase.from("daily_inbound_rows").update({ truck_group: truck }).in("id", ids);
+  if (error) return { error: /truck_group/.test(error.message) ? "Run migration 225 first (same-truck lines)." : error.message };
+  return { ok: true, truck };
+}
+
 export async function setInboundNote(id: string, note: string): Promise<{ ok: true } | { error: string }> {
   const { supabase, user } = await supreme();
   if (!user) return { error: "Only the Supreme account can use this page." };
@@ -99,6 +116,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const dayName = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 
 interface OtRow {
+  id?: string;
   whse: string | null;
   type: string | null;
   document: string | null;
@@ -112,19 +130,66 @@ interface OtRow {
   qty: string | null;
   pallets: string | null;
   note: string | null;
+  truck_group?: number | null;
 }
 
-function otLine(r: OtRow): string {
-  return [r.type && r.document ? `${r.type} ${r.document}` : r.document || r.type, r.name, r.from_place && `from ${r.from_place}`, r.truck_ref && `Truck/Ref ${r.truck_ref}`, r.qty && `${r.qty} cases`, r.pallets && `${r.pallets} pallets`, r.whse && r.whse !== "01" ? `Whse ${r.whse}` : null, r.note && `Note: ${r.note}`]
-    .filter(Boolean)
-    .join(" - ");
+const docOf = (r: OtRow) => (/^po$/i.test((r.type ?? "").trim()) ? `PO${r.document ?? ""}` : [r.type, r.document].filter(Boolean).join(" "));
+const uniq = (xs: (string | null | undefined)[]) => [...new Set(xs.map((x) => (x ?? "").trim()).filter(Boolean))];
+const numOf = (s: string | null) => (s && /^[\d,]*\.?\d+$/.test(s.trim()) ? Number(s.replace(/,/g, "")) : null);
+const sumOf = (rows: OtRow[], f: (r: OtRow) => string | null, digits: number): string => {
+  const nums = rows.map((r) => numOf(f(r)));
+  if (nums.length === 0 || nums.some((n) => n === null)) return uniq(rows.map(f)).join(" + ");
+  return (nums as number[]).reduce((a, b) => a + b, 0).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+};
+
+// Lines that came on the same truck are one entry - billing is per truck.
+interface OtTruck {
+  docs: string;
+  truckRef: string;
+  names: string;
+  from: string;
+  qty: string;
+  pallets: string;
+  status: string;
+  note: string;
+  loads: number;
+}
+function otTrucks(rows: OtRow[]): OtTruck[] {
+  const groups: OtRow[][] = [];
+  const byTruck = new Map<number, OtRow[]>();
+  for (const r of rows) {
+    if (r.truck_group) {
+      const g = byTruck.get(r.truck_group);
+      if (g) g.push(r);
+      else {
+        const n = [r];
+        byTruck.set(r.truck_group, n);
+        groups.push(n);
+      }
+    } else groups.push([r]);
+  }
+  return groups.map((g) => ({
+    docs: g.map(docOf).join(" / "),
+    truckRef: uniq(g.map((r) => r.truck_ref)).join(" / "),
+    names: uniq(g.map((r) => r.name)).join(" / "),
+    from: uniq(g.map((r) => r.from_place)).join(" / "),
+    qty: sumOf(g, (r) => r.qty, 0),
+    pallets: sumOf(g, (r) => r.pallets, 2),
+    status: uniq(g.map((r) => r.status)).join(" / "),
+    note: uniq(g.map((r) => r.note)).join("; "),
+    loads: g.length,
+  }));
+}
+
+function truckLine(t: OtTruck): string {
+  return [t.docs, t.names, t.from && `from ${t.from}`, t.truckRef && `Truck/Ref ${t.truckRef}`, t.qty && `${t.qty} cases`, t.pallets && `${t.pallets} pallets`, t.loads > 1 ? `(${t.loads} loads on one truck)` : null, t.note && `Note: ${t.note}`].filter(Boolean).join(" - ");
 }
 
 export async function otEmailPreview(listDate: string): Promise<{ lines: string[] }> {
   const { supabase, user } = await supreme();
   if (!user) return { lines: [] };
   const { data } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
-  return { lines: ((data ?? []) as OtRow[]).map(otLine) };
+  return { lines: otTrucks((data ?? []) as OtRow[]).map(truckLine) };
 }
 
 // Emails the OT-required lines of the day to the same people the repack requests go to - now, or at the time chosen.
@@ -139,20 +204,21 @@ export async function sendOtEmail(listDate: string, input: { to: string; message
 
   const { data, error } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
   if (error) return { error: error.message };
-  const rows = (data ?? []) as OtRow[];
-  if (rows.length === 0) return { error: "No lines are marked OT required for this day." };
+  const loadRows = (data ?? []) as OtRow[];
+  if (loadRows.length === 0) return { error: "No lines are marked OT required for this day." };
+  const rows = otTrucks(loadRows);
 
   const by = await personName(supabase, user);
   const message = input.message.trim();
-  const subject = `OT Required - ${dayName(listDate)}`;
-  const intro = `Overtime will be required for the following inbound${rows.length === 1 ? "" : "s"} on ${dayName(listDate)}. Please plan the crew to receive ${rows.length === 1 ? "it" : "them"}.`;
-  const text = ["Hi,", "", intro, "", ...rows.map((r, i) => `${i + 1}) ${otLine(r)}`), ...(message ? ["", message] : []), "", "Thank you,", by, "Harvest Best Inc."].join("\n");
+  const subject = `OT Required - ${dayName(listDate)} (${rows.length} truck${rows.length === 1 ? "" : "s"})`;
+  const intro = `Overtime will be required for ${rows.length} truck${rows.length === 1 ? "" : "s"} on ${dayName(listDate)}${loadRows.length !== rows.length ? ` (${loadRows.length} loads - some share a truck)` : ""}. Please plan the crew to receive ${rows.length === 1 ? "it" : "them"}.`;
+  const text = ["Hi,", "", intro, "", ...rows.map((t, i) => `${i + 1}. ${truckLine(t)}`), ...(message ? ["", message] : []), "", "Thank you,", by, "Harvest Best Inc."].join("\n");
   const cell = "padding:4px 10px;border:1px solid #d4d4d4;text-align:left;";
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.5">
 <p>Hi,</p>
 <p><b>${esc(intro)}</b></p>
-<table style="border-collapse:collapse;margin:0 0 12px;font-size:13px"><tr style="background:#f3f4f6">${["Document", "Truck / Ref", "Name", "From", "Qty", "Pallets", "Status", "Note"].map((h) => `<th style="${cell}">${h}</th>`).join("")}</tr>${rows
-    .map((r) => `<tr><td style="${cell}">${esc([r.type, r.document].filter(Boolean).join(" "))}</td><td style="${cell}">${esc(r.truck_ref ?? "")}</td><td style="${cell}">${esc(r.name ?? "")}</td><td style="${cell}">${esc(r.from_place ?? "")}</td><td style="${cell}text-align:right">${esc(r.qty ?? "")}</td><td style="${cell}text-align:right">${esc(r.pallets ?? "")}</td><td style="${cell}">${esc(r.status ?? "")}</td><td style="${cell}">${esc(r.note ?? "")}</td></tr>`)
+<table style="border-collapse:collapse;margin:0 0 12px;font-size:13px"><tr style="background:#f3f4f6">${["#", "Document(s)", "Truck / Ref", "Name", "From", "Qty", "Pallets", "Status", "Note"].map((h) => `<th style="${cell}">${h}</th>`).join("")}</tr>${rows
+    .map((t, i) => `<tr><td style="${cell}">${i + 1}</td><td style="${cell}"><b>${esc(t.docs)}</b>${t.loads > 1 ? `<br><span style="color:#555;font-size:12px">${t.loads} loads, one truck</span>` : ""}</td><td style="${cell}">${esc(t.truckRef)}</td><td style="${cell}">${esc(t.names)}</td><td style="${cell}">${esc(t.from)}</td><td style="${cell}text-align:right">${esc(t.qty)}</td><td style="${cell}text-align:right">${esc(t.pallets)}</td><td style="${cell}">${esc(t.status)}</td><td style="${cell}">${esc(t.note)}</td></tr>`)
     .join("")}</table>
 ${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
 <p>Thank you,<br>${esc(by)}<br>Harvest Best Inc.</p>

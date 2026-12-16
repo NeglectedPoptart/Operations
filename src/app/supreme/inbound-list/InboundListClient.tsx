@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendOtEmail, setInboundMark, setInboundNote, setInboundOt, type InboundMark } from "./actions";
+import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendOtEmail, setInboundMark, setInboundNote, setInboundOt, setInboundTruck, type InboundMark } from "./actions";
 
 export interface InboundListRow {
   id: string;
@@ -29,6 +29,8 @@ export interface InboundListRow {
   note: string | null;
   // Overtime needed to handle this line - shown circled in red.
   ot_required?: boolean;
+  // Lines that came on the same truck share this number (billing is per truck).
+  truck_group?: number | null;
 }
 
 // The columns, in the order the iSolve grid prints them.
@@ -67,6 +69,8 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Lines ticked to be put on one truck
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   // The OT email window
   const [otOpen, setOtOpen] = useState(false);
   const [otTo, setOtTo] = useState(otEmails);
@@ -99,7 +103,22 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     setMsg(res.scheduledFor ? `OT email scheduled for ${res.scheduledFor}.` : `OT email sent to ${res.sentTo.join(", ")}.`);
   }
 
-  useEffect(() => setRows(initialRows), [initialRows]);
+  useEffect(() => {
+    setRows(initialRows);
+    setPicked(new Set());
+  }, [initialRows]);
+
+  async function truck(group: boolean) {
+    const ids = [...picked];
+    const res = await setInboundTruck(listDate, ids, group);
+    if ("error" in res) {
+      setError(res.error);
+      return;
+    }
+    setRows((p) => p.map((r) => (picked.has(r.id) ? { ...r, truck_group: res.truck } : r)));
+    setPicked(new Set());
+    setMsg(group ? `Lines put on truck ${res.truck}.` : "Lines taken off their truck.");
+  }
 
   const go = (d: string) => router.push(`/supreme/inbound-list?date=${d}`);
   const older = savedDates.filter((d) => d < listDate).sort().at(-1);
@@ -255,6 +274,20 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                 {m.label} ({count(m.mark)})
               </span>
             ))}
+            {picked.size > 0 && (
+              <span className="flex items-center gap-1.5 rounded-md border border-blue-500 bg-blue-50 px-2 py-0.5 text-blue-900">
+                {picked.size} ticked
+                <button onClick={() => void truck(true)} disabled={picked.size < 2} className="rounded bg-blue-600 px-2 py-0.5 font-semibold text-white disabled:opacity-40">
+                  Same truck
+                </button>
+                <button onClick={() => void truck(false)} className="rounded border border-blue-600 px-2 py-0.5 font-semibold">
+                  Separate trucks
+                </button>
+                <button onClick={() => setPicked(new Set())} className="underline">
+                  clear
+                </button>
+              </span>
+            )}
             <span className="text-black/50 dark:text-white/50">{rows.length} lines - click a line to cycle yellow, green, black, none</span>
             <button
               onClick={async () => {
@@ -272,6 +305,9 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
             <table className="w-full min-w-[1100px] border-collapse text-sm">
               <thead>
                 <tr className="bg-black/5 text-left text-xs dark:bg-white/10">
+                  <th className="px-2 py-1.5" title="Tick lines that came on the same truck">
+                    Truck
+                  </th>
                   <th className="px-2 py-1.5">Mark</th>
                   {COLUMNS.map((c) => (
                     <th key={c.key} className={`whitespace-nowrap px-2 py-1.5 ${c.right ? "text-right" : ""}`}>
@@ -290,6 +326,23 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                       onClick={() => mark(r.id, CYCLE[(CYCLE.indexOf(r.mark) + 1) % CYCLE.length])}
                       className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
                     >
+                      <td className="px-2 py-1" onClick={(e) => e.stopPropagation()}>
+                        <span className="flex items-center gap-1">
+                          <input
+                            type="checkbox"
+                            checked={picked.has(r.id)}
+                            onChange={(e) =>
+                              setPicked((p) => {
+                                const n = new Set(p);
+                                if (e.target.checked) n.add(r.id);
+                                else n.delete(r.id);
+                                return n;
+                              })
+                            }
+                          />
+                          {r.truck_group ? <span className="rounded bg-blue-600 px-1.5 text-[10px] font-bold text-white" title="Same truck as the other lines with this number">T{r.truck_group}</span> : null}
+                        </span>
+                      </td>
                       <td className={`px-2 py-1 ${r.ot_required ? "shadow-[inset_3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
                         <span className="flex items-center gap-1">
                           {MARKS.map((x) => (
