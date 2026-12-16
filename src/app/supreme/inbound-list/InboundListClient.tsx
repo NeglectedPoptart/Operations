@@ -218,7 +218,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates }:
                         </span>
                       </td>
                       {COLUMNS.map((c) => (
-                        <td key={c.key} className={`whitespace-nowrap px-2 py-1 ${c.right ? "text-right" : ""}`}>
+                        <td key={c.key} className={`whitespace-nowrap px-2 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""}`}>
                           {(r[c.key] as string | null) ?? ""}
                         </td>
                       ))}
