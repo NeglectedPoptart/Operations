@@ -193,10 +193,102 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     if ("error" in res) setError(res.error);
   }
 
+  // Warehouse 01 is the main list; anything on another warehouse is loading direct.
+  const isDirect = (r: InboundListRow) => {
+    const w = (r.whse ?? "").trim();
+    return w !== "" && !/^0*1$/.test(w);
+  };
+  const mainRows = rows.filter((r) => !isDirect(r));
+  const directRows = rows.filter(isDirect);
+
+  // One table of lines (the main list, or the ones loading direct).
+  const renderTable = (list: InboundListRow[]) => (
+            <div className="overflow-x-auto rounded-lg border border-black/15 dark:border-white/15">
+              <table className="w-full border-collapse text-[13px]">
+                <thead>
+                  <tr className="bg-black/5 text-left text-xs dark:bg-white/10">
+                    <th className="px-1.5 py-1.5" title="Tick lines that came on the same truck">
+                      Truck
+                    </th>
+                    <th className="px-2 py-1.5">Mark</th>
+                    {COLUMNS.map((c) => (
+                      <th key={c.key} className={`whitespace-nowrap px-1.5 py-1.5 ${c.right ? "text-right" : ""}`}>
+                        {c.label}
+                      </th>
+                    ))}
+                    <th className="px-2 py-1.5">Notes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.map((r) => {
+                    const m = MARKS.find((x) => x.mark === r.mark);
+                    return (
+                      <tr
+                        key={r.id}
+                        onClick={() => mark(r.id, CYCLE[(CYCLE.indexOf(r.mark) + 1) % CYCLE.length])}
+                        className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
+                      >
+                        <td className="px-2 py-1" onClick={(e) => e.stopPropagation()}>
+                          <span className="flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              checked={picked.has(r.id)}
+                              onChange={(e) =>
+                                setPicked((p) => {
+                                  const n = new Set(p);
+                                  if (e.target.checked) n.add(r.id);
+                                  else n.delete(r.id);
+                                  return n;
+                                })
+                              }
+                            />
+                            {r.truck_group ? <span className="rounded bg-blue-600 px-1.5 text-[10px] font-bold text-white" title="Same truck as the other lines with this number">T{r.truck_group}</span> : null}
+                          </span>
+                        </td>
+                        <td className={`px-2 py-1 ${r.ot_required ? "shadow-[inset_3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
+                          <span className="flex items-center gap-1">
+                            {MARKS.map((x) => (
+                              <button
+                                key={x.mark}
+                                title={r.mark === x.mark ? `${x.label} (click to clear)` : x.label}
+                                onClick={() => mark(r.id, r.mark === x.mark ? "none" : x.mark)}
+                                className={`h-4 w-4 rounded-full border ${x.dot} ${r.mark === x.mark ? "border-2 border-white ring-2 ring-blue-500" : "border-black/30 opacity-70 hover:opacity-100"}`}
+                              />
+                            ))}
+                            <button
+                              title={r.ot_required ? "OT required (click to clear)" : "Mark OT required"}
+                              onClick={() => void toggleOt(r.id, !r.ot_required)}
+                              className={`ml-1 rounded-full border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.ot_required ? "border-red-600 bg-white text-red-600" : "border-black/30 text-black/40 hover:border-red-500 hover:text-red-600"}`}
+                            >
+                              OT
+                            </button>
+                          </span>
+                        </td>
+                        {COLUMNS.map((c, ci) => (
+                          <td key={c.key} className={`${c.key === "name" || c.key === "from_place" ? "" : "whitespace-nowrap"} px-1.5 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""} ${r.ot_required ? `font-bold ${OT_EDGE}` : ""}`}>
+                            {(r[c.key] as string | null) ?? ""}
+                          </td>
+                        ))}
+                        <td className={`px-2 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
+                          <input
+                            defaultValue={r.note ?? ""}
+                            onBlur={(e) => void note(r.id, e.target.value)}
+                            placeholder="note"
+                            className="w-full min-w-[7rem] rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black"
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+  );
+
   const count = (m: InboundMark) => rows.filter((r) => r.mark === m).length;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 lg:relative lg:left-1/2 lg:w-[max(100%,min(calc(100vw-23rem),1900px))] lg:-translate-x-1/2">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Inbound List</h1>
@@ -301,86 +393,16 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
               Clear this day
             </button>
           </div>
-          <div className="overflow-x-auto rounded-lg border border-black/15 dark:border-white/15">
-            <table className="w-full min-w-[1100px] border-collapse text-sm">
-              <thead>
-                <tr className="bg-black/5 text-left text-xs dark:bg-white/10">
-                  <th className="px-2 py-1.5" title="Tick lines that came on the same truck">
-                    Truck
-                  </th>
-                  <th className="px-2 py-1.5">Mark</th>
-                  {COLUMNS.map((c) => (
-                    <th key={c.key} className={`whitespace-nowrap px-2 py-1.5 ${c.right ? "text-right" : ""}`}>
-                      {c.label}
-                    </th>
-                  ))}
-                  <th className="px-2 py-1.5">Notes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const m = MARKS.find((x) => x.mark === r.mark);
-                  return (
-                    <tr
-                      key={r.id}
-                      onClick={() => mark(r.id, CYCLE[(CYCLE.indexOf(r.mark) + 1) % CYCLE.length])}
-                      className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
-                    >
-                      <td className="px-2 py-1" onClick={(e) => e.stopPropagation()}>
-                        <span className="flex items-center gap-1">
-                          <input
-                            type="checkbox"
-                            checked={picked.has(r.id)}
-                            onChange={(e) =>
-                              setPicked((p) => {
-                                const n = new Set(p);
-                                if (e.target.checked) n.add(r.id);
-                                else n.delete(r.id);
-                                return n;
-                              })
-                            }
-                          />
-                          {r.truck_group ? <span className="rounded bg-blue-600 px-1.5 text-[10px] font-bold text-white" title="Same truck as the other lines with this number">T{r.truck_group}</span> : null}
-                        </span>
-                      </td>
-                      <td className={`px-2 py-1 ${r.ot_required ? "shadow-[inset_3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
-                        <span className="flex items-center gap-1">
-                          {MARKS.map((x) => (
-                            <button
-                              key={x.mark}
-                              title={r.mark === x.mark ? `${x.label} (click to clear)` : x.label}
-                              onClick={() => mark(r.id, r.mark === x.mark ? "none" : x.mark)}
-                              className={`h-4 w-4 rounded-full border ${x.dot} ${r.mark === x.mark ? "border-2 border-white ring-2 ring-blue-500" : "border-black/30 opacity-70 hover:opacity-100"}`}
-                            />
-                          ))}
-                          <button
-                            title={r.ot_required ? "OT required (click to clear)" : "Mark OT required"}
-                            onClick={() => void toggleOt(r.id, !r.ot_required)}
-                            className={`ml-1 rounded-full border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.ot_required ? "border-red-600 bg-white text-red-600" : "border-black/30 text-black/40 hover:border-red-500 hover:text-red-600"}`}
-                          >
-                            OT
-                          </button>
-                        </span>
-                      </td>
-                      {COLUMNS.map((c, ci) => (
-                        <td key={c.key} className={`whitespace-nowrap px-2 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""} ${r.ot_required ? `font-bold ${OT_EDGE}` : ""}`}>
-                          {(r[c.key] as string | null) ?? ""}
-                        </td>
-                      ))}
-                      <td className={`px-2 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
-                        <input
-                          defaultValue={r.note ?? ""}
-                          onBlur={(e) => void note(r.id, e.target.value)}
-                          placeholder="note"
-                          className="w-48 rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black"
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {directRows.length > 0 && <h2 className="text-lg font-bold">Warehouse 01 <span className="text-sm font-normal text-black/50 dark:text-white/50">({mainRows.length})</span></h2>}
+          {renderTable(mainRows)}
+          {directRows.length > 0 && (
+            <div className="space-y-1.5 pt-2">
+              <h2 className="flex items-baseline gap-2 text-lg font-bold">
+                Loading direct <span className="text-sm font-normal text-black/50 dark:text-white/50">({directRows.length} - any warehouse other than 01)</span>
+              </h2>
+              {renderTable(directRows)}
+            </div>
+          )}
         </>
       )}
     </div>
