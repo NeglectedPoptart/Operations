@@ -184,11 +184,12 @@ interface ExistingHb {
   cases: number | null;
   imported_from: string | null;
   commodity: string;
+  po_ref: string | null;
 }
 async function existingHbLines(supabase: Awaited<ReturnType<typeof createClient>>): Promise<ExistingHb[]> {
   const out: ExistingHb[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase.from("hbw_lines").select("id, order_ref, cases, imported_from, commodity").eq("ledger", "hb").range(from, from + 999);
+    const { data, error } = await supabase.from("hbw_lines").select("id, order_ref, cases, imported_from, commodity, po_ref").eq("ledger", "hb").range(from, from + 999);
     if (error) fail(error.message);
     for (const r of (data ?? []) as ExistingHb[]) out.push({ ...r, cases: r.cases === null ? null : Number(r.cases) });
     if (!data || data.length < 1000) break;
@@ -259,10 +260,12 @@ export async function addHbwOrders(input: {
   month: string;
   removeEarlier: boolean;
   lines: Omit<HbwLinePreview, "key" | "duplicate">[];
-}): Promise<{ inserted: number; skipped: number; lines: HbwLine[]; removedIds: string[] }> {
+  // Report lines already on the sheet: only their HB Inc PO # is filled in (from the report's Document).
+  fillPo?: Omit<HbwLinePreview, "key" | "duplicate">[];
+}): Promise<{ inserted: number; skipped: number; lines: HbwLine[]; removedIds: string[]; poFilled: number }> {
   const m = input.month.match(/^(\d{4})-(\d{2})$/);
   if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) throw new Error("Pick the month to add these to.");
-  if (input.lines.length === 0) throw new Error("Tick at least one line.");
+  if (input.lines.length === 0 && !(input.fillPo?.length)) throw new Error("Tick at least one line.");
   const supabase = await createClient();
   const existing = await existingHbLines(supabase);
   const have = new Map<string, number>();
@@ -271,6 +274,22 @@ export async function addHbwOrders(input: {
     const k = `${stripZeros(e.order_ref)}|${e.cases ?? ""}`;
     have.set(k, (have.get(k) ?? 0) + 1);
   }
+  // Lines already on the sheet get their HB Inc PO # from the report's Document (the line is matched by order number + cases).
+  let poFilled = 0;
+  const used = new Set<string>();
+  for (const o of input.fillPo ?? []) {
+    const doc = o.document.trim();
+    if (!doc) continue;
+    const k = `${stripZeros(o.order_no)}|${o.qty}`;
+    const match = existing.find((e) => !used.has(e.id) && !(e.imported_from === EARLIER && !e.commodity) && `${stripZeros(e.order_ref)}|${e.cases ?? ""}` === k);
+    if (!match) continue;
+    used.add(match.id);
+    if ((match.po_ref ?? "") === doc) continue;
+    const { error } = await supabase.from("hbw_lines").update({ po_ref: doc }).eq("id", match.id);
+    if (error) fail(error.message);
+    poFilled++;
+  }
+
   const { data: rateRows, error: rateErr } = await supabase.from("hbw_rates").select("*").order("position");
   if (rateErr) fail(rateErr.message);
   const rates = ((rateRows ?? []) as Record<string, unknown>[]).map((r) => ({ ...r, customs: Number(r.customs), qc: Number(r.qc), admin: Number(r.admin), in_out: Number(r.in_out) })) as unknown as HbwRate[];
@@ -334,5 +353,5 @@ export async function addHbwOrders(input: {
     }
   }
   revalidatePath("/accounting/hbw");
-  return { inserted: rows.length, skipped, lines, removedIds };
+  return { inserted: rows.length, skipped, lines, removedIds, poFilled };
 }

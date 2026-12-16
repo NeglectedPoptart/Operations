@@ -979,6 +979,7 @@ function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], removedIds: s
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [month, setMonth] = useState("");
   const [removeEarlier, setRemoveEarlier] = useState(true);
+  const [fillPo, setFillPo] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -1008,6 +1009,7 @@ function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], removedIds: s
       setPreview(p);
       setMonth(p.suggestedMonth ?? "");
       setRemoveEarlier(true);
+      setFillPo(true);
       setTicked(new Set(p.lines.filter((l) => !l.duplicate).map((l) => l.key)));
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not read that file.");
@@ -1015,6 +1017,8 @@ function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], removedIds: s
       setBusy(false);
     }
   }
+
+  const plain = (l: HbwOrdersPreview["lines"][number]) => ({ order_no: l.order_no, ship_date: l.ship_date, source: l.source, grower: l.grower, document: l.document, commodity: l.commodity, qty: l.qty, unit_price: l.unit_price, amount: l.amount });
 
   async function add() {
     if (!preview) return;
@@ -1025,10 +1029,11 @@ function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], removedIds: s
       const r = await addHbwOrders({
         month,
         removeEarlier: removeEarlier && preview.earlierLines > 0,
-        lines: picked.map((l) => ({ order_no: l.order_no, ship_date: l.ship_date, source: l.source, grower: l.grower, document: l.document, commodity: l.commodity, qty: l.qty, unit_price: l.unit_price, amount: l.amount })),
+        lines: picked.map(plain),
+        fillPo: fillPo ? preview.lines.filter((l) => l.duplicate).map(plain) : [],
       });
       setDone(
-        `Added ${r.inserted} line${r.inserted === 1 ? "" : "s"} to ${monthLabel(month)}${r.skipped ? ` (${r.skipped} skipped - already on the sheet)` : ""}${r.removedIds.length ? `; removed ${r.removedIds.length} blank line${r.removedIds.length === 1 ? "" : "s"} from the earlier upload` : ""}. Purchase lines still need the vendor cost per case.`,
+        `Added ${r.inserted} line${r.inserted === 1 ? "" : "s"} to ${monthLabel(month)}${r.skipped ? ` (${r.skipped} skipped - already on the sheet)` : ""}${r.poFilled ? `; filled in the HB Inc PO # on ${r.poFilled} line${r.poFilled === 1 ? "" : "s"} already on the sheet` : ""}${r.removedIds.length ? `; removed ${r.removedIds.length} blank line${r.removedIds.length === 1 ? "" : "s"} from the earlier upload` : ""}. Purchase lines still need the vendor cost per case.`,
       );
       setPreview(null);
       onAdded(r.lines, r.removedIds, month);
@@ -1122,6 +1127,12 @@ function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], removedIds: s
               Remove the {preview.earlierLines} blank line{preview.earlierLines === 1 ? "" : "s"} the earlier Orders summary upload left for these orders
             </label>
           )}
+          {preview.lines.some((l) => l.duplicate) && (
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={fillPo} onChange={(e) => setFillPo(e.target.checked)} />
+              Fill in the HB Inc PO # (the report&apos;s Document number) on the {preview.lines.filter((l) => l.duplicate).length} line{preview.lines.filter((l) => l.duplicate).length === 1 ? "" : "s"} already on the sheet
+            </label>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-sm text-gray-700">
               Add to the month
@@ -1133,8 +1144,8 @@ function OrdersPdfPanel({ onAdded }: { onAdded: (lines: HbwLine[], removedIds: s
                 ))}
               </select>
             </label>
-            <button disabled={busy || !month || picked.length === 0} className={`${btn} bg-green-700 text-white hover:bg-green-800 disabled:opacity-50`} onClick={() => void add()}>
-              {busy ? "Adding..." : `Add ${picked.length} line${picked.length === 1 ? "" : "s"} (${purchases.length} purchase, ${growers.length} grower - ${sum(picked, (l) => l.qty).toLocaleString("en-US")} cases, $${fmtMoney(sum(picked, (l) => l.amount))})`}
+            <button disabled={busy || !month || (picked.length === 0 && !(fillPo && preview.lines.some((l) => l.duplicate)))} className={`${btn} bg-green-700 text-white hover:bg-green-800 disabled:opacity-50`} onClick={() => void add()}>
+              {busy ? "Adding..." : picked.length === 0 ? "Fill in HB Inc PO #s" : `Add ${picked.length} line${picked.length === 1 ? "" : "s"} (${purchases.length} purchase, ${growers.length} grower - ${sum(picked, (l) => l.qty).toLocaleString("en-US")} cases, $${fmtMoney(sum(picked, (l) => l.amount))})`}
             </button>
           </div>
         </>
