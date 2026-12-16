@@ -1,0 +1,243 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { todayISO } from "@/lib/dates";
+import { clearInboundDay, saveInboundScreenshot, setInboundMark, setInboundNote, type InboundMark } from "./actions";
+
+export interface InboundListRow {
+  id: string;
+  list_date: string;
+  position: number;
+  whse: string | null;
+  type: string | null;
+  document: string | null;
+  truck_ref: string | null;
+  sender: string | null;
+  name: string | null;
+  from_place: string | null;
+  shipped: string | null;
+  rec_date: string | null;
+  status: string | null;
+  eta: string | null;
+  qty: string | null;
+  pallets: string | null;
+  checkin_status: string | null;
+  tg: string | null;
+  mark: InboundMark;
+  note: string | null;
+}
+
+// The columns, in the order the iSolve grid prints them.
+const COLUMNS: { key: keyof InboundListRow; label: string; right?: boolean }[] = [
+  { key: "whse", label: "Whse" },
+  { key: "type", label: "Type" },
+  { key: "document", label: "Document" },
+  { key: "truck_ref", label: "Truck / Ref" },
+  { key: "sender", label: "Sender" },
+  { key: "name", label: "Name" },
+  { key: "from_place", label: "From" },
+  { key: "shipped", label: "Shipped" },
+  { key: "rec_date", label: "Rec Date" },
+  { key: "status", label: "Status" },
+  { key: "eta", label: "ETA" },
+  { key: "qty", label: "Qty", right: true },
+  { key: "pallets", label: "Pallets*", right: true },
+  { key: "checkin_status", label: "CheckIn Status" },
+  { key: "tg", label: "TG", right: true },
+];
+
+const MARKS: { mark: InboundMark; label: string; dot: string; row: string }[] = [
+  { mark: "yellow", label: "Inbound", dot: "bg-yellow-400", row: "bg-yellow-200 text-black" },
+  { mark: "green", label: "Arrived", dot: "bg-green-500", row: "bg-green-200 text-black" },
+  { mark: "black", label: "Not coming", dot: "bg-black", row: "bg-gray-900 text-white" },
+];
+const CYCLE: InboundMark[] = ["none", "yellow", "green", "black"];
+
+const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+export default function InboundListClient({ listDate, initialRows, savedDates }: { listDate: string; initialRows: InboundListRow[]; savedDates: string[] }) {
+  const router = useRouter();
+  const [rows, setRows] = useState(initialRows);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => setRows(initialRows), [initialRows]);
+
+  const go = (d: string) => router.push(`/supreme/inbound-list?date=${d}`);
+  const older = savedDates.filter((d) => d < listDate).sort().at(-1);
+  const newer = savedDates.filter((d) => d > listDate).sort()[0];
+
+  async function load(file: File | undefined) {
+    if (!file || !file.type.startsWith("image/")) return;
+    setBusy(true);
+    setError(null);
+    setMsg(null);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result).split(",")[1] ?? "");
+        fr.onerror = () => reject(new Error("read"));
+        fr.readAsDataURL(file);
+      });
+      const res = await saveInboundScreenshot(listDate, base64, file.type);
+      if ("error" in res) setError(res.error);
+      else {
+        setMsg(`Copied ${res.rows} line${res.rows === 1 ? "" : "s"}${res.kept ? ` - ${res.kept} kept their colour/note` : ""}.`);
+        router.refresh();
+      }
+    } catch {
+      setError("Couldn't read that - try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Ctrl+V anywhere on the page.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+      const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
+      if (f) {
+        e.preventDefault();
+        void load(f);
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listDate]);
+
+  async function mark(id: string, m: InboundMark) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, mark: m } : r)));
+    const res = await setInboundMark(id, m);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
+  async function note(id: string, text: string) {
+    const current = rows.find((r) => r.id === id);
+    if ((current?.note ?? "") === text.trim()) return;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, note: text.trim() || null } : r)));
+    const res = await setInboundNote(id, text);
+    if ("error" in res) setError(res.error);
+  }
+
+  const count = (m: InboundMark) => rows.filter((r) => r.mark === m).length;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Inbound List</h1>
+          <p className="text-sm text-black/60 dark:text-white/60">The day&apos;s inbound grid (Mexico and local), copied from a screenshot. Click a line to colour it, and add notes.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <button disabled={!older} onClick={() => older && go(older)} className="rounded border border-black/20 px-2 py-1 disabled:opacity-30">
+            ← Prev day
+          </button>
+          <input type="date" value={listDate} onChange={(e) => e.target.value && go(e.target.value)} className="rounded border border-black/20 bg-white px-2 py-1 text-black" />
+          <button disabled={!newer} onClick={() => newer && go(newer)} className="rounded border border-black/20 px-2 py-1 disabled:opacity-30">
+            Next day →
+          </button>
+          <button onClick={() => go(todayISO())} className="rounded border border-black/20 px-2 py-1">
+            Today
+          </button>
+        </div>
+      </div>
+
+      <div className="rounded-lg border-2 border-dashed border-black/20 p-4 text-center text-sm dark:border-white/20">
+        <div className="font-medium">{dayLabel(listDate)}</div>
+        <label className="mt-1 block cursor-pointer text-black/60 hover:underline dark:text-white/60">
+          {busy ? "Reading the screenshot..." : rows.length ? "Paste (Ctrl+V) a new screenshot to replace this day's list - colours and notes on lines that are still there are kept" : "Paste (Ctrl+V) the screenshot here, or click to choose one"}
+          <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => void load(e.target.files?.[0])} />
+        </label>
+        {msg && <div className="mt-1 text-green-700">{msg}</div>}
+        {error && <div className="mt-1 text-red-600">{error}</div>}
+      </div>
+
+      {rows.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            {MARKS.map((m) => (
+              <span key={m.mark} className="flex items-center gap-1.5">
+                <span className={`inline-block h-3 w-3 rounded-full border border-black/30 ${m.dot}`} />
+                {m.label} ({count(m.mark)})
+              </span>
+            ))}
+            <span className="text-black/50 dark:text-white/50">{rows.length} lines - click a line to cycle yellow, green, black, none</span>
+            <button
+              onClick={async () => {
+                if (!confirm(`Remove the whole list for ${dayLabel(listDate)}?`)) return;
+                const r = await clearInboundDay(listDate);
+                if ("error" in r) setError(r.error);
+                else router.refresh();
+              }}
+              className="ml-auto text-red-600 hover:underline"
+            >
+              Clear this day
+            </button>
+          </div>
+          <div className="overflow-x-auto rounded-lg border border-black/15 dark:border-white/15">
+            <table className="w-full min-w-[1100px] border-collapse text-sm">
+              <thead>
+                <tr className="bg-black/5 text-left text-xs dark:bg-white/10">
+                  <th className="px-2 py-1.5">Mark</th>
+                  {COLUMNS.map((c) => (
+                    <th key={c.key} className={`whitespace-nowrap px-2 py-1.5 ${c.right ? "text-right" : ""}`}>
+                      {c.label}
+                    </th>
+                  ))}
+                  <th className="px-2 py-1.5">Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const m = MARKS.find((x) => x.mark === r.mark);
+                  return (
+                    <tr
+                      key={r.id}
+                      onClick={() => mark(r.id, CYCLE[(CYCLE.indexOf(r.mark) + 1) % CYCLE.length])}
+                      className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
+                    >
+                      <td className="px-2 py-1" onClick={(e) => e.stopPropagation()}>
+                        <span className="flex gap-1">
+                          {MARKS.map((x) => (
+                            <button
+                              key={x.mark}
+                              title={r.mark === x.mark ? `${x.label} (click to clear)` : x.label}
+                              onClick={() => mark(r.id, r.mark === x.mark ? "none" : x.mark)}
+                              className={`h-4 w-4 rounded-full border ${x.dot} ${r.mark === x.mark ? "border-2 border-white ring-2 ring-blue-500" : "border-black/30 opacity-70 hover:opacity-100"}`}
+                            />
+                          ))}
+                        </span>
+                      </td>
+                      {COLUMNS.map((c) => (
+                        <td key={c.key} className={`whitespace-nowrap px-2 py-1 ${c.right ? "text-right" : ""}`}>
+                          {(r[c.key] as string | null) ?? ""}
+                        </td>
+                      ))}
+                      <td className="px-2 py-1" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          defaultValue={r.note ?? ""}
+                          onBlur={(e) => void note(r.id, e.target.value)}
+                          placeholder="note"
+                          className="w-48 rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black"
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

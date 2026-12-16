@@ -231,6 +231,7 @@ export const NAV: NavCategory[] = [
     label: "Supreme Tab",
     supremeOnly: true,
     items: [
+      { href: "/supreme/inbound-list", label: "Inbound List" },
       { href: "/supreme/weekly-reports", label: "Weekly Reports" },
       { href: "/supreme/upper-management-activity", label: "Upper Mgmt Activity" },
       { href: "/supreme/workflow", label: "Workflow" },
