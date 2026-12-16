@@ -15,7 +15,7 @@ export interface EmailInput {
   attachments?: EmailAttachment[];
 }
 
-export type EmailKind = "repack_request" | "iht_approval" | "price_sheet" | "weekly_reports" | "qc_report";
+export type EmailKind = "repack_request" | "iht_approval" | "price_sheet" | "weekly_reports" | "qc_report" | "ot_request";
 
 const BUCKET = "load-documents";
 const SETUP = "Scheduling email isn't set up yet - run migration 220.";

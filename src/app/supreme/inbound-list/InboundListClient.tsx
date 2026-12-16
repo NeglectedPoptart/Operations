@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
-import { clearInboundDay, saveInboundScreenshot, setInboundMark, setInboundNote, type InboundMark } from "./actions";
+import SendTimePicker from "@/components/SendTimePicker";
+import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendOtEmail, setInboundMark, setInboundNote, setInboundOt, type InboundMark } from "./actions";
 
 export interface InboundListRow {
   id: string;
@@ -26,6 +27,8 @@ export interface InboundListRow {
   tg: string | null;
   mark: InboundMark;
   note: string | null;
+  // Overtime needed to handle this line - shown circled in red.
+  ot_required?: boolean;
 }
 
 // The columns, in the order the iSolve grid prints them.
@@ -52,16 +55,49 @@ const MARKS: { mark: InboundMark; label: string; dot: string; row: string }[] = 
   { mark: "green", label: "Arrived", dot: "bg-green-500", row: "bg-green-200 text-black" },
   { mark: "black", label: "Not coming", dot: "bg-black", row: "bg-gray-900 text-white" },
 ];
+// The red bold outline around an OT-required line (drawn on every cell so it reads as one box around the row).
+const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
 const CYCLE: InboundMark[] = ["none", "yellow", "green", "black"];
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
-export default function InboundListClient({ listDate, initialRows, savedDates }: { listDate: string; initialRows: InboundListRow[]; savedDates: string[] }) {
+export default function InboundListClient({ listDate, initialRows, savedDates, otEmails }: { listDate: string; initialRows: InboundListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The OT email window
+  const [otOpen, setOtOpen] = useState(false);
+  const [otTo, setOtTo] = useState(otEmails);
+  const [otMessage, setOtMessage] = useState("");
+  const [otSendAt, setOtSendAt] = useState("");
+  const [otLines, setOtLines] = useState<string[]>([]);
+  const [otBusy, setOtBusy] = useState(false);
+  const [otError, setOtError] = useState<string | null>(null);
+
+  async function openOt() {
+    setOtError(null);
+    setOtBusy(true);
+    const p = await otEmailPreview(listDate);
+    setOtLines(p.lines);
+    setOtBusy(false);
+    setOtOpen(true);
+  }
+
+  async function sendOt() {
+    setOtBusy(true);
+    setOtError(null);
+    const res = await sendOtEmail(listDate, { to: otTo, message: otMessage, sendAt: otSendAt });
+    setOtBusy(false);
+    if ("error" in res) {
+      setOtError(res.error);
+      return;
+    }
+    setOtOpen(false);
+    setOtMessage("");
+    setMsg(res.scheduledFor ? `OT email scheduled for ${res.scheduledFor}.` : `OT email sent to ${res.sentTo.join(", ")}.`);
+  }
 
   useEffect(() => setRows(initialRows), [initialRows]);
 
@@ -120,6 +156,16 @@ export default function InboundListClient({ listDate, initialRows, savedDates }:
     }
   }
 
+  async function toggleOt(id: string, on: boolean) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, ot_required: on } : r)));
+    const res = await setInboundOt(id, on);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -161,9 +207,48 @@ export default function InboundListClient({ listDate, initialRows, savedDates }:
         {error && <div className="mt-1 text-red-600">{error}</div>}
       </div>
 
+      {otOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={() => !otBusy && setOtOpen(false)}>
+          <div className="w-full max-w-xl space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold">OT email - {dayLabel(listDate)}</h3>
+            <label className="block text-xs text-black/60">
+              To (the same people repack requests go to)
+              <input value={otTo} onChange={(e) => setOtTo(e.target.value)} className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-sm text-black" />
+            </label>
+            <div className="rounded border border-black/10 bg-black/[0.03] p-2 text-xs leading-relaxed">
+              <div className="mb-1 font-semibold text-black/60">The email lists these lines as OT:</div>
+              {otLines.length === 0 ? <div>No lines are marked OT required.</div> : otLines.map((l, i) => <div key={i}>{i + 1}) {l}</div>)}
+            </div>
+            <label className="block text-xs text-black/60">
+              Message (optional)
+              <textarea value={otMessage} onChange={(e) => setOtMessage(e.target.value)} rows={2} className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-sm text-black" placeholder="e.g. Need 6 people until the last truck is unloaded." />
+            </label>
+            <SendTimePicker value={otSendAt} onChange={setOtSendAt} disabled={otBusy} />
+            {otError && <p className="text-sm text-red-600">{otError}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setOtOpen(false)} disabled={otBusy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">
+                Cancel
+              </button>
+              <button disabled={otBusy || !otTo.trim() || otLines.length === 0} onClick={() => void sendOt()} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+                {otBusy ? (otSendAt ? "Scheduling..." : "Sending...") : otSendAt ? "Schedule the email" : "Send now"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {rows.length > 0 && (
         <>
           <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="flex items-center gap-1.5 font-bold text-red-600">
+              <span className="rounded-full border-2 border-red-600 px-1 text-[10px] font-extrabold">OT</span>
+              OT required ({rows.filter((r) => r.ot_required).length})
+            </span>
+            {rows.some((r) => r.ot_required) && (
+              <button disabled={otBusy} onClick={() => void openOt()} className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                Send OT email
+              </button>
+            )}
             {MARKS.map((m) => (
               <span key={m.mark} className="flex items-center gap-1.5">
                 <span className={`inline-block h-3 w-3 rounded-full border border-black/30 ${m.dot}`} />
@@ -205,8 +290,8 @@ export default function InboundListClient({ listDate, initialRows, savedDates }:
                       onClick={() => mark(r.id, CYCLE[(CYCLE.indexOf(r.mark) + 1) % CYCLE.length])}
                       className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
                     >
-                      <td className="px-2 py-1" onClick={(e) => e.stopPropagation()}>
-                        <span className="flex gap-1">
+                      <td className={`px-2 py-1 ${r.ot_required ? "shadow-[inset_3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
+                        <span className="flex items-center gap-1">
                           {MARKS.map((x) => (
                             <button
                               key={x.mark}
@@ -215,14 +300,21 @@ export default function InboundListClient({ listDate, initialRows, savedDates }:
                               className={`h-4 w-4 rounded-full border ${x.dot} ${r.mark === x.mark ? "border-2 border-white ring-2 ring-blue-500" : "border-black/30 opacity-70 hover:opacity-100"}`}
                             />
                           ))}
+                          <button
+                            title={r.ot_required ? "OT required (click to clear)" : "Mark OT required"}
+                            onClick={() => void toggleOt(r.id, !r.ot_required)}
+                            className={`ml-1 rounded-full border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.ot_required ? "border-red-600 bg-white text-red-600" : "border-black/30 text-black/40 hover:border-red-500 hover:text-red-600"}`}
+                          >
+                            OT
+                          </button>
                         </span>
                       </td>
-                      {COLUMNS.map((c) => (
-                        <td key={c.key} className={`whitespace-nowrap px-2 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""}`}>
+                      {COLUMNS.map((c, ci) => (
+                        <td key={c.key} className={`whitespace-nowrap px-2 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""} ${r.ot_required ? `font-bold ${OT_EDGE}` : ""}`}>
                           {(r[c.key] as string | null) ?? ""}
                         </td>
                       ))}
-                      <td className="px-2 py-1" onClick={(e) => e.stopPropagation()}>
+                      <td className={`px-2 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
                         <input
                           defaultValue={r.note ?? ""}
                           onBlur={(e) => void note(r.id, e.target.value)}
