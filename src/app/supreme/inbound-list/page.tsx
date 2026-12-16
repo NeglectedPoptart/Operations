@@ -3,19 +3,50 @@ import { todayISO } from "@/lib/dates";
 import { REPACK_EMAILS_KEY, REPACK_WAREHOUSES } from "@/lib/repackRequests";
 import { isSupremeUser } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
+import Link from "next/link";
 import InboundListClient, { type InboundListRow } from "./InboundListClient";
+import OrdersListClient, { type OrderListRow } from "./OrdersListClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function InboundListPage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
+export default async function InboundListPage({ searchParams }: { searchParams: Promise<{ date?: string; tab?: string }> }) {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user || !isSupremeUser(user.email ?? null)) redirect("/");
 
-  const { date } = await searchParams;
+  const { date, tab } = await searchParams;
+  const orders = tab === "orders";
   const listDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayISO();
+  const shell = (children: React.ReactNode) => (
+    <div className="space-y-3 lg:relative lg:left-1/2 lg:w-[max(100%,min(calc(100vw-23rem),1900px))] lg:-translate-x-1/2">
+      <div className="flex gap-1 border-b border-black/15 dark:border-white/20">
+        {[
+          { id: "inbounds", label: "Inbounds", href: `/supreme/inbound-list?date=${listDate}` },
+          { id: "orders", label: "Orders", href: `/supreme/inbound-list?tab=orders&date=${listDate}` },
+        ].map((t) => (
+          <Link key={t.id} href={t.href} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${(t.id === "orders") === orders ? "border-green-600 text-green-700 dark:text-green-400" : "border-transparent text-black/50 hover:text-black dark:text-white/50 dark:hover:text-white"}`}>
+            {t.label}
+          </Link>
+        ))}
+      </div>
+      {children}
+    </div>
+  );
+
+  if (orders) {
+    const [oRows, oDates] = await Promise.all([
+      supabase.from("daily_order_rows").select("*").eq("list_date", listDate).order("position", { ascending: true }),
+      supabase.from("daily_order_rows").select("list_date").order("list_date", { ascending: false }).limit(2000),
+    ]);
+    if (oRows.error) {
+      return shell(<p className="text-red-600">Failed to load the Orders tab: {oRows.error.message}. If this says the table is missing, run migration 226 first.</p>);
+    }
+    const savedOrderDates = [...new Set(((oDates.data ?? []) as { list_date: string }[]).map((d) => d.list_date))];
+    return shell(<OrdersListClient listDate={listDate} initialRows={(oRows.data ?? []) as OrderListRow[]} savedDates={savedOrderDates} />);
+  }
+
   const [rowsRes, datesRes, emailsRes] = await Promise.all([
     supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate).order("position", { ascending: true }),
     supabase.from("daily_inbound_rows").select("list_date").order("list_date", { ascending: false }).limit(2000),
@@ -23,9 +54,9 @@ export default async function InboundListPage({ searchParams }: { searchParams: 
     supabase.from("agent_state").select("value").eq("key", REPACK_EMAILS_KEY).maybeSingle(),
   ]);
   if (rowsRes.error) {
-    return <p className="text-red-600">Failed to load the Inbound List: {rowsRes.error.message}. If this says the table is missing, run migration 223 first.</p>;
+    return shell(<p className="text-red-600">Failed to load the Inbound List: {rowsRes.error.message}. If this says the table is missing, run migration 223 first.</p>);
   }
   const dates = [...new Set(((datesRes.data ?? []) as { list_date: string }[]).map((d) => d.list_date))];
   const otEmails = (emailsRes.data?.value as string | null) || REPACK_WAREHOUSES[0].emails.join(", ");
-  return <InboundListClient listDate={listDate} initialRows={(rowsRes.data ?? []) as InboundListRow[]} savedDates={dates} otEmails={otEmails} />;
+  return shell(<InboundListClient listDate={listDate} initialRows={(rowsRes.data ?? []) as InboundListRow[]} savedDates={dates} otEmails={otEmails} />);
 }

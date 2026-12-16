@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { personName } from "@/lib/displayName";
 import { DAILY_INBOUND_COLUMNS, readDailyInboundScreenshot } from "@/lib/agents/dailyInboundScreenshot";
+import { DAILY_ORDER_COLUMNS, readDailyOrdersScreenshot } from "@/lib/agents/dailyOrdersScreenshot";
 import { graphConfigured } from "@/lib/agents/graph";
 import { sendOrSchedule } from "@/lib/scheduledEmail";
 import { REPACK_EMAILS_KEY } from "@/lib/repackRequests";
@@ -232,4 +233,77 @@ ${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
   }
   await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
   return { ok: true, sentTo: to, ...(sent.scheduled ? { scheduledFor: sent.when } : {}) };
+}
+
+// ---- Orders tab (migration 226) ---------------------------------------------------------------------------
+
+const ORDERS_SETUP = "The Orders tab isn't set up yet - run migration 226.";
+const orderKey = (r: { wh?: string | null; order_no?: string | null }) => [r.wh, r.order_no].map((v) => (v ?? "").replace(/\*/g, "").trim().toLowerCase()).join("|");
+
+// Reads the pasted orders screenshot and makes it the list for that day; an order that is still on the list keeps its colour, OT flag and note.
+export async function saveOrdersScreenshot(listDate: string, base64: string, mediaType: string): Promise<{ ok: true; rows: number; kept: number } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(listDate)) return { error: "Pick the day this list is for." };
+  const read = await readDailyOrdersScreenshot(base64, mediaType);
+  if ("error" in read) return read;
+
+  const { data: old, error: oldError } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate);
+  if (oldError) return { error: /daily_order_rows/.test(oldError.message) ? ORDERS_SETUP : oldError.message };
+  const carried = new Map<string, { mark: string; note: string | null; ot: boolean }[]>();
+  for (const o of (old ?? []) as { wh: string | null; order_no: string | null; mark: string; note: string | null; ot_required: boolean }[]) {
+    if (o.mark === "none" && !o.note && !o.ot_required) continue;
+    const k = orderKey(o);
+    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required }]);
+  }
+
+  const by = await personName(supabase, user);
+  let kept = 0;
+  const rows = read.rows.map((cells, position) => {
+    const carry = carried.get(orderKey(cells))?.shift();
+    if (carry) kept++;
+    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false };
+    for (const c of DAILY_ORDER_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
+    return row;
+  });
+
+  const { error: delError } = await supabase.from("daily_order_rows").delete().eq("list_date", listDate);
+  if (delError) return { error: delError.message };
+  for (let i = 0; i < rows.length; i += 200) {
+    const { error } = await supabase.from("daily_order_rows").insert(rows.slice(i, i + 200));
+    if (error) return { error: error.message };
+  }
+  revalidatePath("/supreme/inbound-list");
+  return { ok: true, rows: rows.length, kept };
+}
+
+export async function setOrderMark(id: string, mark: InboundMark): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  if (!["none", "black", "yellow", "green"].includes(mark)) return { error: "Unknown colour." };
+  const { error } = await supabase.from("daily_order_rows").update({ mark }).eq("id", id);
+  return error ? { error: error.message } : { ok: true };
+}
+
+export async function setOrderOt(id: string, ot: boolean): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { error } = await supabase.from("daily_order_rows").update({ ot_required: ot }).eq("id", id);
+  return error ? { error: error.message } : { ok: true };
+}
+
+export async function setOrderNote(id: string, note: string): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { error } = await supabase.from("daily_order_rows").update({ note: note.trim() || null }).eq("id", id);
+  return error ? { error: error.message } : { ok: true };
+}
+
+export async function clearOrdersDay(listDate: string): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { error } = await supabase.from("daily_order_rows").delete().eq("list_date", listDate);
+  if (error) return { error: error.message };
+  revalidatePath("/supreme/inbound-list");
+  return { ok: true };
 }

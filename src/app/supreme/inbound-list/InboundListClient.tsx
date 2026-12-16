@@ -288,7 +288,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
   const count = (m: InboundMark) => rows.filter((r) => r.mark === m).length;
 
   return (
-    <div className="space-y-3 lg:relative lg:left-1/2 lg:w-[max(100%,min(calc(100vw-23rem),1900px))] lg:-translate-x-1/2">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Inbound List</h1>
