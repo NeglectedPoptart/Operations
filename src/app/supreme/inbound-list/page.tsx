@@ -8,6 +8,8 @@ import InboundListClient, { type InboundListRow } from "./InboundListClient";
 import OrdersListClient, { type OrderListRow } from "./OrdersListClient";
 
 export const dynamic = "force-dynamic";
+// Reading a pasted screenshot (a server action on this page) takes Claude a while - give it a full minute.
+export const maxDuration = 60;
 
 export default async function InboundListPage({ searchParams }: { searchParams: Promise<{ date?: string; tab?: string }> }) {
   const supabase = await createClient();

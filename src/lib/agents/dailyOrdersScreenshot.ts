@@ -55,9 +55,9 @@ export async function readDailyOrdersScreenshot(base64: string, mediaType: strin
   try {
     const response = await new Anthropic().messages.create({
       model: "claude-sonnet-5-5",
-      max_tokens: 8000,
+      max_tokens: 16000,
       output_config: { format: { type: "json_schema", schema: SCHEMA } },
-      system: "You copy a screenshot of an orders grid from Harvest Best's warehouse system cell for cell. Copy every row exactly as printed, top to bottom, never skipping, merging or re-ordering rows, and never reformatting a cell. A highlighted (selected) row is still a row - copy it. If a cell is blank return null for it. Never guess.",
+      system: "You copy a screenshot of an orders grid from Harvest Best's warehouse system cell for cell. Copy every row exactly as printed, top to bottom, never skipping, merging or re-ordering rows, and never reformatting a cell. A highlighted (selected) row is still a row - copy it. The grid may be cut off on the right (for example no Pallets column) - return null for any column that isn't visible. Inst is the number inside an orange circle. If a cell is blank return null for it. Never guess.",
       messages: [
         {
           role: "user",
