@@ -7,7 +7,9 @@ export const DAILY_ORDER_COLUMNS = ["wh", "order_no", "inst", "po", "customer", 
 export type DailyOrderColumn = (typeof DAILY_ORDER_COLUMNS)[number];
 export type DailyOrderCells = Record<DailyOrderColumn, string | null>;
 
-const cell = (description: string) => ({ anyOf: [{ type: "string" }, { type: "null" }], description });
+// Plain strings, not string-or-null: the structured-output schema allows at most 16 union-typed fields and this grid has 19 columns.
+// A blank cell comes back as "" and is stored as null by the caller.
+const cell = (description: string) => ({ type: "string", description: description.replace(/, or null when (blank|there is none)\.?$/, ".") + " Empty string when the cell is blank." });
 
 const SCHEMA = {
   type: "object",
@@ -57,7 +59,7 @@ export async function readDailyOrdersScreenshot(base64: string, mediaType: strin
       model: "claude-sonnet-5-5",
       max_tokens: 16000,
       output_config: { format: { type: "json_schema", schema: SCHEMA } },
-      system: "You copy a screenshot of an orders grid from Harvest Best's warehouse system cell for cell. Copy every row exactly as printed, top to bottom, never skipping, merging or re-ordering rows, and never reformatting a cell. A highlighted (selected) row is still a row - copy it. The grid may be cut off on the right (for example no Pallets column) - return null for any column that isn't visible. Inst is the number inside an orange circle. If a cell is blank return null for it. Never guess.",
+      system: "You copy a screenshot of an orders grid from Harvest Best's warehouse system cell for cell. Copy every row exactly as printed, top to bottom, never skipping, merging or re-ordering rows, and never reformatting a cell. A highlighted (selected) row is still a row - copy it. The grid may be cut off on the right (for example no Pallets column) - return an empty string for any column that isn't visible. Inst is the number inside an orange circle. If a cell is blank return an empty string for it. Never guess.",
       messages: [
         {
           role: "user",
