@@ -218,16 +218,13 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
               )}
               {dirty && <span className="text-xs text-orange-700">Unsaved changes</span>}
             </div>
-            {tags.length === 0 && !editing && <p className="text-xs text-black/50 dark:text-white/50">No tags were read from the email - press Edit to add them.</p>}
+            {tags.length === 0 && !editing && <p className="text-xs text-black/50 dark:text-white/50">No lines were read from the email - press Edit to add them.</p>}
             {(tags.length > 0 || editing) && (
               <div className="overflow-x-auto">
                 <table className="text-xs">
                   <thead className="text-left text-black/50 dark:text-white/50">
                     <tr>
-                      <th className="pr-3">Tag</th>
-                      <th className="pr-3">Document</th>
                       <th className="pr-3">Description</th>
-                      <th className="pr-3">Size</th>
                       <th className="pr-3">IN</th>
                       <th>OUT</th>
                       {editing && <th />}
@@ -239,16 +236,7 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
                         {editing ? (
                           <>
                             <td className="pr-2 pb-1">
-                              <input value={t.tag} onChange={(e) => setTag(i, { tag: e.target.value })} className={`${field} w-24`} />
-                            </td>
-                            <td className="pr-2 pb-1">
-                              <input value={t.document} onChange={(e) => setTag(i, { document: e.target.value })} className={`${field} w-40`} />
-                            </td>
-                            <td className="pr-2 pb-1">
-                              <input value={t.description} onChange={(e) => setTag(i, { description: e.target.value })} className={`${field} w-40`} />
-                            </td>
-                            <td className="pr-2 pb-1">
-                              <input value={t.size} onChange={(e) => setTag(i, { size: e.target.value })} className={`${field} w-16`} />
+                              <input value={t.description} onChange={(e) => setTag(i, { description: e.target.value })} className={`${field} w-72`} />
                             </td>
                             <td className="pr-2 pb-1">
                               <input type="number" value={t.qty ?? ""} onChange={(e) => setTag(i, { qty: toNum(e.target.value) })} className={`${field} w-20`} />
@@ -256,10 +244,7 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
                           </>
                         ) : (
                           <>
-                            <td className="pr-3">{t.tag}</td>
-                            <td className="pr-3">{t.document}</td>
                             <td className="pr-3">{t.description}</td>
-                            <td className="pr-3">{t.size}</td>
                             <td className="pr-3 font-medium">{t.qty ?? ""}</td>
                           </>
                         )}
@@ -286,7 +271,7 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
                       </tr>
                     ))}
                     <tr className="border-t border-black/10 font-semibold dark:border-white/10">
-                      <td colSpan={4} className="pt-1 pr-3 text-right">
+                      <td className="pt-1 pr-3 text-right">
                         Total
                       </td>
                       <td className="pt-1 pr-3">{inTotal ?? ""}</td>
@@ -304,7 +289,7 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
                 }}
                 className={smallBtn}
               >
-                + Add tag
+                + Add line
               </button>
             )}
           </div>
