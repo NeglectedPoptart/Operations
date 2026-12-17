@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { daysSince, formatTimestampSlash, isoDateOf } from "@/lib/dates";
 import { OVERDUE_DAYS } from "@/lib/invoicingParse";
 import type { Broker } from "@/lib/types";
-import { toggleNeedsReview, toggleRequestStatement, reorderBrokers, setBrokerActive } from "./actions";
+import { logInvoicingOpened, toggleNeedsReview, toggleRequestStatement, reorderBrokers, setBrokerActive } from "./actions";
 
 // Green when the Statement Checker was run on this carrier within the last
 // 2 days (of whatever "today" is when the page loads) - a quick "have I
@@ -51,6 +51,9 @@ export default function BrokerListClient({
   overdueCounts: Record<string, number>;
   lastAddedAt: Record<string, string>;
 }) {
+  useEffect(() => {
+    logInvoicingOpened().catch(() => {});
+  }, []);
   // Active brokers stay in their own drag-orderable list (unchanged from
   // before); inactive ones move to a separate, non-reorderable list sorted
   // by name - toggling active/inactive moves a broker between the two.

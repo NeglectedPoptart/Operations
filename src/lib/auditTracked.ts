@@ -6,7 +6,7 @@
 // for them). Edit this list to add or drop someone.
 export const TRACKED_HANDLES = ["ecullers", "bturner", "rhalim", "emota", "nhalim", "tsulay"];
 
-export type AuditEventType = "login" | "ar_open" | "ar_upload" | "ar_change" | "hbw_open" | "hbw_upload" | "hbw_change";
+export type AuditEventType = "login" | "ar_open" | "ar_upload" | "ar_change" | "hbw_open" | "hbw_upload" | "hbw_change" | "li_open" | "li_upload" | "li_change";
 
 export const AUDIT_EVENT_LABELS: Record<AuditEventType, string> = {
   login: "Login",
@@ -16,6 +16,9 @@ export const AUDIT_EVENT_LABELS: Record<AuditEventType, string> = {
   hbw_open: "Opened HBW",
   hbw_upload: "HBW upload",
   hbw_change: "HBW change",
+  li_open: "Opened Logistics Invoicing",
+  li_upload: "Invoicing upload / check",
+  li_change: "Invoicing change",
 };
 
 export function isTrackedEmail(email: string | null | undefined): boolean {

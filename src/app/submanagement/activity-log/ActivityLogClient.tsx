@@ -16,6 +16,9 @@ const EVENT_BADGE: Record<AuditEventType, string> = {
   hbw_open: "bg-gray-200 text-gray-800 dark:bg-white/10 dark:text-white/80",
   hbw_upload: "bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300",
   hbw_change: "bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300",
+  li_open: "bg-gray-200 text-gray-800 dark:bg-white/10 dark:text-white/80",
+  li_upload: "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300",
+  li_change: "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300",
 };
 
 function handleOf(email: string): string {
@@ -75,6 +78,10 @@ export default function ActivityLogClient({
         lastHbwUpload: latest("hbw_upload"),
         lastHbwChange: latest("hbw_change"),
         hbwChangesThisWeek: mine.filter((r) => r.event_type === "hbw_change" && new Date(r.created_at).getTime() >= weekAgo).length,
+        lastLiOpen: latest("li_open"),
+        lastLiUpload: latest("li_upload"),
+        lastLiChange: latest("li_change"),
+        liChangesThisWeek: mine.filter((r) => r.event_type === "li_change" && new Date(r.created_at).getTime() >= weekAgo).length,
       };
     });
   }, [rows, nowMs, timezoneByEmail]);
@@ -109,6 +116,10 @@ export default function ActivityLogClient({
               <th className="px-2 py-2">Last HBW Upload</th>
               <th className="px-2 py-2">Last HBW Change</th>
               <th className="px-2 py-2 text-right">HBW Changes (7 days)</th>
+              <th className="px-2 py-2">Last Opened Invoicing</th>
+              <th className="px-2 py-2">Last Invoicing Upload / Check</th>
+              <th className="px-2 py-2">Last Invoicing Change</th>
+              <th className="px-2 py-2 text-right">Invoicing Changes (7 days)</th>
             </tr>
           </thead>
           <tbody>
@@ -138,6 +149,16 @@ export default function ActivityLogClient({
                   <When ts={s.lastHbwChange} theirZone={s.zone} />
                 </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{s.hbwChangesThisWeek}</td>
+                <td className="px-2 py-1.5">
+                  <When ts={s.lastLiOpen} theirZone={s.zone} />
+                </td>
+                <td className="px-2 py-1.5">
+                  <When ts={s.lastLiUpload} theirZone={s.zone} />
+                </td>
+                <td className="px-2 py-1.5">
+                  <When ts={s.lastLiChange} theirZone={s.zone} />
+                </td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{s.liChangesThisWeek}</td>
               </tr>
             ))}
           </tbody>

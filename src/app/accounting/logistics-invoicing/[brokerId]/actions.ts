@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { extractText, getDocumentProxy } from "unpdf";
 import { createClient } from "@/lib/supabase/server";
+import { logActivity } from "@/lib/auditLog";
 import { mergeInvoices } from "@/lib/invoiceImport";
 import type { ParsedInvoiceRow } from "@/lib/invoicingParse";
 import type { InvoiceStatement, InvoiceStatus } from "@/lib/types";
@@ -22,6 +23,14 @@ export async function extractPdfText(formData: FormData): Promise<{ text: string
   }
 }
 
+async function carrierName(supabase: Awaited<ReturnType<typeof createClient>>, brokerId: string): Promise<string> {
+  const { data } = await supabase.from("brokers").select("name").eq("id", brokerId).maybeSingle();
+  return (data?.name as string | undefined) ?? "a carrier";
+}
+
+const STATUS_LABEL: Record<string, string> = { pending: "Pending", done: "Done" };
+const statusText = (s: string | null | undefined) => (s ? STATUS_LABEL[s] ?? s : "no status");
+
 function revalidateAll(brokerId: string) {
   revalidatePath(`/accounting/logistics-invoicing/${brokerId}`);
   revalidatePath("/accounting/logistics-invoicing");
@@ -36,6 +45,11 @@ export async function importInvoices(brokerId: string, rows: ParsedInvoiceRow[])
   const supabase = await createClient();
   const { inserted } = await mergeInvoices(supabase, brokerId, rows);
   if (inserted.length > 0) revalidateAll(brokerId);
+  await logActivity("li_upload", `Added ${inserted.length} new invoice${inserted.length === 1 ? "" : "s"} to ${await carrierName(supabase, brokerId)} (${rows.length - inserted.length} already on the list)`, {
+    broker_id: brokerId,
+    added: inserted.length,
+    already_there: rows.length - inserted.length,
+  });
   return inserted as unknown as InvoiceStatement[];
 }
 
@@ -56,13 +70,28 @@ export async function updateInvoiceStatement(
   patch: Partial<Pick<InvoiceStatement, "status" | "notes" | "flagged">>,
 ) {
   const supabase = await createClient();
-  const { data: before } = await supabase.from("invoice_statements").select("status, notes").eq("id", id).maybeSingle();
+  const { data: before } = await supabase.from("invoice_statements").select("status, notes, flagged, invoice_no").eq("id", id).maybeSingle();
   const { error } = await supabase.from("invoice_statements").update(patch).eq("id", id);
   if (error) throw new Error(error.message);
   const statusChanged = patch.status !== undefined && (patch.status ?? null) !== (before?.status ?? null);
   const notesChanged = patch.notes !== undefined && (patch.notes?.trim() || null) !== ((before?.notes as string | null | undefined)?.trim() || null);
   if (statusChanged || notesChanged) {
     await bumpBrokerActivity(supabase, brokerId);
+  }
+  const flagChanged = patch.flagged !== undefined && Boolean(patch.flagged) !== Boolean(before?.flagged);
+  if (statusChanged || notesChanged || flagChanged) {
+    const bits = [
+      statusChanged ? `status ${statusText(before?.status as string | null)} -> ${statusText(patch.status)}` : "",
+      notesChanged ? `note ${(patch.notes?.trim() ?? "") ? "changed" : "cleared"}` : "",
+      flagChanged ? (patch.flagged ? "flagged" : "flag cleared") : "",
+    ].filter(Boolean);
+    await logActivity("li_change", `${await carrierName(supabase, brokerId)} invoice ${(before?.invoice_no as string | undefined) ?? id}: ${bits.join("; ")}`, {
+      broker_id: brokerId,
+      invoice_id: id,
+      status_from: before?.status ?? null,
+      status_to: statusChanged ? patch.status ?? null : undefined,
+      note: notesChanged ? patch.notes ?? null : undefined,
+    });
   }
   revalidateAll(brokerId);
 }
@@ -73,7 +102,9 @@ export async function setInvoiceStatus(id: string, brokerId: string, status: Inv
 
 export async function deleteInvoiceStatement(id: string, brokerId: string) {
   const supabase = await createClient();
+  const { data: before } = await supabase.from("invoice_statements").select("invoice_no, status").eq("id", id).maybeSingle();
   const { error } = await supabase.from("invoice_statements").delete().eq("id", id);
   if (error) throw new Error(error.message);
+  await logActivity("li_change", `Deleted ${await carrierName(supabase, brokerId)} invoice ${(before?.invoice_no as string | undefined) ?? id} (was ${statusText(before?.status as string | null)})`, { broker_id: brokerId, invoice_id: id });
   revalidateAll(brokerId);
 }

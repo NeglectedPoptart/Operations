@@ -3,7 +3,21 @@
 import { revalidatePath } from "next/cache";
 import { extractText, getDocumentProxy } from "unpdf";
 import { createClient } from "@/lib/supabase/server";
+import { logActivity } from "@/lib/auditLog";
 import type { InvoiceStatement } from "@/lib/types";
+
+// Carrier name for the Activity Log lines (never throws).
+async function carrierName(supabase: Awaited<ReturnType<typeof createClient>>, brokerId: string): Promise<string> {
+  const { data } = await supabase.from("brokers").select("name").eq("id", brokerId).maybeSingle();
+  return (data?.name as string | undefined) ?? "a carrier";
+}
+
+// Called when someone opens Logistics Invoicing (the carrier list, or one carrier's page) - for the Activity Log.
+export async function logInvoicingOpened(brokerId?: string) {
+  const supabase = await createClient();
+  const name = brokerId ? await carrierName(supabase, brokerId) : null;
+  await logActivity("li_open", name ? `Opened Logistics Invoicing - ${name}` : "Opened Logistics Invoicing", brokerId ? { broker_id: brokerId } : undefined);
+}
 
 function revalidateAll(brokerId: string) {
   revalidatePath(`/accounting/logistics-invoicing/${brokerId}`);
@@ -36,6 +50,7 @@ export async function toggleRequestStatement(brokerId: string, value: boolean) {
   const supabase = await createClient();
   const { error } = await supabase.from("brokers").update({ request_statement: value }).eq("id", brokerId);
   if (error) throw new Error(error.message);
+  await logActivity("li_change", `${value ? "Turned on" : "Turned off"} Request Statement for ${await carrierName(supabase, brokerId)}`, { broker_id: brokerId, request_statement: value });
   revalidatePath("/accounting/logistics-invoicing");
 }
 
@@ -47,6 +62,7 @@ export async function toggleNeedsReview(brokerId: string, value: boolean) {
     .update({ needs_review: value, needs_review_at: value ? new Date().toISOString() : null })
     .eq("id", brokerId);
   if (error) throw new Error(/needs_review/.test(error.message) ? "Flag for review isn't set up yet - run migration 177." : error.message);
+  await logActivity("li_change", `${value ? "Flagged" : "Cleared the review flag on"} ${await carrierName(supabase, brokerId)}`, { broker_id: brokerId, needs_review: value });
   revalidatePath("/accounting/logistics-invoicing");
 }
 
@@ -57,6 +73,7 @@ export async function setBrokerActive(brokerId: string, active: boolean) {
   const supabase = await createClient();
   const { error } = await supabase.from("brokers").update({ active }).eq("id", brokerId);
   if (error) throw new Error(error.message);
+  await logActivity("li_change", `${await carrierName(supabase, brokerId)}: ${active ? "marked actively used" : "moved to Not Actively Using"}`, { broker_id: brokerId, active });
   revalidatePath("/accounting/logistics-invoicing");
   revalidatePath("/logistics/board");
 }
@@ -71,6 +88,7 @@ export async function reorderBrokers(orderedIds: string[]) {
   );
   const failed = results.find((r) => r.error);
   if (failed?.error) throw new Error(failed.error.message);
+  await logActivity("li_change", "Rearranged the carrier tiles on Logistics Invoicing");
   revalidatePath("/accounting/logistics-invoicing");
 }
 
@@ -133,6 +151,18 @@ export async function applyStatementCheck(
     .update({ last_statement_checked_at: new Date().toISOString() })
     .eq("id", brokerId);
   if (checkedError) throw new Error(checkedError.message);
+
+  const parts = [
+    realRemove.length > 0 ? `removed ${realRemove.length} paid` : "",
+    realDoneFlag.length > 0 ? `marked ${realDoneFlag.length} Done and flagged` : "",
+    realPending.length > 0 ? `marked ${realPending.length} Pending` : "",
+  ].filter(Boolean);
+  await logActivity("li_upload", `Statement check for ${await carrierName(supabase, brokerId)}: ${parts.length > 0 ? parts.join(", ") : "no changes needed"}`, {
+    broker_id: brokerId,
+    removed: realRemove.length,
+    done_flagged: realDoneFlag.length,
+    pending: realPending.length,
+  });
 
   revalidateAll(brokerId);
 }

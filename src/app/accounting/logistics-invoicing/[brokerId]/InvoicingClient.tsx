@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { carrierKeyForBrokerName, CARRIER_PARSERS, CSV_CARRIERS } from "@/lib/carrierStatementParse";
 import { daysSince, formatDateSlash } from "@/lib/dates";
@@ -8,7 +8,7 @@ import { copyOrDownloadPng, renderPriceSheetPng, type CanvasBlock } from "@/lib/
 import { OVERDUE_DAYS, parsePastedInvoices, type ParsedInvoiceRow, type ParseResult } from "@/lib/invoicingParse";
 import type { Broker, InvoiceStatement, InvoiceStatus } from "@/lib/types";
 import { deleteInvoiceStatement, extractPdfText, importInvoices, updateInvoiceStatement } from "./actions";
-import { getInvoiceStatementsForBroker } from "../actions";
+import { getInvoiceStatementsForBroker, logInvoicingOpened } from "../actions";
 import StatementCheckerClient from "../StatementCheckerClient";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
@@ -151,6 +151,9 @@ export default function InvoicingClient({
   initialItems: InvoiceStatement[];
 }) {
   const confirm = useConfirm();
+  useEffect(() => {
+    logInvoicingOpened(broker.id).catch(() => {});
+  }, [broker.id]);
   const [items, setItems] = useState(initialItems);
   const [previewRows, setPreviewRows] = useState<PreviewRow[] | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
