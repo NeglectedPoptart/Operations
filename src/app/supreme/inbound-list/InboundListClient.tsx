@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendOtEmail, setInboundMark, setInboundNote, setInboundOt, setInboundTruck, type InboundMark } from "./actions";
+import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendOtEmail, setInboundMark, setInboundNote, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
 
 export interface InboundListRow {
   id: string;
@@ -29,6 +29,8 @@ export interface InboundListRow {
   note: string | null;
   // Overtime needed to handle this line - shown circled in red.
   ot_required?: boolean;
+  // Moved to the "For tomorrow" table at the bottom.
+  for_tomorrow?: boolean;
   // Lines that came on the same truck share this number (billing is per truck).
   truck_group?: number | null;
 }
@@ -185,6 +187,16 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     }
   }
 
+  async function toggleTomorrow(id: string, on: boolean) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, for_tomorrow: on } : r)));
+    const res = await setInboundTomorrow(id, on);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -198,8 +210,9 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     const w = (r.whse ?? "").trim();
     return w !== "" && !/^0*1$/.test(w);
   };
-  const mainRows = rows.filter((r) => !isDirect(r));
-  const directRows = rows.filter(isDirect);
+  const mainRows = rows.filter((r) => !r.for_tomorrow && !isDirect(r));
+  const directRows = rows.filter((r) => !r.for_tomorrow && isDirect(r));
+  const tomorrowRows = rows.filter((r) => r.for_tomorrow);
 
   // One table of lines (the main list, or the ones loading direct).
   const renderTable = (list: InboundListRow[]) => (
@@ -261,6 +274,13 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                               className={`ml-1 rounded-full border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.ot_required ? "border-red-600 bg-white text-red-600" : "border-black/30 text-black/40 hover:border-red-500 hover:text-red-600"}`}
                             >
                               OT
+                            </button>
+                            <button
+                              title={r.for_tomorrow ? "For tomorrow (click to put it back on today's list)" : "Move to the For tomorrow table"}
+                              onClick={() => void toggleTomorrow(r.id, !r.for_tomorrow)}
+                              className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.for_tomorrow ? "border-blue-600 bg-white text-blue-600" : "border-black/30 text-black/40 hover:border-blue-500 hover:text-blue-600"}`}
+                            >
+                              Tmrw
                             </button>
                           </span>
                         </td>
@@ -393,7 +413,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
               Clear this day
             </button>
           </div>
-          {directRows.length > 0 && <h2 className="text-lg font-bold">Warehouse 01 <span className="text-sm font-normal text-black/50 dark:text-white/50">({mainRows.length})</span></h2>}
+          {(directRows.length > 0 || tomorrowRows.length > 0) && <h2 className="text-lg font-bold">Warehouse 01 <span className="text-sm font-normal text-black/50 dark:text-white/50">({mainRows.length})</span></h2>}
           {renderTable(mainRows)}
           {directRows.length > 0 && (
             <div className="space-y-1.5 pt-2">
@@ -401,6 +421,14 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                 Loading direct <span className="text-sm font-normal text-black/50 dark:text-white/50">({directRows.length} - any warehouse other than 01)</span>
               </h2>
               {renderTable(directRows)}
+            </div>
+          )}
+          {tomorrowRows.length > 0 && (
+            <div className="space-y-1.5 pt-2">
+              <h2 className="flex items-baseline gap-2 text-lg font-bold">
+                For tomorrow <span className="text-sm font-normal text-black/50 dark:text-white/50">({tomorrowRows.length})</span>
+              </h2>
+              {renderTable(tomorrowRows)}
             </div>
           )}
         </>

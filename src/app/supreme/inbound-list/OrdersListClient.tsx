@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
-import { clearOrdersDay, saveOrdersScreenshot, setOrderMark, setOrderNote, setOrderOt, type InboundMark } from "./actions";
+import { clearOrdersDay, saveOrdersScreenshot, setOrderMark, setOrderNote, setOrderOt, setOrderTomorrow, type InboundMark } from "./actions";
 
 export interface OrderListRow {
   id: string;
@@ -30,6 +30,8 @@ export interface OrderListRow {
   pallets: string | null;
   mark: InboundMark;
   ot_required?: boolean;
+  // Moved to the "For tomorrow" table at the bottom.
+  for_tomorrow?: boolean;
   note: string | null;
 }
 
@@ -140,6 +142,16 @@ export default function OrdersListClient({ listDate, initialRows, savedDates }: 
     }
   }
 
+  async function toggleTomorrow(id: string, on: boolean) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, for_tomorrow: on } : r)));
+    const res = await setOrderTomorrow(id, on);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -149,6 +161,69 @@ export default function OrdersListClient({ listDate, initialRows, savedDates }: 
   }
 
   const count = (m: InboundMark) => rows.filter((r) => r.mark === m).length;
+  const todayRows = rows.filter((r) => !r.for_tomorrow);
+  const tomorrowRows = rows.filter((r) => r.for_tomorrow);
+
+  const renderTable = (list: OrderListRow[]) => (
+  <div className="overflow-x-auto rounded-lg border border-black/15 dark:border-white/15">
+    <table className="w-full border-collapse text-[13px]">
+      <thead>
+        <tr className="bg-black/5 text-left text-xs dark:bg-white/10">
+          <th className="px-1.5 py-1.5">Mark</th>
+          {COLUMNS.map((c) => (
+            <th key={c.key} className={`whitespace-nowrap px-1.5 py-1.5 ${c.right ? "text-right" : ""}`}>
+              {c.label}
+            </th>
+          ))}
+          <th className="px-1.5 py-1.5">Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {list.map((r) => {
+          const m = MARKS.find((x) => x.mark === r.mark);
+          return (
+            <tr key={r.id} onClick={() => mark(r.id, CYCLE[(CYCLE.indexOf(r.mark) + 1) % CYCLE.length])} className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}>
+              <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
+                <span className="flex items-center gap-1">
+                  {MARKS.map((x) => (
+                    <button
+                      key={x.mark}
+                      title={r.mark === x.mark ? `${x.label} (click to clear)` : x.label}
+                      onClick={() => mark(r.id, r.mark === x.mark ? "none" : x.mark)}
+                      className={`h-4 w-4 rounded-full border ${x.dot} ${r.mark === x.mark ? "border-2 border-white ring-2 ring-blue-500" : "border-black/30 opacity-70 hover:opacity-100"}`}
+                    />
+                  ))}
+                  <button
+                    title={r.ot_required ? "OT required (click to clear)" : "Mark OT required"}
+                    onClick={() => void toggleOt(r.id, !r.ot_required)}
+                    className={`ml-1 rounded-full border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.ot_required ? "border-red-600 bg-white text-red-600" : "border-black/30 text-black/40 hover:border-red-500 hover:text-red-600"}`}
+                  >
+                    OT
+                  </button>
+                  <button
+                    title={r.for_tomorrow ? "For tomorrow (click to put it back on today's list)" : "Move to the For tomorrow table"}
+                    onClick={() => void toggleTomorrow(r.id, !r.for_tomorrow)}
+                    className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.for_tomorrow ? "border-blue-600 bg-white text-blue-600" : "border-black/30 text-black/40 hover:border-blue-500 hover:text-blue-600"}`}
+                  >
+                    Tmrw
+                  </button>
+                </span>
+              </td>
+              {COLUMNS.map((c) => (
+                <td key={c.key} className={`${c.wrap ? "" : "whitespace-nowrap"} px-1.5 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""} ${r.ot_required ? `font-bold ${OT_EDGE}` : ""}`}>
+                  {(r[c.key] as string | null) ?? ""}
+                </td>
+              ))}
+              <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
+                <input defaultValue={r.note ?? ""} onBlur={(e) => void note(r.id, e.target.value)} placeholder="note" className="w-full min-w-[7rem] rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black" />
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  </div>
+  );
 
   return (
     <div className="space-y-3">
@@ -204,57 +279,15 @@ export default function OrdersListClient({ listDate, initialRows, savedDates }: 
               Clear this day
             </button>
           </div>
-          <div className="overflow-x-auto rounded-lg border border-black/15 dark:border-white/15">
-            <table className="w-full border-collapse text-[13px]">
-              <thead>
-                <tr className="bg-black/5 text-left text-xs dark:bg-white/10">
-                  <th className="px-1.5 py-1.5">Mark</th>
-                  {COLUMNS.map((c) => (
-                    <th key={c.key} className={`whitespace-nowrap px-1.5 py-1.5 ${c.right ? "text-right" : ""}`}>
-                      {c.label}
-                    </th>
-                  ))}
-                  <th className="px-1.5 py-1.5">Notes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const m = MARKS.find((x) => x.mark === r.mark);
-                  return (
-                    <tr key={r.id} onClick={() => mark(r.id, CYCLE[(CYCLE.indexOf(r.mark) + 1) % CYCLE.length])} className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}>
-                      <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
-                        <span className="flex items-center gap-1">
-                          {MARKS.map((x) => (
-                            <button
-                              key={x.mark}
-                              title={r.mark === x.mark ? `${x.label} (click to clear)` : x.label}
-                              onClick={() => mark(r.id, r.mark === x.mark ? "none" : x.mark)}
-                              className={`h-4 w-4 rounded-full border ${x.dot} ${r.mark === x.mark ? "border-2 border-white ring-2 ring-blue-500" : "border-black/30 opacity-70 hover:opacity-100"}`}
-                            />
-                          ))}
-                          <button
-                            title={r.ot_required ? "OT required (click to clear)" : "Mark OT required"}
-                            onClick={() => void toggleOt(r.id, !r.ot_required)}
-                            className={`ml-1 rounded-full border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.ot_required ? "border-red-600 bg-white text-red-600" : "border-black/30 text-black/40 hover:border-red-500 hover:text-red-600"}`}
-                          >
-                            OT
-                          </button>
-                        </span>
-                      </td>
-                      {COLUMNS.map((c) => (
-                        <td key={c.key} className={`${c.wrap ? "" : "whitespace-nowrap"} px-1.5 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""} ${r.ot_required ? `font-bold ${OT_EDGE}` : ""}`}>
-                          {(r[c.key] as string | null) ?? ""}
-                        </td>
-                      ))}
-                      <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
-                        <input defaultValue={r.note ?? ""} onBlur={(e) => void note(r.id, e.target.value)} placeholder="note" className="w-full min-w-[7rem] rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black" />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {renderTable(todayRows)}
+          {tomorrowRows.length > 0 && (
+            <div className="space-y-1.5 pt-2">
+              <h2 className="flex items-baseline gap-2 text-lg font-bold">
+                For tomorrow <span className="text-sm font-normal text-black/50 dark:text-white/50">({tomorrowRows.length})</span>
+              </h2>
+              {renderTable(tomorrowRows)}
+            </div>
+          )}
         </>
       )}
     </div>
