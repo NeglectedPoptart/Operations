@@ -114,6 +114,11 @@ export function computeLoadChanges(
       }
   }
 
+  // Loading ETA: when the load will be ready to pick up. (Ticking Ready to load clears the ETA on save, and the carrier already gets
+  // its own "ready to load" notice, so that line starts unticked.)
+  const readyNow = formData.get("ready_to_load") === "1";
+  add("ready_to_load", "Ready to load", load.ready_to_load ? "Yes" : "No", readyNow ? "Yes" : "No", false);
+  add("ready_eta", "Loading ETA (ready ETA)", show(load.ready_eta), readyNow ? BLANK : show(get("ready_eta")), true);
   add("pickup_eta", "Carrier's ETA to pickup", show(load.pickup_eta), show(get("pickup_eta")), false);
   add("notes", "Notes", show(load.notes), show(get("notes")), false);
   add("eta_note", "ETA / update note", show(load.eta_note), show(get("eta_note")), false);
