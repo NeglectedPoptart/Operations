@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendOtEmail, setInboundMark, setInboundNote, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
+import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendOtEmail, setInboundMark, setInboundDirect, setInboundNote, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
 
 export interface InboundListRow {
   id: string;
@@ -31,6 +31,8 @@ export interface InboundListRow {
   ot_required?: boolean;
   // Moved to the "For tomorrow" table at the bottom.
   for_tomorrow?: boolean;
+  // Hand-picked table: true = Loading direct, false = Warehouse 01, null = by the warehouse it prints.
+  direct_override?: boolean | null;
   // Lines that came on the same truck share this number (billing is per truck).
   truck_group?: number | null;
 }
@@ -197,6 +199,16 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     }
   }
 
+  async function toggleDirect(id: string, direct: boolean) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, direct_override: direct } : r)));
+    const res = await setInboundDirect(id, direct);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -207,6 +219,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
 
   // Warehouse 01 is the main list; anything on another warehouse is loading direct.
   const isDirect = (r: InboundListRow) => {
+    if (r.direct_override != null) return r.direct_override;
     const w = (r.whse ?? "").trim();
     return w !== "" && !/^0*1$/.test(w);
   };
@@ -281,6 +294,13 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                               className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.for_tomorrow ? "border-blue-600 bg-white text-blue-600" : "border-black/30 text-black/40 hover:border-blue-500 hover:text-blue-600"}`}
                             >
                               Tmrw
+                            </button>
+                            <button
+                              title={isDirect(r) ? "Move to the Warehouse 01 table" : "Move to the Loading direct table"}
+                              onClick={() => void toggleDirect(r.id, !isDirect(r))}
+                              className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${isDirect(r) ? "border-purple-600 bg-white text-purple-600" : "border-black/30 text-black/40 hover:border-purple-500 hover:text-purple-600"}`}
+                            >
+                              Dir
                             </button>
                           </span>
                         </td>

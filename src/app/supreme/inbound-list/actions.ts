@@ -45,11 +45,11 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
 
   const { data: old, error: oldError } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_inbound_rows/.test(oldError.message) ? SETUP : oldError.message };
-  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; truck: number | null; tomorrow: boolean }[]>();
-  for (const o of (old ?? []) as { whse: string | null; type: string | null; document: string | null; truck_ref: string | null; mark: string; note: string | null; ot_required?: boolean; truck_group?: number | null; for_tomorrow?: boolean }[]) {
-    if (o.mark === "none" && !o.note && !o.ot_required && !o.truck_group && !o.for_tomorrow) continue;
+  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; truck: number | null; tomorrow: boolean; direct: boolean | null }[]>();
+  for (const o of (old ?? []) as { whse: string | null; type: string | null; document: string | null; truck_ref: string | null; mark: string; note: string | null; ot_required?: boolean; truck_group?: number | null; for_tomorrow?: boolean; direct_override?: boolean | null }[]) {
+    if (o.mark === "none" && !o.note && !o.ot_required && !o.truck_group && !o.for_tomorrow && o.direct_override == null) continue;
     const k = keyOf(o);
-    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, truck: o.truck_group ?? null, tomorrow: !!o.for_tomorrow }]);
+    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, truck: o.truck_group ?? null, tomorrow: !!o.for_tomorrow, direct: o.direct_override ?? null }]);
   }
 
   const by = await personName(supabase, user);
@@ -57,7 +57,7 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
   const rows = read.rows.map((cells, position) => {
     const carry = carried.get(keyOf(cells))?.shift();
     if (carry) kept++;
-    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ...(carry?.ot ? { ot_required: true } : {}), ...(carry?.truck ? { truck_group: carry.truck } : {}), ...(carry?.tomorrow ? { for_tomorrow: true } : {}) };
+    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ...(carry?.ot ? { ot_required: true } : {}), ...(carry?.truck ? { truck_group: carry.truck } : {}), ...(carry?.tomorrow ? { for_tomorrow: true } : {}), ...(carry?.direct != null ? { direct_override: carry.direct } : {}) };
     for (const c of DAILY_INBOUND_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
     return row;
   });
@@ -93,6 +93,14 @@ export async function setInboundTomorrow(id: string, on: boolean): Promise<{ ok:
   if (!user) return { error: "Only the Supreme account can use this page." };
   const { error } = await supabase.from("daily_inbound_rows").update({ for_tomorrow: on }).eq("id", id);
   return error ? { error: /for_tomorrow/.test(error.message) ? "Run migration 227 first (For tomorrow)." : error.message } : { ok: true };
+}
+
+// Moves a line to the Loading direct table, or back to the Warehouse 01 table (overrides the warehouse it prints).
+export async function setInboundDirect(id: string, direct: boolean): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { error } = await supabase.from("daily_inbound_rows").update({ direct_override: direct }).eq("id", id);
+  return error ? { error: /direct_override/.test(error.message) ? "Run migration 228 first (move to Loading direct)." : error.message } : { ok: true };
 }
 
 // Puts the chosen lines on one truck (they share a number), or - with group false - takes them off their truck. Billing is per truck.
