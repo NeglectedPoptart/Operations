@@ -42,132 +42,123 @@ function When({ ts, theirZone }: { ts: string | null; theirZone?: string | null 
   );
 }
 
-// nowMs comes from the server render: Date.now() directly in a client render
-// is flagged as impure.
-export default function ActivityLogClient({
-  rows,
-  nowMs,
-  timezoneByEmail,
-}: {
-  rows: AuditLogRow[];
-  nowMs: number;
-  timezoneByEmail: Record<string, string>;
-}) {
-  // The zone an event happened in: recorded on the event itself, else the
-  // person's current zone (older entries).
-  const zoneFor = (r: AuditLogRow) => r.user_timezone ?? timezoneByEmail[r.user_email.toLowerCase()] ?? null;
+// One area of the app per section - its own summary of who did what last, and its own list with its own filters.
+interface Area {
+  id: string;
+  title: string;
+  blurb: string;
+  open?: AuditEventType;
+  upload?: AuditEventType;
+  uploadLabel?: string;
+  change?: AuditEventType;
+  login?: AuditEventType;
+}
+
+const AREAS: Area[] = [
+  { id: "login", title: "Logins", blurb: "Sign-ins.", login: "login" },
+  { id: "ar", title: "Accounts Receivable", blurb: "AR opens, report uploads and edits.", open: "ar_open", upload: "ar_upload", uploadLabel: "Upload", change: "ar_change" },
+  { id: "hbw", title: "HBW", blurb: "HBW opens, uploads and edits.", open: "hbw_open", upload: "hbw_upload", uploadLabel: "Upload", change: "hbw_change" },
+  {
+    id: "li",
+    title: "Logistics Invoicing",
+    blurb: "Logistics Invoicing opens, statement uploads / checks and changes.",
+    open: "li_open",
+    upload: "li_upload",
+    uploadLabel: "Upload / Check",
+    change: "li_change",
+  },
+];
+
+const typesOf = (a: Area): AuditEventType[] => [a.login, a.open, a.upload, a.change].filter((t): t is AuditEventType => Boolean(t));
+
+function AreaSection({ area, rows, nowMs, timezoneByEmail }: { area: Area; rows: AuditLogRow[]; nowMs: number; timezoneByEmail: Record<string, string> }) {
+  const types = typesOf(area);
+  const mineRows = useMemo(() => {
+    const own = typesOf(area);
+    return rows.filter((r) => own.includes(r.event_type));
+  }, [rows, area]);
   const [person, setPerson] = useState("");
   const [eventType, setEventType] = useState("");
+  const [search, setSearch] = useState("");
+  const zoneFor = (r: AuditLogRow) => r.user_timezone ?? timezoneByEmail[r.user_email.toLowerCase()] ?? null;
 
-  // Rows arrive newest first, so the first match per person/event is the
-  // latest one.
+  // Rows arrive newest first, so the first match per person/event is the latest one.
   const summary = useMemo(() => {
     const weekAgo = nowMs - 7 * 24 * 60 * 60 * 1000;
     return TRACKED_HANDLES.map((handle) => {
-      const mine = rows.filter((r) => handleOf(r.user_email) === handle);
-      const latest = (type: AuditEventType) => mine.find((r) => r.event_type === type)?.created_at ?? null;
+      const mine = mineRows.filter((r) => handleOf(r.user_email) === handle);
+      const latest = (type?: AuditEventType) => (type ? mine.find((r) => r.event_type === type)?.created_at ?? null : null);
+      const countWeek = (type?: AuditEventType) => (type ? mine.filter((r) => r.event_type === type && new Date(r.created_at).getTime() >= weekAgo).length : 0);
       return {
         handle,
         zone: mine[0]?.user_timezone ?? timezoneByEmail[`${handle}@harvestbestinc.com`] ?? null,
-        lastLogin: latest("login"),
-        lastArOpen: latest("ar_open"),
-        lastUpload: latest("ar_upload"),
-        lastChange: latest("ar_change"),
-        changesThisWeek: mine.filter((r) => r.event_type === "ar_change" && new Date(r.created_at).getTime() >= weekAgo).length,
-        lastHbwOpen: latest("hbw_open"),
-        lastHbwUpload: latest("hbw_upload"),
-        lastHbwChange: latest("hbw_change"),
-        hbwChangesThisWeek: mine.filter((r) => r.event_type === "hbw_change" && new Date(r.created_at).getTime() >= weekAgo).length,
-        lastLiOpen: latest("li_open"),
-        lastLiUpload: latest("li_upload"),
-        lastLiChange: latest("li_change"),
-        liChangesThisWeek: mine.filter((r) => r.event_type === "li_change" && new Date(r.created_at).getTime() >= weekAgo).length,
+        lastLogin: latest(area.login),
+        lastOpen: latest(area.open),
+        lastUpload: latest(area.upload),
+        lastChange: latest(area.change),
+        weekChanges: area.login ? countWeek(area.login) : countWeek(area.change),
       };
     });
-  }, [rows, nowMs, timezoneByEmail]);
+  }, [mineRows, nowMs, timezoneByEmail, area]);
 
-  const visible = useMemo(
-    () => rows.filter((r) => (!person || handleOf(r.user_email) === person) && (!eventType || r.event_type === eventType)),
-    [rows, person, eventType],
-  );
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return mineRows.filter(
+      (r) =>
+        (!person || handleOf(r.user_email) === person) &&
+        (!eventType || r.event_type === eventType) &&
+        (!q || r.summary.toLowerCase().includes(q) || handleOf(r.user_email).includes(q)),
+    );
+  }, [mineRows, person, eventType, search]);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Activity Log</h1>
-        <p className="text-sm text-black/60 dark:text-white/60">
-          Logins, Accounts Receivable opens, AR report uploads and AR edits, plus HBW opens, uploads and edits, for the people below. Records actions only
-          - not keystrokes.
-        </p>
-      </div>
+    <CollapsibleSection id={`activity-${area.id}`} title={area.title} note={`${mineRows.length} event${mineRows.length === 1 ? "" : "s"}`}>
+      <div className="space-y-3">
+        <p className="text-xs text-black/50 dark:text-white/50">{area.blurb}</p>
 
-      <CollapsibleSection id="activity-latest" title="Latest Activity by Person">
-      <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10">
-        <table className="w-full text-sm">
-          <thead className="bg-black/5 text-left dark:bg-white/5">
-            <tr>
-              <th className="px-2 py-2">Person</th>
-              <th className="px-2 py-2">Last Login</th>
-              <th className="px-2 py-2">Last Opened AR</th>
-              <th className="px-2 py-2">Last AR Upload</th>
-              <th className="px-2 py-2">Last AR Change</th>
-              <th className="px-2 py-2 text-right">Changes (7 days)</th>
-              <th className="px-2 py-2">Last Opened HBW</th>
-              <th className="px-2 py-2">Last HBW Upload</th>
-              <th className="px-2 py-2">Last HBW Change</th>
-              <th className="px-2 py-2 text-right">HBW Changes (7 days)</th>
-              <th className="px-2 py-2">Last Opened Invoicing</th>
-              <th className="px-2 py-2">Last Invoicing Upload / Check</th>
-              <th className="px-2 py-2">Last Invoicing Change</th>
-              <th className="px-2 py-2 text-right">Invoicing Changes (7 days)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {summary.map((s) => (
-              <tr key={s.handle} className="border-t border-black/10 dark:border-white/10">
-                <td className="px-2 py-1.5 font-medium">{s.handle}</td>
-                <td className="px-2 py-1.5">
-                  <When ts={s.lastLogin} theirZone={s.zone} />
-                </td>
-                <td className="px-2 py-1.5">
-                  <When ts={s.lastArOpen} theirZone={s.zone} />
-                </td>
-                <td className="px-2 py-1.5">
-                  <When ts={s.lastUpload} theirZone={s.zone} />
-                </td>
-                <td className="px-2 py-1.5">
-                  <When ts={s.lastChange} theirZone={s.zone} />
-                </td>
-                <td className="px-2 py-1.5 text-right tabular-nums">{s.changesThisWeek}</td>
-                <td className="px-2 py-1.5">
-                  <When ts={s.lastHbwOpen} theirZone={s.zone} />
-                </td>
-                <td className="px-2 py-1.5">
-                  <When ts={s.lastHbwUpload} theirZone={s.zone} />
-                </td>
-                <td className="px-2 py-1.5">
-                  <When ts={s.lastHbwChange} theirZone={s.zone} />
-                </td>
-                <td className="px-2 py-1.5 text-right tabular-nums">{s.hbwChangesThisWeek}</td>
-                <td className="px-2 py-1.5">
-                  <When ts={s.lastLiOpen} theirZone={s.zone} />
-                </td>
-                <td className="px-2 py-1.5">
-                  <When ts={s.lastLiUpload} theirZone={s.zone} />
-                </td>
-                <td className="px-2 py-1.5">
-                  <When ts={s.lastLiChange} theirZone={s.zone} />
-                </td>
-                <td className="px-2 py-1.5 text-right tabular-nums">{s.liChangesThisWeek}</td>
+        <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10">
+          <table className="w-full text-sm">
+            <thead className="bg-black/5 text-left dark:bg-white/5">
+              <tr>
+                <th className="px-2 py-2">Person</th>
+                {area.login && <th className="px-2 py-2">Last Login</th>}
+                {area.open && <th className="px-2 py-2">Last Opened</th>}
+                {area.upload && <th className="px-2 py-2">Last {area.uploadLabel}</th>}
+                {area.change && <th className="px-2 py-2">Last Change</th>}
+                <th className="px-2 py-2 text-right">{area.login ? "Logins" : "Changes"} (7 days)</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      </CollapsibleSection>
+            </thead>
+            <tbody>
+              {summary.map((s) => (
+                <tr key={s.handle} className="border-t border-black/10 dark:border-white/10">
+                  <td className="px-2 py-1.5 font-medium">{s.handle}</td>
+                  {area.login && (
+                    <td className="px-2 py-1.5">
+                      <When ts={s.lastLogin} theirZone={s.zone} />
+                    </td>
+                  )}
+                  {area.open && (
+                    <td className="px-2 py-1.5">
+                      <When ts={s.lastOpen} theirZone={s.zone} />
+                    </td>
+                  )}
+                  {area.upload && (
+                    <td className="px-2 py-1.5">
+                      <When ts={s.lastUpload} theirZone={s.zone} />
+                    </td>
+                  )}
+                  {area.change && (
+                    <td className="px-2 py-1.5">
+                      <When ts={s.lastChange} theirZone={s.zone} />
+                    </td>
+                  )}
+                  <td className="px-2 py-1.5 text-right tabular-nums">{s.weekChanges}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
 
-      <CollapsibleSection id="activity-all" title="All Activity" note={`${visible.length} event${visible.length === 1 ? "" : "s"}`}>
-      <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
           <select value={person} onChange={(e) => setPerson(e.target.value)} className={field}>
             <option value="">Everyone</option>
@@ -177,21 +168,25 @@ export default function ActivityLogClient({
               </option>
             ))}
           </select>
-          <select value={eventType} onChange={(e) => setEventType(e.target.value)} className={field}>
-            <option value="">All events</option>
-            {(Object.keys(AUDIT_EVENT_LABELS) as AuditEventType[]).map((t) => (
-              <option key={t} value={t}>
-                {AUDIT_EVENT_LABELS[t]}
-              </option>
-            ))}
-          </select>
+          {types.length > 1 && (
+            <select value={eventType} onChange={(e) => setEventType(e.target.value)} className={field}>
+              <option value="">All {area.title} events</option>
+              {types.map((t) => (
+                <option key={t} value={t}>
+                  {AUDIT_EVENT_LABELS[t]}
+                </option>
+              ))}
+            </select>
+          )}
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={`Search ${area.title} activity...`} className={`${field} w-64`} />
           <span className="text-xs text-black/40 dark:text-white/40">
             {visible.length} event{visible.length === 1 ? "" : "s"}
           </span>
         </div>
-        <div className="overflow-x-auto rounded-lg border border-black/10 dark:border-white/10">
+
+        <div className="max-h-[32rem] overflow-auto rounded-lg border border-black/10 dark:border-white/10">
           <table className="w-full text-sm">
-            <thead className="bg-black/5 text-left dark:bg-white/5">
+            <thead className="sticky top-0 bg-black/5 text-left backdrop-blur dark:bg-white/5">
               <tr>
                 <th className="whitespace-nowrap px-2 py-2">When (your time - Central)</th>
                 <th className="px-2 py-2">Person</th>
@@ -228,7 +223,32 @@ export default function ActivityLogClient({
           </table>
         </div>
       </div>
-      </CollapsibleSection>
+    </CollapsibleSection>
+  );
+}
+
+// nowMs comes from the server render: Date.now() directly in a client render
+// is flagged as impure.
+export default function ActivityLogClient({
+  rows,
+  nowMs,
+  timezoneByEmail,
+}: {
+  rows: AuditLogRow[];
+  nowMs: number;
+  timezoneByEmail: Record<string, string>;
+}) {
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold">Activity Log</h1>
+        <p className="text-sm text-black/60 dark:text-white/60">
+          What the people below did in each part of the app, one section per area. Records actions only - not keystrokes.
+        </p>
+      </div>
+      {AREAS.map((a) => (
+        <AreaSection key={a.id} area={a} rows={rows} nowMs={nowMs} timezoneByEmail={timezoneByEmail} />
+      ))}
     </div>
   );
 }
