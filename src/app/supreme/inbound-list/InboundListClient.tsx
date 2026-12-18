@@ -141,7 +141,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
       const res = await saveInboundScreenshot(listDate, base64, file.type);
       if ("error" in res) setError(res.error);
       else {
-        setMsg(`Copied ${res.rows} line${res.rows === 1 ? "" : "s"}${res.kept ? ` - ${res.kept} kept their colour/note` : ""}.`);
+        setMsg(`Copied ${res.rows} line${res.rows === 1 ? "" : "s"}${res.kept ? ` - ${res.kept} kept their colour/note` : ""}${res.skipped ? ` (left out ${res.skipped} that say Received`+`)` : ""}.`);
         router.refresh();
       }
     } catch {

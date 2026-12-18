@@ -23,16 +23,25 @@ async function supreme() {
   return { supabase, user };
 }
 
+// Lines that are already finished don't belong on the day's list: a PO that says Received, an order that says Shipped.
+const saysDone = (status: unknown, word: RegExp) => {
+  const s = String(status ?? "");
+  return word.test(s) && !/\bnot\b/i.test(s);
+};
+
 const keyOf = (r: { whse?: string | null; type?: string | null; document?: string | null; truck_ref?: string | null }) => [r.whse, r.type, r.document, r.truck_ref].map((v) => (v ?? "").trim().toLowerCase()).join("|");
 
 // Reads the pasted screenshot and makes it the list for that day: the rows replace what was there, but a line that is still on the list
 // keeps its colour and note.
-export async function saveInboundScreenshot(listDate: string, base64: string, mediaType: string): Promise<{ ok: true; rows: number; kept: number } | { error: string }> {
+export async function saveInboundScreenshot(listDate: string, base64: string, mediaType: string): Promise<{ ok: true; rows: number; kept: number; skipped: number } | { error: string }> {
   const { supabase, user } = await supreme();
   if (!user) return { error: "Only the Supreme account can use this page." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(listDate)) return { error: "Pick the day this list is for." };
   const read = await readDailyInboundScreenshot(base64, mediaType);
   if ("error" in read) return read;
+  const all = read.rows;
+  read.rows = all.filter((c) => !(/^po$/i.test(String(c.type ?? "").trim()) && saysDone(c.status, /\breceived\b/i)));
+  const skipped = all.length - read.rows.length;
 
   const { data: old, error: oldError } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_inbound_rows/.test(oldError.message) ? SETUP : oldError.message };
@@ -60,7 +69,7 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
     if (error) return { error: error.message };
   }
   revalidatePath("/supreme/inbound-list");
-  return { ok: true, rows: rows.length, kept };
+  return { ok: true, rows: rows.length, kept, skipped };
 }
 
 export async function setInboundMark(id: string, mark: InboundMark): Promise<{ ok: true } | { error: string }> {
@@ -249,12 +258,15 @@ const ORDERS_SETUP = "The Orders tab isn't set up yet - run migration 226.";
 const orderKey = (r: { wh?: string | null; order_no?: string | null }) => [r.wh, r.order_no].map((v) => (v ?? "").replace(/\*/g, "").trim().toLowerCase()).join("|");
 
 // Reads the pasted orders screenshot and makes it the list for that day; an order that is still on the list keeps its colour, OT flag and note.
-export async function saveOrdersScreenshot(listDate: string, base64: string, mediaType: string): Promise<{ ok: true; rows: number; kept: number } | { error: string }> {
+export async function saveOrdersScreenshot(listDate: string, base64: string, mediaType: string): Promise<{ ok: true; rows: number; kept: number; skipped: number } | { error: string }> {
   const { supabase, user } = await supreme();
   if (!user) return { error: "Only the Supreme account can use this page." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(listDate)) return { error: "Pick the day this list is for." };
   const read = await readDailyOrdersScreenshot(base64, mediaType);
   if ("error" in read) return read;
+  const all = read.rows;
+  read.rows = all.filter((c) => !saysDone(c.status, /\bshipped\b/i));
+  const skipped = all.length - read.rows.length;
 
   const { data: old, error: oldError } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_order_rows/.test(oldError.message) ? ORDERS_SETUP : oldError.message };
@@ -282,7 +294,7 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
     if (error) return { error: error.message };
   }
   revalidatePath("/supreme/inbound-list");
-  return { ok: true, rows: rows.length, kept };
+  return { ok: true, rows: rows.length, kept, skipped };
 }
 
 export async function setOrderMark(id: string, mark: InboundMark): Promise<{ ok: true } | { error: string }> {

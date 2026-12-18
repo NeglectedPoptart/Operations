@@ -96,7 +96,7 @@ export default function OrdersListClient({ listDate, initialRows, savedDates }: 
       const res = await saveOrdersScreenshot(listDate, base64, file.type);
       if ("error" in res) setError(res.error);
       else {
-        setMsg(`Copied ${res.rows} order${res.rows === 1 ? "" : "s"}${res.kept ? ` - ${res.kept} kept their colour/note` : ""}.`);
+        setMsg(`Copied ${res.rows} order${res.rows === 1 ? "" : "s"}${res.kept ? ` - ${res.kept} kept their colour/note` : ""}${res.skipped ? ` (left out ${res.skipped} that say Shipped`+`)` : ""}.`);
         router.refresh();
       }
     } catch {
