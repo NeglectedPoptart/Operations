@@ -268,6 +268,49 @@ ${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
   return { ok: true, sentTo: to, ...(sent.scheduled ? { scheduledFor: sent.when } : {}) };
 }
 
+// ---- ETA email to the warehouse ------------------------------------------------------------------------
+
+// Emails the chosen lines (just the document and the note) to the warehouse's contacts - now, or at the time chosen.
+export async function sendEtaEmail(listDate: string, input: { ids: string[]; to: string; message: string; sendAt?: string }): Promise<{ ok: true; sentTo: string[]; count: number; scheduledFor?: string } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  const to = [...new Set(input.to.split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  if (to.length === 0) return { error: "Add the email addresses to send it to." };
+  const bad = to.find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  if (bad) return { error: `"${bad}" isn't a valid email address.` };
+  if (input.ids.length === 0) return { error: "Tick at least one line to send." };
+  if (!graphConfigured()) return { error: "Email isn't set up on this server." };
+
+  const { data, error } = await supabase.from("daily_inbound_rows").select("id, document, note, position").eq("list_date", listDate).in("id", input.ids).order("position", { ascending: true });
+  if (error) return { error: error.message };
+  const lines = ((data ?? []) as { document: string | null; note: string | null }[]).map((r) => ({ doc: (r.document ?? "").trim(), note: (r.note ?? "").trim() })).filter((l) => l.doc);
+  if (lines.length === 0) return { error: "None of the ticked lines has a document number." };
+
+  const by = await personName(supabase, user);
+  const message = input.message.trim();
+  const subject = `Inbound ETAs - ${dayName(listDate)}`;
+  const text = ["Hi,", "", `Here are the ETAs for the inbounds on ${dayName(listDate)}:`, "", ...lines.map((l) => `${l.doc}${l.note ? ` - ${l.note}` : ""}`), ...(message ? ["", message] : []), "", "Thank you,", by, "Harvest Best Inc."].join("\n");
+  const cell = "padding:4px 10px;border:1px solid #d4d4d4;text-align:left;";
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.5">
+<p>Hi,</p>
+<p>Here are the ETAs for the inbounds on <b>${esc(dayName(listDate))}</b>:</p>
+<table style="border-collapse:collapse;margin:0 0 12px;font-size:13px"><tr style="background:#f3f4f6"><th style="${cell}">Document</th><th style="${cell}">Notes</th></tr>${lines
+    .map((l) => `<tr><td style="${cell}"><b>${esc(l.doc)}</b></td><td style="${cell}">${esc(l.note)}</td></tr>`)
+    .join("")}</table>
+${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
+<p>Thank you,<br>${esc(by)}<br>Harvest Best Inc.</p>
+</div>`;
+
+  let sent: Awaited<ReturnType<typeof sendOrSchedule>>;
+  try {
+    sent = await sendOrSchedule(supabase, { to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject, body: text, html }, { sendAtLocal: input.sendAt, kind: "eta_update", ref: { list_date: listDate }, createdBy: by });
+  } catch (err) {
+    return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
+  }
+  await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
+  return { ok: true, sentTo: to, count: lines.length, ...(sent.scheduled ? { scheduledFor: sent.when } : {}) };
+}
+
 // ---- OT email for the Orders tab --------------------------------------------------------------------------
 
 interface OtOrder {

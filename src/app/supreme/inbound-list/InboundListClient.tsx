@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNote, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
+import { REPACK_WAREHOUSES } from "@/lib/repackRequests";
+import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNote, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
 
 export interface InboundListRow {
   id: string;
@@ -85,6 +86,42 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
   const [otLines, setOtLines] = useState<string[]>([]);
   const [otBusy, setOtBusy] = useState(false);
   const [otError, setOtError] = useState<string | null>(null);
+
+  // The ETA email window: pick which lines to send (just the document and the note) and which warehouse.
+  const [etaOpen, setEtaOpen] = useState(false);
+  const [etaPicked, setEtaPicked] = useState<Set<string>>(new Set());
+  const [etaWh, setEtaWh] = useState(0);
+  const [etaTo, setEtaTo] = useState(otEmails);
+  const [etaMessage, setEtaMessage] = useState("");
+  const [etaSendAt, setEtaSendAt] = useState("");
+  const [etaBusy, setEtaBusy] = useState(false);
+  const [etaError, setEtaError] = useState<string | null>(null);
+
+  function openEta() {
+    setEtaError(null);
+    // Everything still expected is ticked to start with; lines already arrived or not coming are not.
+    setEtaPicked(new Set(rows.filter((r) => r.mark !== "green" && r.mark !== "black" && (r.document ?? "").trim()).map((r) => r.id)));
+    setEtaOpen(true);
+  }
+
+  function pickWarehouse(i: number) {
+    setEtaWh(i);
+    setEtaTo(REPACK_WAREHOUSES[i].emails.join(", "));
+  }
+
+  async function sendEta() {
+    setEtaBusy(true);
+    setEtaError(null);
+    const res = await sendEtaEmail(listDate, { ids: [...etaPicked], to: etaTo, message: etaMessage, sendAt: etaSendAt });
+    setEtaBusy(false);
+    if ("error" in res) {
+      setEtaError(res.error);
+      return;
+    }
+    setEtaOpen(false);
+    setEtaMessage("");
+    setMsg(res.scheduledFor ? `ETA email (${res.count} line${res.count === 1 ? "" : "s"}) scheduled for ${res.scheduledFor}.` : `ETA email (${res.count} line${res.count === 1 ? "" : "s"}) sent to ${res.sentTo.join(", ")}.`);
+  }
 
   async function openOt() {
     setOtError(null);
@@ -386,6 +423,75 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
         {error && <div className="mt-1 text-red-600">{error}</div>}
       </div>
 
+      {etaOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={() => !etaBusy && setEtaOpen(false)}>
+          <div className="w-full max-w-2xl space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold">Email ETAs to the warehouse - {dayLabel(listDate)}</h3>
+            <div className="grid gap-2 sm:grid-cols-[14rem_1fr]">
+              <label className="block text-xs text-black/60">
+                Warehouse
+                <select value={etaWh} onChange={(e) => pickWarehouse(Number(e.target.value))} className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-sm text-black">
+                  {REPACK_WAREHOUSES.map((w, i) => (
+                    <option key={w.name} value={i}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-xs text-black/60">
+                To (the same people repack requests go to)
+                <input value={etaTo} onChange={(e) => setEtaTo(e.target.value)} className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-sm text-black" />
+              </label>
+            </div>
+            <div className="rounded border border-black/10">
+              <div className="flex items-center gap-3 border-b border-black/10 bg-black/[0.03] px-2 py-1 text-xs">
+                <span className="font-semibold text-black/60">Pick the lines to send ({etaPicked.size} of {rows.filter((r) => (r.document ?? "").trim()).length})</span>
+                <button onClick={() => setEtaPicked(new Set(rows.filter((r) => (r.document ?? "").trim()).map((r) => r.id)))} className="text-blue-700 hover:underline">All</button>
+                <button onClick={() => setEtaPicked(new Set())} className="text-blue-700 hover:underline">None</button>
+              </div>
+              <div className="max-h-72 overflow-y-auto">
+                {rows
+                  .filter((r) => (r.document ?? "").trim())
+                  .map((r) => (
+                    <label key={r.id} className="flex cursor-pointer items-start gap-2 border-b border-black/5 px-2 py-1 text-xs last:border-0 hover:bg-black/[0.03]">
+                      <input
+                        type="checkbox"
+                        checked={etaPicked.has(r.id)}
+                        onChange={() => setEtaPicked((p) => {
+                          const n = new Set(p);
+                          if (n.has(r.id)) n.delete(r.id);
+                          else n.add(r.id);
+                          return n;
+                        })}
+                        className="mt-0.5"
+                      />
+                      <span className={`font-semibold ${r.mark === "black" ? "line-through" : ""}`}>{r.document}</span>
+                      <span className="text-black/50">{r.name ?? ""}</span>
+                      {r.mark === "green" && <span className="rounded bg-green-200 px-1 text-[10px] font-semibold">Arrived</span>}
+                      {r.mark === "black" && <span className="rounded bg-black/80 px-1 text-[10px] font-semibold text-white">Not coming</span>}
+                      <span className="ml-auto max-w-[45%] text-right text-black/70">{r.note ? r.note : <span className="text-black/30">no note</span>}</span>
+                    </label>
+                  ))}
+              </div>
+            </div>
+            <label className="block text-xs text-black/60">
+              Message (optional)
+              <textarea value={etaMessage} onChange={(e) => setEtaMessage(e.target.value)} rows={2} className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-sm text-black" placeholder="e.g. Please call me if anything changes." />
+            </label>
+            <SendTimePicker value={etaSendAt} onChange={setEtaSendAt} disabled={etaBusy} />
+            {etaError && <p className="text-sm text-red-600">{etaError}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setEtaOpen(false)} disabled={etaBusy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">
+                Cancel
+              </button>
+              <button disabled={etaBusy || !etaTo.trim() || etaPicked.size === 0} onClick={() => void sendEta()} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+                {etaBusy ? (etaSendAt ? "Scheduling..." : "Sending...") : etaSendAt ? "Schedule the email" : "Send now"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {otOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={() => !otBusy && setOtOpen(false)}>
           <div className="w-full max-w-xl space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
@@ -423,6 +529,9 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
               <span className="rounded-full border-2 border-red-600 px-1 text-[10px] font-extrabold">OT</span>
               OT required ({rows.filter((r) => r.ot_required).length})
             </span>
+            <button onClick={openEta} className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-700">
+              Email ETAs
+            </button>
             {rows.some((r) => r.ot_required) && (
               <button disabled={otBusy} onClick={() => void openOt()} className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
                 Send OT email
