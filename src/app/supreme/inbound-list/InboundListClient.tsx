@@ -6,6 +6,7 @@ import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
 import { REPACK_WAREHOUSES } from "@/lib/repackRequests";
 import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
+import type { OtBatchPreview } from "./actions";
 
 export interface InboundListRow {
   id: string;
@@ -86,7 +87,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
   const [otTo, setOtTo] = useState(otEmails);
   const [otMessage, setOtMessage] = useState("");
   const [otSendAt, setOtSendAt] = useState("");
-  const [otLines, setOtLines] = useState<string[]>([]);
+  const [otBatches, setOtBatches] = useState<OtBatchPreview[]>([]);
   const [otBusy, setOtBusy] = useState(false);
   const [otError, setOtError] = useState<string | null>(null);
 
@@ -130,7 +131,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     setOtError(null);
     setOtBusy(true);
     const p = await otEmailPreview(listDate);
-    setOtLines(p.lines);
+    setOtBatches(p.batches);
     setOtBusy(false);
     setOtOpen(true);
   }
@@ -146,7 +147,8 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     }
     setOtOpen(false);
     setOtMessage("");
-    setMsg(res.scheduledFor ? `OT email scheduled for ${res.scheduledFor}.` : `OT email sent to ${res.sentTo.join(", ")}.`);
+    const what = res.emails > 1 ? `${res.emails} OT emails (regular + Sunday)` : "OT email";
+    setMsg(res.scheduledFor ? `${what} scheduled for ${res.scheduledFor}.` : `${what} sent to ${res.sentTo.join(", ")}.`);
   }
 
   useEffect(() => {
@@ -553,8 +555,13 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
               <input value={otTo} onChange={(e) => setOtTo(e.target.value)} className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-sm text-black" />
             </label>
             <div className="rounded border border-black/10 bg-black/[0.03] p-2 text-xs leading-relaxed">
-              <div className="mb-1 font-semibold text-black/60">The email lists these lines as OT:</div>
-              {otLines.length === 0 ? <div>No lines are marked OT required.</div> : otLines.map((l, i) => <div key={i}>{i + 1}) {l}</div>)}
+              <div className="mb-1 font-semibold text-black/60">{otBatches.length > 1 ? "Send goes out as " + otBatches.length + " separate emails - Sunday OT is its own:" : "The email lists these lines as OT:"}</div>
+              {otBatches.length === 0 ? <div>No lines are marked OT required.</div> : otBatches.map((b) => (
+                <div key={b.label} className="mb-1.5 last:mb-0">
+                  {otBatches.length > 1 && <div className={`font-semibold ${b.sunday ? "text-red-700" : ""}`}>{b.label}</div>}
+                  {b.lines.map((l, i) => <div key={i}>{i + 1}) {l}</div>)}
+                </div>
+              ))}
             </div>
             <label className="block text-xs text-black/60">
               Message (optional)
@@ -566,7 +573,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
               <button onClick={() => setOtOpen(false)} disabled={otBusy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">
                 Cancel
               </button>
-              <button disabled={otBusy || !otTo.trim() || otLines.length === 0} onClick={() => void sendOt()} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+              <button disabled={otBusy || !otTo.trim() || otBatches.length === 0} onClick={() => void sendOt()} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
                 {otBusy ? (otSendAt ? "Scheduling..." : "Sending...") : otSendAt ? "Schedule the email" : "Send now"}
               </button>
             </div>
