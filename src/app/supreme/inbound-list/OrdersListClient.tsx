@@ -67,7 +67,6 @@ const MARKS: { mark: InboundMark; label: string; dot: string; row: string }[] = 
   { mark: "green", label: "Shipped", dot: "bg-green-500", row: "bg-green-200 text-black" },
   { mark: "black", label: "Not happening", dot: "bg-black", row: "bg-gray-900 text-white" },
 ];
-const CYCLE: InboundMark[] = ["none", "yellow", "green", "black"];
 const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -230,7 +229,7 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
         {list.map((r) => {
           const m = MARKS.find((x) => x.mark === r.mark);
           return (
-            <tr key={r.id} onClick={() => mark(r.id, CYCLE[(CYCLE.indexOf(r.mark) + 1) % CYCLE.length])} className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}>
+            <tr key={r.id} className={`border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}>
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
                 <span className="flex items-center gap-1">
                   {MARKS.map((x) => (
@@ -360,7 +359,7 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
                 {m.label} ({count(m.mark)})
               </span>
             ))}
-            <span className="text-black/50 dark:text-white/50">{rows.length} orders - click a line to cycle yellow, green, black, none</span>
+            <span className="text-black/50 dark:text-white/50">{rows.length} orders - click the circles to highlight a line</span>
             <button
               onClick={async () => {
                 if (!confirm(`Remove the whole orders list for ${dayLabel(listDate)}?`)) return;

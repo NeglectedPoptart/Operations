@@ -66,7 +66,6 @@ const MARKS: { mark: InboundMark; label: string; dot: string; row: string }[] = 
 ];
 // The red bold outline around an OT-required line (drawn on every cell so it reads as one box around the row).
 const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
-const CYCLE: InboundMark[] = ["none", "yellow", "green", "black"];
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
@@ -277,13 +276,15 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     if (r.mexico_override != null) return r.mexico_override;
     return /^G\d{3}/i.test((r.document ?? "").trim());
   };
-  // A line marked Arrived (green) leaves whatever table it was in and goes to one Arrived list at the bottom.
-  const arrivedRows = rows.filter((r) => r.mark === "green");
-  const mainRows = rows.filter((r) => r.mark !== "green" && !r.for_tomorrow && !isDirect(r));
+  // A line marked Arrived (green) leaves whatever table it was in and goes to one Arrived list at the bottom -
+  // except on Loading direct, where green means Ready and the line stays in that table.
+  const isArrived = (r: InboundListRow) => r.mark === "green" && !isDirect(r);
+  const arrivedRows = rows.filter(isArrived);
+  const mainRows = rows.filter((r) => !isArrived(r) && !r.for_tomorrow && !isDirect(r));
   const purchaseRows = mainRows.filter((r) => !isMexico(r));
   const mexicoRows = mainRows.filter((r) => isMexico(r));
-  const directRows = rows.filter((r) => r.mark !== "green" && !r.for_tomorrow && isDirect(r));
-  const tomorrowRows = rows.filter((r) => r.mark !== "green" && r.for_tomorrow);
+  const directRows = rows.filter((r) => !r.for_tomorrow && isDirect(r));
+  const tomorrowRows = rows.filter((r) => !isArrived(r) && r.for_tomorrow);
 
   // One table of lines (the main list, or the ones loading direct).
   const renderTable = (list: InboundListRow[]) => (
@@ -309,8 +310,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                     return (
                       <tr
                         key={r.id}
-                        onClick={() => mark(r.id, CYCLE[(CYCLE.indexOf(r.mark) + 1) % CYCLE.length])}
-                        className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
+                        className={`border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
                       >
                         <td className="px-2 py-1" onClick={(e) => e.stopPropagation()}>
                           <span className="flex items-center gap-1">
@@ -334,7 +334,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                             {MARKS.map((x) => (
                               <button
                                 key={x.mark}
-                                title={r.mark === x.mark ? `${x.label} (click to clear)` : x.label}
+                                title={`${x.mark === "green" && isDirect(r) ? "Ready" : x.label}${r.mark === x.mark ? " (click to clear)" : ""}`}
                                 onClick={() => mark(r.id, r.mark === x.mark ? "none" : x.mark)}
                                 className={`h-4 w-4 rounded-full border ${x.dot} ${r.mark === x.mark ? "border-2 border-white ring-2 ring-blue-500" : "border-black/30 opacity-70 hover:opacity-100"}`}
                               />
@@ -467,7 +467,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                       />
                       <span className={`font-semibold ${r.mark === "black" ? "line-through" : ""}`}>{r.document}</span>
                       <span className="text-black/50">{r.name ?? ""}</span>
-                      {r.mark === "green" && <span className="rounded bg-green-200 px-1 text-[10px] font-semibold">Arrived</span>}
+                      {r.mark === "green" && <span className="rounded bg-green-200 px-1 text-[10px] font-semibold">{isDirect(r) ? "Ready" : "Arrived"}</span>}
                       {r.mark === "black" && <span className="rounded bg-black/80 px-1 text-[10px] font-semibold text-white">Not coming</span>}
                       <span className="ml-auto max-w-[45%] text-right text-black/70">{r.note ? r.note : <span className="text-black/30">no note</span>}</span>
                     </label>
@@ -540,7 +540,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
             {MARKS.map((m) => (
               <span key={m.mark} className="flex items-center gap-1.5">
                 <span className={`inline-block h-3 w-3 rounded-full border border-black/30 ${m.dot}`} />
-                {m.label} ({count(m.mark)})
+                {m.mark === "green" ? "Arrived / Ready (on Loading direct)" : m.label} ({count(m.mark)})
               </span>
             ))}
             {picked.size > 0 && (
@@ -557,7 +557,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                 </button>
               </span>
             )}
-            <span className="text-black/50 dark:text-white/50">{rows.length} lines - click a line to cycle yellow, green, black, none</span>
+            <span className="text-black/50 dark:text-white/50">{rows.length} lines - click the circles to highlight a line</span>
             <button
               onClick={async () => {
                 if (!confirm(`Remove the whole list for ${dayLabel(listDate)}?`)) return;
