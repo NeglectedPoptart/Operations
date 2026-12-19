@@ -415,11 +415,11 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
 
   const { data: old, error: oldError } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_order_rows/.test(oldError.message) ? ORDERS_SETUP : oldError.message };
-  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; tomorrow: boolean; onSite: string | null }[]>();
-  for (const o of (old ?? []) as { wh: string | null; order_no: string | null; mark: string; note: string | null; ot_required: boolean; for_tomorrow?: boolean; on_site?: boolean; on_site_at?: string | null }[]) {
-    if (o.mark === "none" && !o.note && !o.ot_required && !o.for_tomorrow && !o.on_site) continue;
+  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; tomorrow: boolean; onSite: string | null; shipped: boolean }[]>();
+  for (const o of (old ?? []) as { wh: string | null; order_no: string | null; mark: string; note: string | null; ot_required: boolean; for_tomorrow?: boolean; on_site?: boolean; on_site_at?: string | null; shipped?: boolean }[]) {
+    if (o.mark === "none" && !o.note && !o.ot_required && !o.for_tomorrow && !o.on_site && !o.shipped) continue;
     const k = orderKey(o);
-    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, tomorrow: !!o.for_tomorrow, onSite: o.on_site ? (o.on_site_at ?? "") : null }]);
+    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, tomorrow: !!o.for_tomorrow, onSite: o.on_site ? (o.on_site_at ?? "") : null, shipped: !!o.shipped }]);
   }
 
   const by = await personName(supabase, user);
@@ -427,7 +427,7 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
   const rows = read.rows.map((cells, position) => {
     const carry = carried.get(orderKey(cells))?.shift();
     if (carry) kept++;
-    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, ...(carry?.tomorrow ? { for_tomorrow: true } : {}), ...(carry?.onSite != null ? { on_site: true, on_site_at: carry.onSite || null } : {}) };
+    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, ...(carry?.shipped ? { shipped: true } : {}), ...(carry?.tomorrow ? { for_tomorrow: true } : {}), ...(carry?.onSite != null ? { on_site: true, on_site_at: carry.onSite || null } : {}) };
     for (const c of DAILY_ORDER_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
     return row;
   });
@@ -471,6 +471,14 @@ export async function setOrderOnSite(id: string, on: boolean): Promise<{ ok: tru
   const at = on ? new Date().toISOString() : null;
   const { error } = await supabase.from("daily_order_rows").update({ on_site: on, on_site_at: at }).eq("id", id);
   return error ? { error: /on_site/.test(error.message) ? "Run migration 229 first (truck on site)." : error.message } : { ok: true, at };
+}
+
+// Marks an order as shipped (it moves to the Shipped list at the bottom), or puts it back.
+export async function setOrderShipped(id: string, shipped: boolean): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { error } = await supabase.from("daily_order_rows").update({ shipped }).eq("id", id);
+  return error ? { error: /shipped/.test(error.message) ? "Run migration 233 first (order shipped)." : error.message } : { ok: true };
 }
 
 export async function setOrderNote(id: string, note: string): Promise<{ ok: true } | { error: string }> {

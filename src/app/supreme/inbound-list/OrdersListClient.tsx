@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearOrdersDay, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderOnSite, setOrderOt, setOrderTomorrow, type InboundMark } from "./actions";
+import { clearOrdersDay, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderOnSite, setOrderOt, setOrderShipped, setOrderTomorrow, type InboundMark } from "./actions";
 
 export interface OrderListRow {
   id: string;
@@ -36,6 +36,7 @@ export interface OrderListRow {
   // The truck is on site (and since when).
   on_site?: boolean;
   on_site_at?: string | null;
+  shipped?: boolean;
   note: string | null;
 }
 
@@ -64,7 +65,7 @@ const COLUMNS: { key: keyof OrderListRow; label: string; right?: boolean; wrap?:
 
 const MARKS: { mark: InboundMark; label: string; dot: string; row: string }[] = [
   { mark: "yellow", label: "In progress", dot: "bg-yellow-400", row: "bg-yellow-200 text-black" },
-  { mark: "green", label: "Shipped", dot: "bg-green-500", row: "bg-green-200 text-black" },
+  { mark: "green", label: "Ready", dot: "bg-green-500", row: "bg-green-200 text-black" },
   { mark: "black", label: "Not happening", dot: "bg-black", row: "bg-gray-900 text-white" },
 ];
 const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
@@ -197,6 +198,16 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
     }
   }
 
+  async function toggleShipped(id: string, shipped: boolean) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, shipped } : r)));
+    const res = await setOrderShipped(id, shipped);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -206,10 +217,11 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
   }
 
   const count = (m: InboundMark) => rows.filter((r) => r.mark === m).length;
-  // An order marked Shipped (green) leaves whatever table it was in and goes to one Shipped list at the bottom.
-  const shippedRows = rows.filter((r) => r.mark === "green");
-  const todayRows = rows.filter((r) => r.mark !== "green" && !r.for_tomorrow);
-  const tomorrowRows = rows.filter((r) => r.mark !== "green" && r.for_tomorrow);
+  // An order marked Shipped (the Shipped button) leaves whatever table it was in and goes to one Shipped list at the bottom.
+  // Green means Ready and the order stays where it is.
+  const shippedRows = rows.filter((r) => r.shipped);
+  const todayRows = rows.filter((r) => !r.shipped && !r.for_tomorrow);
+  const tomorrowRows = rows.filter((r) => !r.shipped && r.for_tomorrow);
 
   const renderTable = (list: OrderListRow[]) => (
   <div className="overflow-x-auto rounded-lg border border-black/15 dark:border-white/15">
@@ -260,6 +272,13 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
                     className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.on_site ? "border-emerald-700 bg-emerald-600 text-white" : "border-black/30 text-black/40 hover:border-emerald-600 hover:text-emerald-700"}`}
                   >
                     {r.on_site ? `ON SITE${r.on_site_at ? " " + new Date(r.on_site_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" }) : ""}` : "On site"}
+                  </button>
+                  <button
+                    title={r.shipped ? "Shipped (click to put it back)" : "Mark as shipped"}
+                    onClick={() => void toggleShipped(r.id, !r.shipped)}
+                    className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.shipped ? "border-sky-600 bg-sky-500 text-white" : "border-black/30 text-black/40 hover:border-sky-500 hover:text-sky-600"}`}
+                  >
+                    Shipped
                   </button>
                 </span>
               </td>
