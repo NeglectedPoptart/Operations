@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
 import { REPACK_WAREHOUSES } from "@/lib/repackRequests";
-import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNeed, setInboundNote, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
+import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
 
 export interface InboundListRow {
   id: string;
@@ -38,6 +38,8 @@ export interface InboundListRow {
   mexico_override?: boolean | null;
   // Needed that day (true), not needed that day (false), or not marked (null).
   need_today?: boolean | null;
+  // A Loading direct line that has shipped.
+  direct_shipped?: boolean;
   // Lines that came on the same truck share this number (billing is per truck).
   truck_group?: number | null;
 }
@@ -269,6 +271,16 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     }
   }
 
+  async function toggleShipped(id: string, shipped: boolean) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, direct_shipped: shipped } : r)));
+    const res = await setInboundShipped(id, shipped);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -291,12 +303,15 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
   // A line marked Arrived (green) leaves whatever table it was in and goes to one Arrived list at the bottom -
   // except on Loading direct, where green means Ready and the line stays in that table.
   const isArrived = (r: InboundListRow) => r.mark === "green" && !isDirect(r);
+  // A Loading direct line marked Shipped goes to its own Shipped list at the very bottom.
+  const isShipped = (r: InboundListRow) => !!r.direct_shipped && isDirect(r);
+  const shippedRows = rows.filter(isShipped);
   const arrivedRows = rows.filter(isArrived);
   const mainRows = rows.filter((r) => !isArrived(r) && !r.for_tomorrow && !isDirect(r));
   const purchaseRows = mainRows.filter((r) => !isMexico(r));
   const mexicoRows = mainRows.filter((r) => isMexico(r));
-  const directRows = rows.filter((r) => !r.for_tomorrow && isDirect(r));
-  const tomorrowRows = rows.filter((r) => !isArrived(r) && r.for_tomorrow);
+  const directRows = rows.filter((r) => !isShipped(r) && !r.for_tomorrow && isDirect(r));
+  const tomorrowRows = rows.filter((r) => !isArrived(r) && !isShipped(r) && r.for_tomorrow);
 
   // One table of lines (the main list, or the ones loading direct).
   const renderTable = (list: InboundListRow[]) => (
@@ -393,6 +408,15 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                             >
                               No need
                             </button>
+                            {isDirect(r) && (
+                              <button
+                                title={r.direct_shipped ? "Shipped (click to put it back in Loading direct)" : "Mark as shipped"}
+                                onClick={() => void toggleShipped(r.id, !r.direct_shipped)}
+                                className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.direct_shipped ? "border-sky-600 bg-sky-500 text-white" : "border-black/30 text-black/40 hover:border-sky-500 hover:text-sky-600"}`}
+                              >
+                                Shipped
+                              </button>
+                            )}
                           </span>
                         </td>
                         {COLUMNS.map((c, ci) => (
@@ -630,6 +654,14 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                 For tomorrow <span className="text-sm font-normal text-black/50 dark:text-white/50">({tomorrowRows.length})</span>
               </h2>
               {renderTable(tomorrowRows)}
+            </div>
+          )}
+          {shippedRows.length > 0 && (
+            <div className="space-y-1.5 pt-2">
+              <h2 className="flex items-baseline gap-2 text-lg font-bold">
+                Shipped <span className="text-sm font-normal text-black/50 dark:text-white/50">({shippedRows.length} - Loading direct)</span>
+              </h2>
+              {renderTable(shippedRows)}
             </div>
           )}
           {arrivedRows.length > 0 && (
