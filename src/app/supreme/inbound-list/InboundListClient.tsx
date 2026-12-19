@@ -240,11 +240,13 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     if (r.mexico_override != null) return r.mexico_override;
     return /^G\d{3}/i.test((r.document ?? "").trim());
   };
-  const mainRows = rows.filter((r) => !r.for_tomorrow && !isDirect(r));
+  // A line marked Arrived (green) leaves whatever table it was in and goes to one Arrived list at the bottom.
+  const arrivedRows = rows.filter((r) => r.mark === "green");
+  const mainRows = rows.filter((r) => r.mark !== "green" && !r.for_tomorrow && !isDirect(r));
   const purchaseRows = mainRows.filter((r) => !isMexico(r));
   const mexicoRows = mainRows.filter((r) => isMexico(r));
-  const directRows = rows.filter((r) => !r.for_tomorrow && isDirect(r));
-  const tomorrowRows = rows.filter((r) => r.for_tomorrow);
+  const directRows = rows.filter((r) => r.mark !== "green" && !r.for_tomorrow && isDirect(r));
+  const tomorrowRows = rows.filter((r) => r.mark !== "green" && r.for_tomorrow);
 
   // One table of lines (the main list, or the ones loading direct).
   const renderTable = (list: InboundListRow[]) => (
@@ -483,6 +485,14 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                 For tomorrow <span className="text-sm font-normal text-black/50 dark:text-white/50">({tomorrowRows.length})</span>
               </h2>
               {renderTable(tomorrowRows)}
+            </div>
+          )}
+          {arrivedRows.length > 0 && (
+            <div className="space-y-1.5 pt-2">
+              <h2 className="flex items-baseline gap-2 text-lg font-bold">
+                Arrived <span className="text-sm font-normal text-black/50 dark:text-white/50">({arrivedRows.length})</span>
+              </h2>
+              {renderTable(arrivedRows)}
             </div>
           )}
         </>

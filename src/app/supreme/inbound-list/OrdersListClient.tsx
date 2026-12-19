@@ -64,7 +64,7 @@ const COLUMNS: { key: keyof OrderListRow; label: string; right?: boolean; wrap?:
 
 const MARKS: { mark: InboundMark; label: string; dot: string; row: string }[] = [
   { mark: "yellow", label: "In progress", dot: "bg-yellow-400", row: "bg-yellow-200 text-black" },
-  { mark: "green", label: "Done", dot: "bg-green-500", row: "bg-green-200 text-black" },
+  { mark: "green", label: "Shipped", dot: "bg-green-500", row: "bg-green-200 text-black" },
   { mark: "black", label: "Not happening", dot: "bg-black", row: "bg-gray-900 text-white" },
 ];
 const CYCLE: InboundMark[] = ["none", "yellow", "green", "black"];
@@ -207,8 +207,10 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
   }
 
   const count = (m: InboundMark) => rows.filter((r) => r.mark === m).length;
-  const todayRows = rows.filter((r) => !r.for_tomorrow);
-  const tomorrowRows = rows.filter((r) => r.for_tomorrow);
+  // An order marked Shipped (green) leaves whatever table it was in and goes to one Shipped list at the bottom.
+  const shippedRows = rows.filter((r) => r.mark === "green");
+  const todayRows = rows.filter((r) => r.mark !== "green" && !r.for_tomorrow);
+  const tomorrowRows = rows.filter((r) => r.mark !== "green" && r.for_tomorrow);
 
   const renderTable = (list: OrderListRow[]) => (
   <div className="overflow-x-auto rounded-lg border border-black/15 dark:border-white/15">
@@ -378,6 +380,14 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
                 For tomorrow <span className="text-sm font-normal text-black/50 dark:text-white/50">({tomorrowRows.length})</span>
               </h2>
               {renderTable(tomorrowRows)}
+            </div>
+          )}
+          {shippedRows.length > 0 && (
+            <div className="space-y-1.5 pt-2">
+              <h2 className="flex items-baseline gap-2 text-lg font-bold">
+                Shipped <span className="text-sm font-normal text-black/50 dark:text-white/50">({shippedRows.length})</span>
+              </h2>
+              {renderTable(shippedRows)}
             </div>
           )}
         </>
