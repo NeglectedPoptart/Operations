@@ -22,7 +22,9 @@ export default async function InboundListPage({ searchParams }: { searchParams: 
   const orders = tab === "orders";
   const listDate = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayISO();
   const shell = (children: React.ReactNode) => (
-    <div className="space-y-3 lg:relative lg:left-1/2 lg:w-[max(100%,min(calc(100vw-23rem),1900px))] lg:-translate-x-1/2">
+    <div data-wide className="space-y-3">
+      {/* Lets this page use the whole work area (the menu is already left out of it) instead of the usual centred column. */}
+      <style>{"main.popout-main:has([data-wide]) > div { max-width: none !important; }"}</style>
       <div className="flex gap-1 border-b border-black/15 dark:border-white/20">
         {[
           { id: "inbounds", label: "Inbounds", href: `/supreme/inbound-list?date=${listDate}` },
