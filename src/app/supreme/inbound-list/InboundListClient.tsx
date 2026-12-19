@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
 import { REPACK_WAREHOUSES } from "@/lib/repackRequests";
-import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNote, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
+import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNeed, setInboundNote, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
 
 export interface InboundListRow {
   id: string;
@@ -36,6 +36,8 @@ export interface InboundListRow {
   direct_override?: boolean | null;
   // Hand-picked table: true = Mexico, false = Purchases, null = by the document number (G + 3 digits is Mexico).
   mexico_override?: boolean | null;
+  // Needed that day (true), not needed that day (false), or not marked (null).
+  need_today?: boolean | null;
   // Lines that came on the same truck share this number (billing is per truck).
   truck_group?: number | null;
 }
@@ -257,6 +259,16 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     }
   }
 
+  async function setNeed(id: string, need: boolean | null) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, need_today: need } : r)));
+    const res = await setInboundNeed(id, need);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -310,7 +322,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                     return (
                       <tr
                         key={r.id}
-                        className={`border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
+                        className={`border-t border-black/10 ${r.need_today === false ? "opacity-50" : ""} ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
                       >
                         <td className="px-2 py-1" onClick={(e) => e.stopPropagation()}>
                           <span className="flex items-center gap-1">
@@ -367,6 +379,20 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                             >
                               MX
                             </button>
+                            <button
+                              title={r.need_today === true ? "Needed that day (click to clear)" : "Mark as needed that day"}
+                              onClick={() => void setNeed(r.id, r.need_today === true ? null : true)}
+                              className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.need_today === true ? "border-orange-600 bg-orange-500 text-white" : "border-black/30 text-black/40 hover:border-orange-500 hover:text-orange-600"}`}
+                            >
+                              Need
+                            </button>
+                            <button
+                              title={r.need_today === false ? "Not needed that day (click to clear)" : "Mark as not needed that day"}
+                              onClick={() => void setNeed(r.id, r.need_today === false ? null : false)}
+                              className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.need_today === false ? "border-slate-600 bg-slate-500 text-white" : "border-black/30 text-black/40 hover:border-slate-500 hover:text-slate-600"}`}
+                            >
+                              No need
+                            </button>
                           </span>
                         </td>
                         {COLUMNS.map((c, ci) => (
@@ -391,6 +417,8 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
   );
 
   const count = (m: InboundMark) => rows.filter((r) => r.mark === m).length;
+  const needCount = rows.filter((r) => r.need_today === true).length;
+  const noNeedCount = rows.filter((r) => r.need_today === false).length;
 
   return (
     <div className="space-y-3">
@@ -537,6 +565,14 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                 Send OT email
               </button>
             )}
+            <span className="flex items-center gap-1.5 font-semibold text-orange-600">
+              <span className="rounded border-2 border-orange-600 bg-orange-500 px-1 text-[10px] font-extrabold text-white">Need</span>
+              Needed ({needCount})
+            </span>
+            <span className="flex items-center gap-1.5 font-semibold text-slate-500">
+              <span className="rounded border-2 border-slate-600 bg-slate-500 px-1 text-[10px] font-extrabold text-white">No need</span>
+              Not needed ({noNeedCount})
+            </span>
             {MARKS.map((m) => (
               <span key={m.mark} className="flex items-center gap-1.5">
                 <span className={`inline-block h-3 w-3 rounded-full border border-black/30 ${m.dot}`} />
