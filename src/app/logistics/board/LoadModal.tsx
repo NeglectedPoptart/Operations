@@ -129,6 +129,8 @@ export default function LoadModal({
   const createdLoadId = useRef<string | null>(null);
   const [podUploading, setPodUploading] = useState(false);
   const [podError, setPodError] = useState<string | null>(null);
+  // Errors from "Replace carrier" show right under its button (the general error line is far below it).
+  const [swapError, setSwapError] = useState<string | null>(null);
   const loadId = load?.id ?? null;
 
   useEffect(() => {
@@ -159,12 +161,12 @@ export default function LoadModal({
   // The truck fell out: a new carrier (and usually a new price) takes the load with a new rate confirmation.
   async function handleSwapCarrier() {
     if (!load) return;
-    setPodError(null);
-    if (!swapBroker) return setPodError("Pick the new carrier.");
-    if (!swapFile) return setPodError("Attach the new rate confirmation PDF.");
+    setSwapError(null);
+    if (!swapBroker) return setSwapError("Pick the new carrier.");
+    if (!swapFile) return setSwapError("Attach the new rate confirmation PDF.");
     const newCarrier = brokers.find((b) => b.id === swapBroker)?.name ?? "the new carrier";
     const rate = swapRate.trim() === "" ? null : Number(swapRate);
-    if (rate !== null && !Number.isFinite(rate)) return setPodError("The new rate isn't a number.");
+    if (rate !== null && !Number.isFinite(rate)) return setSwapError("The new rate isn't a number.");
     if (!(await confirm(`Move this load to ${newCarrier}? The current rate confirmation and everything ${load.brokers?.name ?? "the old carrier"} entered goes to the Archive - ${newCarrier} won't see any of it - and ${newCarrier} is emailed the new load.`))) return;
     setSwapBusy(true);
     try {
@@ -175,7 +177,7 @@ export default function LoadModal({
       if ("error" in r) throw new Error(r.error);
       onClose();
     } catch (e) {
-      setPodError(e instanceof Error ? e.message : "Couldn't change the carrier.");
+      setSwapError(e instanceof Error ? e.message : "Couldn't change the carrier.");
     } finally {
       setSwapBusy(false);
     }
@@ -705,6 +707,7 @@ export default function LoadModal({
                           {swapBusy ? "Moving..." : "Replace carrier and archive the old rate con"}
                         </button>
                       </div>
+                      {swapError && <p className="rounded bg-red-100 px-2 py-1 font-semibold text-red-700">{swapError}</p>}
                     </div>
                   )}
                 </div>
