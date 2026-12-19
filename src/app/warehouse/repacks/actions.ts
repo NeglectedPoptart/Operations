@@ -345,6 +345,76 @@ export async function confirmRepackRequest(id: string, input: { to: string; note
   return { ok: true, sentTo: to };
 }
 
+// ---- Cancel a repack request and tell the warehouse ---------------------------------------------------
+
+// What the cancellation email says, shown as a preview and sent as written.
+function cancellationText(r: { repack_no: string | null; order_no: string | null; name: string | null; product: string; total_cases: number | null }, reason: string, by: string): string {
+  return [
+    "Hi,",
+    "",
+    "Please do NOT run this repack - it has been CANCELLED.",
+    "",
+    `Repack # (REF): ${r.repack_no ?? "?"}`,
+    ...(r.order_no ? [`Order: ${r.order_no}`] : []),
+    `Description: ${r.product}`,
+    ...(r.total_cases !== null ? [`Total cases IN: ${r.total_cases}`] : []),
+    ...(reason.trim() ? ["", "Reason:", reason.trim()] : []),
+    "",
+    "Please leave the product as it is and let us know if any work was already started.",
+    "",
+    "Thank you,",
+    by,
+    "Harvest Best Inc.",
+  ].join("\n");
+}
+
+// "Cancel repack": emails the warehouse that the repack is off (with the reason), and marks the request cancelled so it drops
+// out of the open list and the price tracker. A repack that is already logged as done can't be cancelled.
+export async function cancelRepackRequest(id: string, input: { to: string; reason: string }): Promise<{ ok: true; sentTo: string[] } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  const to = [...new Set(input.to.split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  if (to.length === 0) return { error: "Add the warehouse's email address." };
+  const bad = to.find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  if (bad) return { error: `"${bad}" isn't a valid email address.` };
+  if (!graphConfigured()) return { error: "Email isn't set up on this server." };
+
+  const { data: r, error } = await supabase.from("repack_requests").select("*").eq("id", id).maybeSingle();
+  if (error || !r) return { error: error?.message ?? "That request isn't there any more." };
+  const status = r.status as RepackRequestStatus;
+  if (status === "completed" || r.repack_id) return { error: "This repack is already logged as done, so it can't be cancelled." };
+  if (status === "cancelled") return { error: "This request is already cancelled." };
+
+  const by = await personName(supabase, user);
+  const reason = input.reason.trim();
+  const row = { repack_no: (r.repack_no as string | null) ?? null, order_no: (r.order_no as string | null) ?? null, name: (r.name as string | null) ?? null, product: (r.product as string) ?? "", total_cases: r.total_cases === null ? null : Number(r.total_cases) };
+  const text = cancellationText(row, reason, by);
+  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#111">${text
+    .split("\n")
+    .map((l) => (l === "" ? "<br>" : `<div>${escHtml(l)}</div>`))
+    .join("")}</div>`;
+  const movement = row.name?.trim() || row.product;
+  const subject = `Re: ${repackEmailSubject({ movement, repackNo: row.repack_no ?? "?", orderNo: row.order_no })} - CANCELLED`;
+  try {
+    await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject, body: text, html });
+  } catch (err) {
+    return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
+  }
+
+  const timeline: RepackTimelineEvent[] = [
+    ...(((r.timeline as RepackTimelineEvent[] | null) ?? []) as RepackTimelineEvent[]),
+    { at: new Date().toISOString(), kind: "cancelled", by, text: `${by} cancelled the repack and emailed ${to.join(", ")}${reason ? ` - ${reason}` : ""}` },
+  ];
+  const { error: upError } = await supabase.from("repack_requests").update({ status: "cancelled", timeline }).eq("id", id);
+  if (upError) return { error: `The cancellation went out, but the request couldn't be marked cancelled: ${upError.message}` };
+  await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
+  revalidateAll();
+  return { ok: true, sentTo: to };
+}
+
 // ---- Revise a repack request and resend it ------------------------------------------------------------
 
 // A change to a repack that is already out (say, two pallets less): saves the new tags / cases, emails the warehouse the full request again

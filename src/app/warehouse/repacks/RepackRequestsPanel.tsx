@@ -15,7 +15,7 @@ import {
   type RepackTag,
 } from "@/lib/repackRequests";
 import type { RepackItem } from "@/lib/types";
-import { completeRepackRequest, confirmRepackRequest, deleteRepackRequest, reviseRepackRequest, updateRepackRequest } from "./actions";
+import { cancelRepackRequest, completeRepackRequest, confirmRepackRequest, deleteRepackRequest, reviseRepackRequest, updateRepackRequest } from "./actions";
 import NewRepackRequest from "./NewRepackRequest";
 
 const BADGE: Record<RepackRequestStatus, string> = {
@@ -81,6 +81,8 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
   const [revOut, setRevOut] = useState("");
   const [revNote, setRevNote] = useState("");
   const [revInstr, setRevInstr] = useState("");
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [confirmTo, setConfirmTo] = useState(warehouseEmails);
   const [confirmNotes, setConfirmNotes] = useState("");
@@ -167,6 +169,13 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
       setRevising(false);
       setTags(revTags);
       setDirty(false);
+    }
+  }
+
+  async function sendCancellation() {
+    if (await run(cancelRepackRequest(r.id, { to: confirmTo, reason: cancelReason }))) {
+      setCancelling(false);
+      setCancelReason("");
     }
   }
 
@@ -428,6 +437,19 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
                 Done - log it as a repack
               </button>
             )}
+            {isActive && (
+              <button
+                disabled={busy}
+                onClick={() => {
+                  setError(null);
+                  setConfirmTo(warehouseEmails);
+                  setCancelling(true);
+                }}
+                className="rounded-md border border-red-500 px-3 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+              >
+                Cancel repack
+              </button>
+            )}
             <button
               onClick={async () => {
                 if (await confirm(`Delete the repack request REF ${r.repack_no ?? "?"}?`)) await run(deleteRepackRequest(r.id));
@@ -498,6 +520,41 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
               <button onClick={() => setRevising(false)} disabled={busy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">Cancel</button>
               <button disabled={busy || !confirmTo.trim() || !revNote.trim()} onClick={sendRevision} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
                 {busy ? "Sending..." : "Send revised request"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {cancelling && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-16" onClick={() => !busy && setCancelling(false)}>
+          <div className="w-full max-w-lg space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold">Cancel repack REF {r.repack_no ?? "?"} and tell the warehouse</h3>
+            <label className="block text-xs text-black/60">
+              To
+              <input value={confirmTo} onChange={(e) => setConfirmTo(e.target.value)} className={`${field} mt-0.5 w-full`} placeholder="warehouse@example.com, another@example.com" />
+            </label>
+            <label className="block text-xs text-black/60">
+              Reason (optional)
+              <textarea value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} rows={3} className={`${field} mt-0.5 w-full`} placeholder="e.g. Customer cancelled the order." />
+            </label>
+            <div className="rounded border border-black/10 bg-black/[0.03] p-2 text-xs leading-relaxed">
+              <div className="mb-1 font-semibold text-black/60">The email says:</div>
+              <div className="font-semibold text-red-700">Please do NOT run this repack - it has been CANCELLED.</div>
+              <div className="mt-1">
+                REF {r.repack_no ?? "?"}
+                {r.order_no ? ` - Order ${r.order_no}` : ""} - {r.product}
+                {r.total_cases !== null ? ` - ${r.total_cases} cases IN` : ""}
+              </div>
+              {cancelReason.trim() && <div className="mt-1 whitespace-pre-wrap">Reason: {cancelReason.trim()}</div>}
+            </div>
+            {error && <p className="text-sm text-red-600">{error}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setCancelling(false)} disabled={busy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">
+                Keep the repack
+              </button>
+              <button disabled={busy || !confirmTo.trim()} onClick={sendCancellation} className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+                {busy ? "Sending..." : "Cancel and send email"}
               </button>
             </div>
           </div>
