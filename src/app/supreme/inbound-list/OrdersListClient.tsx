@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
 import { clearOrdersDay, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderOnSite, setOrderOt, setOrderShipped, setOrderTomorrow, type InboundMark } from "./actions";
-import type { OtBatchPreview } from "./actions";
+import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface OrderListRow {
   id: string;
@@ -88,14 +88,19 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
   const [otMessage, setOtMessage] = useState("");
   const [otSendAt, setOtSendAt] = useState("");
   const [otBatches, setOtBatches] = useState<OtBatchPreview[]>([]);
+  const [otHistory, setOtHistory] = useState<OtSentEntry[]>([]);
   const [otBusy, setOtBusy] = useState(false);
   const [otError, setOtError] = useState<string | null>(null);
+
+  // Everything marked OT has already gone out and nothing changed since.
+  const nothingNew = otBatches.length === 0 || otBatches.every((b) => b.revised && !b.lines.some((l) => l.isNew) && b.removed.length === 0);
 
   async function openOt() {
     setOtError(null);
     setOtBusy(true);
     const p = await ordersOtEmailPreview(listDate);
     setOtBatches(p.batches);
+    setOtHistory(p.history);
     setOtBusy(false);
     setOtOpen(true);
   }
@@ -111,7 +116,7 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
     }
     setOtOpen(false);
     setOtMessage("");
-    const what = res.emails > 1 ? `${res.emails} OT emails (regular + Sunday)` : "OT email";
+    const what = res.emails > 1 ? `${res.emails} OT emails (regular + Sunday)` : res.revised ? "Revised OT email" : "OT email";
     setMsg(res.scheduledFor ? `${what} scheduled for ${res.scheduledFor}.` : `${what} sent to ${res.sentTo.join(", ")}.`);
   }
 
@@ -332,6 +337,20 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={() => !otBusy && setOtOpen(false)}>
           <div className="w-full max-w-xl space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-base font-bold">OT email (orders) - {dayLabel(listDate)}</h3>
+            {otHistory.length > 0 && (
+              <div className="rounded border border-amber-400 bg-amber-50 p-2 text-xs leading-relaxed text-amber-950">
+                <div className="mb-1 font-semibold">Already sent for this day</div>
+                {otHistory.map((h, i) => (
+                  <div key={i} className="mb-1 last:mb-0">
+                    <span className="font-semibold">
+                      {h.sunday ? "Sunday OT" : "OT"}
+                      {h.revised ? " (revised)" : ""}
+                    </span>{" "}
+                    {h.scheduledFor ? `- scheduled for ${h.scheduledFor}` : `- sent ${new Date(h.at).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" })}`} by {h.by}: {h.labels.join(", ")}
+                  </div>
+                ))}
+              </div>
+            )}
             <label className="block text-xs text-black/60">
               To (the same people repack requests go to)
               <input value={otTo} onChange={(e) => setOtTo(e.target.value)} className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-sm text-black" />
@@ -341,7 +360,13 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
               {otBatches.length === 0 ? <div>No orders are marked OT required.</div> : otBatches.map((b) => (
                 <div key={b.label} className="mb-1.5 last:mb-0">
                   {otBatches.length > 1 && <div className={`font-semibold ${b.sunday ? "text-red-700" : ""}`}>{b.label}</div>}
-                  {b.lines.map((l, i) => <div key={i}>{i + 1}) {l}</div>)}
+                  {b.lines.map((l, i) => (
+                    <div key={i} className={l.isNew ? "font-semibold text-amber-800" : ""}>
+                      {i + 1}) {l.text}
+                      {l.isNew && <span className="ml-1 rounded bg-amber-300 px-1 text-[10px] font-extrabold text-amber-950">NEW</span>}
+                    </div>
+                  ))}
+                  {b.removed.length > 0 && <div className="text-red-700">Taken off OT: {b.removed.join(", ")}</div>}
                 </div>
               ))}
             </div>
@@ -350,12 +375,13 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
               <textarea value={otMessage} onChange={(e) => setOtMessage(e.target.value)} rows={2} className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-sm text-black" placeholder="e.g. Need 6 people until the last truck is loaded." />
             </label>
             <SendTimePicker value={otSendAt} onChange={setOtSendAt} disabled={otBusy} />
+            {nothingNew && otBatches.length > 0 && <p className="text-xs text-amber-800">Everything marked OT was already sent. Mark more OT and Send goes out as a revised OT with the new ones and the full list.</p>}
             {otError && <p className="text-sm text-red-600">{otError}</p>}
             <div className="flex justify-end gap-2">
               <button onClick={() => setOtOpen(false)} disabled={otBusy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">
                 Cancel
               </button>
-              <button disabled={otBusy || !otTo.trim() || otBatches.length === 0} onClick={() => void sendOt()} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+              <button disabled={otBusy || !otTo.trim() || nothingNew} onClick={() => void sendOt()} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
                 {otBusy ? (otSendAt ? "Scheduling..." : "Sending...") : otSendAt ? "Schedule the email" : "Send now"}
               </button>
             </div>

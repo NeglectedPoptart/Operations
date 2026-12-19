@@ -212,7 +212,9 @@ function otBatches<T extends { for_tomorrow?: boolean }>(listDate: string, rows:
 }
 
 // What the OT window shows: one entry per email that will go out.
-export type OtBatchPreview = { sunday: boolean; label: string; lines: string[] };
+export type OtBatchPreview = { sunday: boolean; revised: boolean; label: string; lines: { text: string; isNew: boolean }[]; removed: string[] };
+// One logged OT send: what went out, when, and who sent it (the "already sent" box in the OT window).
+export type OtSentEntry = { at: string; by: string; sunday: boolean; revised: boolean; scheduledFor?: string; keys: string[]; labels: string[] };
 
 // Lines that came on the same truck are one entry - billing is per truck.
 interface OtTruck {
@@ -257,60 +259,206 @@ function truckLine(t: OtTruck): string {
   return [t.docs, t.names, t.from && `from ${t.from}`, t.truckRef && `Truck/Ref ${t.truckRef}`, t.qty && `${t.qty} cases`, t.pallets && `${t.pallets} pallets`, t.loads > 1 ? `(${t.loads} loads on one truck)` : null, t.note && `Note: ${t.note}`].filter(Boolean).join(" - ");
 }
 
-export async function otEmailPreview(listDate: string): Promise<{ batches: OtBatchPreview[] }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { batches: [] };
-  const { data } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
-  return { batches: otBatches(listDate, (data ?? []) as OtRow[]).map((b) => ({ sunday: b.sunday, label: `${b.sunday ? "Sunday OT email" : "OT email"} - ${dayName(b.date)}`, lines: otTrucks(b.rows).map(truckLine) })) };
+// ---- Shared OT email core (Inbounds + Orders) ----------------------------------------------------------
+// Every OT send is logged per day and tab (agent_state, no migration). The next send for the same day sees what already went
+// out: lines it hasn't sent before are the "new" ones, and the email goes out as a REVISED OT with the new lines and the full list.
+
+interface OtItem {
+  key: string; // what makes it the same line next time (the document(s) of a truck / the order number)
+  short: string; // how it reads in the "already sent" box
+  line: string; // the one-line text
+  cells: string[];
+  loads?: number;
+}
+interface OtTable {
+  headers: string[];
+  right: number[];
+  bold: number;
+}
+type OtBatchItems = { sunday: boolean; date: string; items: OtItem[] };
+type OtTab = "inbounds" | "orders";
+
+const otLogKey = (tab: OtTab, listDate: string) => `ot_sent:${tab}:${listDate}`;
+
+async function readOtLog(supabase: Awaited<ReturnType<typeof createClient>>, tab: OtTab, listDate: string): Promise<OtSentEntry[]> {
+  const { data } = await supabase.from("agent_state").select("value").eq("key", otLogKey(tab, listDate)).maybeSingle();
+  try {
+    const v = JSON.parse((data?.value as string | null) ?? "[]");
+    return Array.isArray(v) ? (v as OtSentEntry[]) : [];
+  } catch {
+    return [];
+  }
 }
 
-// Emails the OT-required lines of the day to the same people the repack requests go to - now, or at the time chosen.
-export async function sendOtEmail(listDate: string, input: { to: string; message: string; sendAt?: string }): Promise<{ ok: true; sentTo: string[]; emails: number; scheduledFor?: string } | { error: string }> {
+// What changed since the last send of this kind (regular or Sunday) for the day.
+function otPlan(history: OtSentEntry[], sunday: boolean, items: OtItem[]) {
+  const last = [...history].reverse().find((h) => h.sunday === sunday);
+  if (!last) return { revised: false, newKeys: new Set<string>(), removed: [] as string[] };
+  const had = new Set(last.keys);
+  const now = new Set(items.map((i) => i.key));
+  return {
+    revised: true,
+    newKeys: new Set(items.filter((i) => !had.has(i.key)).map((i) => i.key)),
+    removed: last.keys.map((k, i) => (now.has(k) ? null : last.labels[i] ?? k)).filter((x): x is string => !!x),
+  };
+}
+
+function otPreview(history: OtSentEntry[], listDate: string, batches: OtBatchItems[]): { batches: OtBatchPreview[]; history: OtSentEntry[] } {
+  return {
+    history,
+    batches: batches.map((b) => {
+      const plan = otPlan(history, b.sunday, b.items);
+      return {
+        sunday: b.sunday,
+        revised: plan.revised,
+        label: `${plan.revised ? "REVISED " : ""}${b.sunday ? "Sunday OT email" : "OT email"} - ${dayName(b.date)}`,
+        lines: b.items.map((i) => ({ text: i.line, isNew: plan.revised && plan.newKeys.has(i.key) })),
+        removed: plan.removed,
+      };
+    }),
+  };
+}
+
+function otTableHtml(t: OtTable, items: OtItem[], newKeys?: Set<string>): string {
+  const cell = "padding:4px 10px;border:1px solid #d4d4d4;text-align:left;";
+  const heads = ["#", ...t.headers, ...(newKeys ? [""] : [])];
+  return `<table style="border-collapse:collapse;margin:0 0 12px;font-size:13px"><tr style="background:#f3f4f6">${heads.map((h) => `<th style="${cell}">${h}</th>`).join("")}</tr>${items
+    .map((it, i) => {
+      const isNew = !!newKeys && newKeys.has(it.key);
+      return `<tr${isNew ? ' style="background:#fff7d6"' : ""}><td style="${cell}">${i + 1}</td>${it.cells.map((c, j) => `<td style="${cell}${t.right.includes(j) ? "text-align:right;" : ""}">${j === t.bold ? `<b>${esc(c)}</b>` : esc(c)}</td>`).join("")}${newKeys ? `<td style="${cell}"><b>${isNew ? "NEW" : ""}</b></td>` : ""}</tr>`;
+    })
+    .join("")}</table>`;
+}
+
+// Sends one email per batch (today's OT, and Sunday OT when tomorrow is Sunday). A batch that was already sent and hasn't
+// changed is skipped; one that was sent before goes out as REVISED with the new lines first and then the full list.
+async function sendOtBatches(args: {
+  tab: OtTab;
+  listDate: string;
+  input: { to: string; message: string; sendAt?: string };
+  batches: OtBatchItems[];
+  table: OtTable;
+  noun: string;
+  intro: (b: OtBatchItems, n: number) => string;
+  none: string;
+}): Promise<{ ok: true; sentTo: string[]; emails: number; revised: boolean; scheduledFor?: string } | { error: string }> {
   const { supabase, user } = await supreme();
   if (!user) return { error: "Only the Supreme account can use this page." };
+  const { tab, listDate, input, batches, table, noun } = args;
   const to = [...new Set(input.to.split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
   if (to.length === 0) return { error: "Add the email addresses to send it to." };
   const bad = to.find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
   if (bad) return { error: `"${bad}" isn't a valid email address.` };
   if (!graphConfigured()) return { error: "Email isn't set up on this server." };
+  if (batches.length === 0) return { error: args.none };
 
-  const { data, error } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
-  if (error) return { error: error.message };
-  const batches = otBatches(listDate, (data ?? []) as OtRow[]);
-  if (batches.length === 0) return { error: "No lines are marked OT required for this day." };
+  const history = await readOtLog(supabase, tab, listDate);
+  const plans = batches.map((b) => ({ b, plan: otPlan(history, b.sunday, b.items) }));
+  const todo = plans.filter(({ plan }) => !plan.revised || plan.newKeys.size > 0 || plan.removed.length > 0);
+  if (todo.length === 0) return { error: "Everything marked OT was already sent - mark more lines OT (or take some off) and send again, and it goes out as a revised OT." };
 
   const by = await personName(supabase, user);
   const message = input.message.trim();
+  const log: OtSentEntry[] = [];
   let emails = 0;
+  let revisedAny = false;
   let scheduledFor: string | undefined;
-  for (const b of batches) {
-  const loadRows = b.rows;
-  const rows = otTrucks(loadRows);
-  const subject = `${b.sunday ? "Sunday " : ""}OT Required - ${dayName(b.date)} (${rows.length} truck${rows.length === 1 ? "" : "s"})`;
-  const intro = `${b.sunday ? "Sunday overtime" : "Overtime"} will be required for ${rows.length} truck${rows.length === 1 ? "" : "s"} on ${dayName(b.date)}${loadRows.length !== rows.length ? ` (${loadRows.length} loads - some share a truck)` : ""}. Please plan the crew to receive ${rows.length === 1 ? "it" : "them"}.`;
-  const text = ["Hi,", "", intro, "", ...rows.map((t, i) => `${i + 1}. ${truckLine(t)}`), ...(message ? ["", message] : []), "", "Thank you,", by, "Harvest Best Inc."].join("\n");
-  const cell = "padding:4px 10px;border:1px solid #d4d4d4;text-align:left;";
-  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.5">
+  for (const { b, plan } of todo) {
+    const n = b.items.length;
+    const nNew = plan.newKeys.size;
+    const prefix = `${plan.revised ? "REVISED - " : ""}${b.sunday ? "Sunday " : ""}`;
+    const subject = `${prefix}OT Required - ${dayName(b.date)} (${n} ${noun}${n === 1 ? "" : "s"}${plan.revised ? `, ${nNew} new` : ""})`;
+    const baseIntro = args.intro(b, n);
+    const intro = plan.revised ? `REVISED OT: ${nNew} ${noun}${nNew === 1 ? "" : "s"} added${plan.removed.length ? ` and ${plan.removed.length} taken off` : ""} since the last email. The full list is now ${n} ${noun}${n === 1 ? "" : "s"}. ${baseIntro}` : baseIntro;
+    const newItems = b.items.filter((i) => plan.newKeys.has(i.key));
+    const text = [
+      "Hi,",
+      "",
+      intro,
+      "",
+      ...(plan.revised
+        ? [
+            ...(newItems.length ? ["NEW ON THIS REVISION:", ...newItems.map((i, k) => `${k + 1}. ${i.line}`), ""] : []),
+            ...(plan.removed.length ? ["TAKEN OFF OT:", ...plan.removed.map((r) => `- ${r}`), ""] : []),
+            `FULL LIST NOW (${n}):`,
+          ]
+        : []),
+      ...b.items.map((i, k) => `${k + 1}. ${i.line}${plan.revised && plan.newKeys.has(i.key) ? "  (NEW)" : ""}`),
+      ...(message ? ["", message] : []),
+      "",
+      "Thank you,",
+      by,
+      "Harvest Best Inc.",
+    ].join("\n");
+    const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.5">
 <p>Hi,</p>
 <p><b>${esc(intro)}</b></p>
-<table style="border-collapse:collapse;margin:0 0 12px;font-size:13px"><tr style="background:#f3f4f6">${["#", "Document(s)", "Truck / Ref", "Name", "From", "Qty", "Pallets", "Status", "Note"].map((h) => `<th style="${cell}">${h}</th>`).join("")}</tr>${rows
-    .map((t, i) => `<tr><td style="${cell}">${i + 1}</td><td style="${cell}"><b>${esc(t.docs)}</b>${t.loads > 1 ? `<br><span style="color:#555;font-size:12px">${t.loads} loads, one truck</span>` : ""}</td><td style="${cell}">${esc(t.truckRef)}</td><td style="${cell}">${esc(t.names)}</td><td style="${cell}">${esc(t.from)}</td><td style="${cell}text-align:right">${esc(t.qty)}</td><td style="${cell}text-align:right">${esc(t.pallets)}</td><td style="${cell}">${esc(t.status)}</td><td style="${cell}">${esc(t.note)}</td></tr>`)
-    .join("")}</table>
+${plan.revised && newItems.length ? `<p style="margin:8px 0 2px"><b>New on this revision</b></p>${otTableHtml(table, newItems)}` : ""}${plan.revised && plan.removed.length ? `<p style="margin:8px 0 2px"><b>Taken off OT</b></p><ul>${plan.removed.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}${plan.revised ? `<p style="margin:8px 0 2px"><b>Full list now (${n})</b></p>` : ""}${otTableHtml(table, b.items, plan.revised ? plan.newKeys : undefined)}
 ${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
 <p>Thank you,<br>${esc(by)}<br>Harvest Best Inc.</p>
 </div>`;
 
-  let sent: Awaited<ReturnType<typeof sendOrSchedule>>;
-  try {
-    sent = await sendOrSchedule(supabase, { to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject, body: text, html }, { sendAtLocal: input.sendAt, kind: "ot_request", ref: { list_date: listDate, sunday: b.sunday }, createdBy: by });
-  } catch (err) {
-    return { error: `${emails > 0 ? "The first email went out, but the next one couldn't be sent: " : "Couldn't send the email: "}${err instanceof Error ? err.message : "try again"}` };
+    let sent: Awaited<ReturnType<typeof sendOrSchedule>>;
+    try {
+      sent = await sendOrSchedule(supabase, { to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject, body: text, html }, { sendAtLocal: input.sendAt, kind: "ot_request", ref: { list_date: listDate, tab, sunday: b.sunday, revised: plan.revised }, createdBy: by });
+    } catch (err) {
+      if (log.length > 0) await supabase.from("agent_state").upsert({ key: otLogKey(tab, listDate), value: JSON.stringify([...history, ...log]), updated_at: new Date().toISOString() });
+      return { error: `${emails > 0 ? "The first email went out, but the next one couldn't be sent: " : "Couldn't send the email: "}${err instanceof Error ? err.message : "try again"}` };
+    }
+    emails++;
+    if (plan.revised) revisedAny = true;
+    if (sent.scheduled) scheduledFor = sent.when;
+    log.push({ at: new Date().toISOString(), by, sunday: b.sunday, revised: plan.revised, ...(sent.scheduled ? { scheduledFor: sent.when } : {}), keys: b.items.map((i) => i.key), labels: b.items.map((i) => i.short) });
   }
-  emails++;
-  if (sent.scheduled) scheduledFor = sent.when;
-  }
-  await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
-  return { ok: true, sentTo: to, emails, ...(scheduledFor ? { scheduledFor } : {}) };
+  const nowIso = new Date().toISOString();
+  await supabase.from("agent_state").upsert({ key: otLogKey(tab, listDate), value: JSON.stringify([...history, ...log]), updated_at: nowIso });
+  await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: nowIso });
+  return { ok: true, sentTo: to, emails, revised: revisedAny, ...(scheduledFor ? { scheduledFor } : {}) };
+}
+
+const inboundOtItems = (rows: OtRow[]): OtItem[] =>
+  otTrucks(rows).map((t) => ({
+    key: t.docs,
+    short: t.docs,
+    line: truckLine(t),
+    loads: t.loads,
+    cells: [`${t.docs}${t.loads > 1 ? ` (${t.loads} loads, one truck)` : ""}`, t.truckRef, t.names, t.from, t.qty, t.pallets, t.status, t.note],
+  }));
+const INBOUND_OT_TABLE: OtTable = { headers: ["Document(s)", "Truck / Ref", "Name", "From", "Qty", "Pallets", "Status", "Note"], right: [4, 5], bold: 0 };
+
+async function inboundOtBatches(supabase: Awaited<ReturnType<typeof createClient>>, listDate: string): Promise<{ batches: OtBatchItems[]; error?: string }> {
+  const { data, error } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
+  if (error) return { batches: [], error: error.message };
+  return { batches: otBatches(listDate, (data ?? []) as OtRow[]).map((b) => ({ sunday: b.sunday, date: b.date, items: inboundOtItems(b.rows) })) };
+}
+
+export async function otEmailPreview(listDate: string): Promise<{ batches: OtBatchPreview[]; history: OtSentEntry[] }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { batches: [], history: [] };
+  const { batches } = await inboundOtBatches(supabase, listDate);
+  return otPreview(await readOtLog(supabase, "inbounds", listDate), listDate, batches);
+}
+
+// Emails the OT-required lines of the day to the same people the repack requests go to - now, or at the time chosen.
+// A second send for the same day goes out as a REVISED OT (the new lines, then the full list).
+export async function sendOtEmail(listDate: string, input: { to: string; message: string; sendAt?: string }): Promise<{ ok: true; sentTo: string[]; emails: number; revised: boolean; scheduledFor?: string } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { batches, error } = await inboundOtBatches(supabase, listDate);
+  if (error) return { error };
+  return sendOtBatches({
+    tab: "inbounds",
+    listDate,
+    input,
+    batches,
+    table: INBOUND_OT_TABLE,
+    noun: "truck",
+    none: "No lines are marked OT required for this day.",
+    intro: (b, n) => {
+      const loads = b.items.reduce((a, i) => a + (i.loads ?? 1), 0);
+      return `${b.sunday ? "Sunday overtime" : "Overtime"} will be required for ${n} truck${n === 1 ? "" : "s"} on ${dayName(b.date)}${loads !== n ? ` (${loads} loads - some share a truck)` : ""}. Please plan the crew to receive ${n === 1 ? "it" : "them"}.`;
+    },
+  });
 }
 
 // ---- ETA email to the warehouse ------------------------------------------------------------------------
@@ -378,60 +526,45 @@ interface OtOrder {
 const orderLine = (o: OtOrder) =>
   [o.order_no && `Order ${o.order_no}`, o.po && `PO ${o.po}`, o.name || o.customer, o.ship_to && `ship to ${o.ship_to}`, o.truck_id && `Truck ${o.truck_id}`, o.eta && `ETA ${o.eta}`, o.door && `Door ${o.door}`, o.qty && `${o.qty} cases`, o.pallets && `${o.pallets} pallets`, o.note && `Note: ${o.note}`].filter(Boolean).join(" - ");
 
-export async function ordersOtEmailPreview(listDate: string): Promise<{ batches: OtBatchPreview[] }> {
+const orderOtItems = (rows: OtOrder[]): OtItem[] =>
+  rows.map((o) => ({
+    key: (o.order_no ?? o.po ?? o.name ?? "").trim(),
+    short: `Order ${o.order_no ?? o.po ?? ""}`.trim(),
+    line: orderLine(o),
+    cells: [o.order_no ?? "", o.po ?? "", o.name || o.customer || "", o.ship_to ?? "", o.truck_id ?? "", o.eta ?? "", o.door ?? "", o.qty ?? "", o.pallets ?? "", o.status ?? "", o.note ?? ""],
+  }));
+const ORDER_OT_TABLE: OtTable = { headers: ["Order", "PO", "Customer / Name", "Ship To", "Truck ID", "ETA", "Door", "Qty", "Pallets", "Status", "Note"], right: [7, 8], bold: 0 };
+
+async function ordersOtBatches(supabase: Awaited<ReturnType<typeof createClient>>, listDate: string): Promise<{ batches: OtBatchItems[]; error?: string }> {
+  const { data, error } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
+  if (error) return { batches: [], error: error.message };
+  return { batches: otBatches(listDate, (data ?? []) as OtOrder[]).map((b) => ({ sunday: b.sunday, date: b.date, items: orderOtItems(b.rows) })) };
+}
+
+export async function ordersOtEmailPreview(listDate: string): Promise<{ batches: OtBatchPreview[]; history: OtSentEntry[] }> {
   const { supabase, user } = await supreme();
-  if (!user) return { batches: [] };
-  const { data } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
-  return { batches: otBatches(listDate, (data ?? []) as OtOrder[]).map((b) => ({ sunday: b.sunday, label: `${b.sunday ? "Sunday OT email" : "OT email"} - ${dayName(b.date)}`, lines: b.rows.map(orderLine) })) };
+  if (!user) return { batches: [], history: [] };
+  const { batches } = await ordersOtBatches(supabase, listDate);
+  return otPreview(await readOtLog(supabase, "orders", listDate), listDate, batches);
 }
 
 // Emails the OT-required orders of the day to the same people the repack requests go to - now, or at the time chosen.
-export async function sendOrdersOtEmail(listDate: string, input: { to: string; message: string; sendAt?: string }): Promise<{ ok: true; sentTo: string[]; emails: number; scheduledFor?: string } | { error: string }> {
+// A second send for the same day goes out as a REVISED OT (the new orders, then the full list).
+export async function sendOrdersOtEmail(listDate: string, input: { to: string; message: string; sendAt?: string }): Promise<{ ok: true; sentTo: string[]; emails: number; revised: boolean; scheduledFor?: string } | { error: string }> {
   const { supabase, user } = await supreme();
   if (!user) return { error: "Only the Supreme account can use this page." };
-  const to = [...new Set(input.to.split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
-  if (to.length === 0) return { error: "Add the email addresses to send it to." };
-  const bad = to.find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
-  if (bad) return { error: `"${bad}" isn't a valid email address.` };
-  if (!graphConfigured()) return { error: "Email isn't set up on this server." };
-
-  const { data, error } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
-  if (error) return { error: error.message };
-  const batches = otBatches(listDate, (data ?? []) as OtOrder[]);
-  if (batches.length === 0) return { error: "No orders are marked OT required for this day." };
-
-  const by = await personName(supabase, user);
-  const message = input.message.trim();
-  let emails = 0;
-  let scheduledFor: string | undefined;
-  for (const b of batches) {
-  const rows = b.rows;
-  const n = rows.length;
-  const subject = `${b.sunday ? "Sunday " : ""}OT Required - ${dayName(b.date)} (${n} order${n === 1 ? "" : "s"})`;
-  const intro = `${b.sunday ? "Sunday overtime" : "Overtime"} will be required to load ${n} order${n === 1 ? "" : "s"} on ${dayName(b.date)}. Please plan the crew for ${n === 1 ? "it" : "them"}.`;
-  const text = ["Hi,", "", intro, "", ...rows.map((o, i) => `${i + 1}. ${orderLine(o)}`), ...(message ? ["", message] : []), "", "Thank you,", by, "Harvest Best Inc."].join("\n");
-  const cell = "padding:4px 10px;border:1px solid #d4d4d4;text-align:left;";
-  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.5">
-<p>Hi,</p>
-<p><b>${esc(intro)}</b></p>
-<table style="border-collapse:collapse;margin:0 0 12px;font-size:13px"><tr style="background:#f3f4f6">${["#", "Order", "PO", "Customer / Name", "Ship To", "Truck ID", "ETA", "Door", "Qty", "Pallets", "Status", "Note"].map((h) => `<th style="${cell}">${h}</th>`).join("")}</tr>${rows
-    .map((o, i) => `<tr><td style="${cell}">${i + 1}</td><td style="${cell}"><b>${esc(o.order_no ?? "")}</b></td><td style="${cell}">${esc(o.po ?? "")}</td><td style="${cell}">${esc(o.name || o.customer || "")}</td><td style="${cell}">${esc(o.ship_to ?? "")}</td><td style="${cell}">${esc(o.truck_id ?? "")}</td><td style="${cell}">${esc(o.eta ?? "")}</td><td style="${cell}">${esc(o.door ?? "")}</td><td style="${cell}text-align:right">${esc(o.qty ?? "")}</td><td style="${cell}text-align:right">${esc(o.pallets ?? "")}</td><td style="${cell}">${esc(o.status ?? "")}</td><td style="${cell}">${esc(o.note ?? "")}</td></tr>`)
-    .join("")}</table>
-${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
-<p>Thank you,<br>${esc(by)}<br>Harvest Best Inc.</p>
-</div>`;
-
-  let sent: Awaited<ReturnType<typeof sendOrSchedule>>;
-  try {
-    sent = await sendOrSchedule(supabase, { to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject, body: text, html }, { sendAtLocal: input.sendAt, kind: "ot_request", ref: { list_date: listDate, tab: "orders", sunday: b.sunday }, createdBy: by });
-  } catch (err) {
-    return { error: `${emails > 0 ? "The first email went out, but the next one couldn't be sent: " : "Couldn't send the email: "}${err instanceof Error ? err.message : "try again"}` };
-  }
-  emails++;
-  if (sent.scheduled) scheduledFor = sent.when;
-  }
-  await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
-  return { ok: true, sentTo: to, emails, ...(scheduledFor ? { scheduledFor } : {}) };
+  const { batches, error } = await ordersOtBatches(supabase, listDate);
+  if (error) return { error };
+  return sendOtBatches({
+    tab: "orders",
+    listDate,
+    input,
+    batches,
+    table: ORDER_OT_TABLE,
+    noun: "order",
+    none: "No orders are marked OT required for this day.",
+    intro: (b, n) => `${b.sunday ? "Sunday overtime" : "Overtime"} will be required to load ${n} order${n === 1 ? "" : "s"} on ${dayName(b.date)}. Please plan the crew for ${n === 1 ? "it" : "them"}.`,
+  });
 }
 
 // ---- Orders tab (migration 226) ---------------------------------------------------------------------------
