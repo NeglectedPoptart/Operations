@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendOtEmail, setInboundMark, setInboundDirect, setInboundNote, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
+import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNote, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark } from "./actions";
 
 export interface InboundListRow {
   id: string;
@@ -33,6 +33,8 @@ export interface InboundListRow {
   for_tomorrow?: boolean;
   // Hand-picked table: true = Loading direct, false = Warehouse 01, null = by the warehouse it prints.
   direct_override?: boolean | null;
+  // Hand-picked table: true = Mexico, false = Purchases, null = by the document number (G + 3 digits is Mexico).
+  mexico_override?: boolean | null;
   // Lines that came on the same truck share this number (billing is per truck).
   truck_group?: number | null;
 }
@@ -209,6 +211,16 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     }
   }
 
+  async function toggleMexico(id: string, mexico: boolean) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, mexico_override: mexico } : r)));
+    const res = await setInboundMexico(id, mexico);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -223,7 +235,14 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     const w = (r.whse ?? "").trim();
     return w !== "" && !/^0*1$/.test(w);
   };
+  // Mexico lots print a document like G103.CNAV-01 (G + 3 digits); everything else on Warehouse 01 is a purchase.
+  const isMexico = (r: InboundListRow) => {
+    if (r.mexico_override != null) return r.mexico_override;
+    return /^G\d{3}/i.test((r.document ?? "").trim());
+  };
   const mainRows = rows.filter((r) => !r.for_tomorrow && !isDirect(r));
+  const purchaseRows = mainRows.filter((r) => !isMexico(r));
+  const mexicoRows = mainRows.filter((r) => isMexico(r));
   const directRows = rows.filter((r) => !r.for_tomorrow && isDirect(r));
   const tomorrowRows = rows.filter((r) => r.for_tomorrow);
 
@@ -301,6 +320,13 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                               className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${isDirect(r) ? "border-purple-600 bg-white text-purple-600" : "border-black/30 text-black/40 hover:border-purple-500 hover:text-purple-600"}`}
                             >
                               Dir
+                            </button>
+                            <button
+                              title={isMexico(r) ? "Move to the Purchases table" : "Move to the Mexico table"}
+                              onClick={() => void toggleMexico(r.id, !isMexico(r))}
+                              className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${isMexico(r) ? "border-emerald-600 bg-white text-emerald-600" : "border-black/30 text-black/40 hover:border-emerald-500 hover:text-emerald-600"}`}
+                            >
+                              MX
                             </button>
                           </span>
                         </td>
@@ -433,8 +459,16 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
               Clear this day
             </button>
           </div>
-          {(directRows.length > 0 || tomorrowRows.length > 0) && <h2 className="text-lg font-bold">Warehouse 01 <span className="text-sm font-normal text-black/50 dark:text-white/50">({mainRows.length})</span></h2>}
-          {renderTable(mainRows)}
+          <h2 className="text-lg font-bold">Purchases <span className="text-sm font-normal text-black/50 dark:text-white/50">({purchaseRows.length} - Warehouse 01)</span></h2>
+          {renderTable(purchaseRows)}
+          {mexicoRows.length > 0 && (
+            <div className="space-y-1.5 pt-2">
+              <h2 className="flex items-baseline gap-2 text-lg font-bold">
+                Mexico <span className="text-sm font-normal text-black/50 dark:text-white/50">({mexicoRows.length} - Warehouse 01)</span>
+              </h2>
+              {renderTable(mexicoRows)}
+            </div>
+          )}
           {directRows.length > 0 && (
             <div className="space-y-1.5 pt-2">
               <h2 className="flex items-baseline gap-2 text-lg font-bold">
