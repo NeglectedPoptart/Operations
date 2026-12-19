@@ -131,6 +131,7 @@ export default function LoadModal({
   const [podError, setPodError] = useState<string | null>(null);
   // Errors from "Replace carrier" show right under its button (the general error line is far below it).
   const [swapError, setSwapError] = useState<string | null>(null);
+  const [swapStatus, setSwapStatus] = useState<string | null>(null);
   const loadId = load?.id ?? null;
 
   useEffect(() => {
@@ -162,17 +163,28 @@ export default function LoadModal({
   async function handleSwapCarrier() {
     if (!load) return;
     setSwapError(null);
-    if (!swapBroker) return setSwapError("Pick the new carrier.");
-    if (!swapFile) return setSwapError("Attach the new rate confirmation PDF.");
+    setSwapStatus("Checking...");
+    const stop = (m: string) => {
+      setSwapStatus(null);
+      setSwapError(m);
+    };
+    if (!swapBroker) return stop("Pick the new carrier.");
+    if (!swapFile) return stop("Attach the new rate confirmation PDF.");
     const newCarrier = brokers.find((b) => b.id === swapBroker)?.name ?? "the new carrier";
     const rate = swapRate.trim() === "" ? null : Number(swapRate);
-    if (rate !== null && !Number.isFinite(rate)) return setSwapError("The new rate isn't a number.");
-    if (!(await confirm(`Move this load to ${newCarrier}? The current rate confirmation and everything ${load.brokers?.name ?? "the old carrier"} entered goes to the Archive - ${newCarrier} won't see any of it - and ${newCarrier} is emailed the new load.`))) return;
+    if (rate !== null && !Number.isFinite(rate)) return stop("The new rate isn't a number.");
+    setSwapStatus("Waiting for you to confirm...");
+    if (!(await confirm(`Move this load to ${newCarrier}? The current rate confirmation and everything ${load.brokers?.name ?? "the old carrier"} entered goes to the Archive - ${newCarrier} won't see any of it - and ${newCarrier} is emailed the new load.`))) {
+      setSwapStatus(null);
+      return;
+    }
+    setSwapStatus("Uploading the new rate confirmation...");
     setSwapBusy(true);
     try {
       const storagePath = `ratecons/${load.id}/${crypto.randomUUID()}.pdf`;
       const { error: uploadError } = await createClient().storage.from("load-documents").upload(storagePath, swapFile, { contentType: "application/pdf" });
       if (uploadError) throw new Error(uploadError.message);
+      setSwapStatus("Moving the load and emailing the new carrier...");
       const r = await replaceLoadCarrier({ loadId: load.id, newBrokerId: swapBroker, newRate: rate, reason: swapReason.trim() || null, fileName: swapFile.name, storagePath, contentType: "application/pdf", sizeBytes: swapFile.size });
       if ("error" in r) throw new Error(r.error);
       onClose();
@@ -180,6 +192,7 @@ export default function LoadModal({
       setSwapError(e instanceof Error ? e.message : "Couldn't change the carrier.");
     } finally {
       setSwapBusy(false);
+      setSwapStatus(null);
     }
   }
 
@@ -707,6 +720,7 @@ export default function LoadModal({
                           {swapBusy ? "Moving..." : "Replace carrier and archive the old rate con"}
                         </button>
                       </div>
+                      {swapStatus && !swapError && <p className="font-semibold text-blue-700">{swapStatus}</p>}
                       {swapError && <p className="rounded bg-red-100 px-2 py-1 font-semibold text-red-700">{swapError}</p>}
                     </div>
                   )}
