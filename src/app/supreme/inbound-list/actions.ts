@@ -432,6 +432,13 @@ async function inboundOtBatches(supabase: Awaited<ReturnType<typeof createClient
   return { batches: otBatches(listDate, (data ?? []) as OtRow[]).map((b) => ({ sunday: b.sunday, date: b.date, items: inboundOtItems(b.rows) })) };
 }
 
+// What OT emails already went out for the day (shown at the top of the page, not only in the OT window).
+export async function otSentLog(tab: "inbounds" | "orders", listDate: string): Promise<OtSentEntry[]> {
+  const { supabase, user } = await supreme();
+  if (!user) return [];
+  return readOtLog(supabase, tab, listDate);
+}
+
 export async function otEmailPreview(listDate: string): Promise<{ batches: OtBatchPreview[]; history: OtSentEntry[] }> {
   const { supabase, user } = await supreme();
   if (!user) return { batches: [], history: [] };

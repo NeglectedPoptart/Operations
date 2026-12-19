@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearOrdersDay, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderOnSite, setOrderOt, setOrderShipped, setOrderTomorrow, type InboundMark } from "./actions";
+import { clearOrdersDay, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderOnSite, setOrderOt, setOrderShipped, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface OrderListRow {
@@ -89,6 +89,13 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
   const [otSendAt, setOtSendAt] = useState("");
   const [otBatches, setOtBatches] = useState<OtBatchPreview[]>([]);
   const [otHistory, setOtHistory] = useState<OtSentEntry[]>([]);
+  useEffect(() => {
+    let live = true;
+    void otSentLog("orders", listDate).then((h) => live && setOtHistory(h));
+    return () => {
+      live = false;
+    };
+  }, [listDate]);
   const [otBusy, setOtBusy] = useState(false);
   const [otError, setOtError] = useState<string | null>(null);
 
@@ -116,6 +123,7 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
     }
     setOtOpen(false);
     setOtMessage("");
+    void otSentLog("orders", listDate).then(setOtHistory);
     const what = res.emails > 1 ? `${res.emails} OT emails (regular + Sunday)` : res.revised ? "Revised OT email" : "OT email";
     setMsg(res.scheduledFor ? `${what} scheduled for ${res.scheduledFor}.` : `${what} sent to ${res.sentTo.join(", ")}.`);
   }
@@ -391,6 +399,20 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
 
       {rows.length > 0 && (
         <>
+          {otHistory.length > 0 && (
+            <div className="rounded border border-amber-400 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-950">
+              <div className="mb-0.5 font-semibold">OT emails sent for this day</div>
+              {otHistory.map((h, i) => (
+                <div key={i}>
+                  <span className="font-semibold">
+                    {h.sunday ? "Sunday OT" : "OT"}
+                    {h.revised ? " (revised)" : ""}
+                  </span>{" "}
+                  {h.scheduledFor ? `- scheduled for ${h.scheduledFor}` : `- sent ${new Date(h.at).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" })}`} by {h.by}: {h.labels.join(", ")}
+                </div>
+              ))}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <span className="flex items-center gap-1.5 font-bold text-red-600">
               <span className="rounded-full border-2 border-red-600 px-1 text-[10px] font-extrabold">OT</span>
