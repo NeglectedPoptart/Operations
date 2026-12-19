@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
-import { clearOrdersDay, saveOrdersScreenshot, setOrderMark, setOrderNote, setOrderOt, setOrderTomorrow, type InboundMark } from "./actions";
+import { clearOrdersDay, saveOrdersScreenshot, setOrderMark, setOrderNote, setOrderOnSite, setOrderOt, setOrderTomorrow, type InboundMark } from "./actions";
 
 export interface OrderListRow {
   id: string;
@@ -32,6 +32,9 @@ export interface OrderListRow {
   ot_required?: boolean;
   // Moved to the "For tomorrow" table at the bottom.
   for_tomorrow?: boolean;
+  // The truck is on site (and since when).
+  on_site?: boolean;
+  on_site_at?: string | null;
   note: string | null;
 }
 
@@ -152,6 +155,16 @@ export default function OrdersListClient({ listDate, initialRows, savedDates }: 
     }
   }
 
+  async function toggleOnSite(id: string, on: boolean) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, on_site: on, on_site_at: on ? new Date().toISOString() : null } : r)));
+    const res = await setOrderOnSite(id, on);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -207,6 +220,13 @@ export default function OrdersListClient({ listDate, initialRows, savedDates }: 
                   >
                     Tmrw
                   </button>
+                  <button
+                    title={r.on_site ? "Truck is on site (click to clear)" : "Mark the truck as on site"}
+                    onClick={() => void toggleOnSite(r.id, !r.on_site)}
+                    className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.on_site ? "border-emerald-700 bg-emerald-600 text-white" : "border-black/30 text-black/40 hover:border-emerald-600 hover:text-emerald-700"}`}
+                  >
+                    {r.on_site ? `ON SITE${r.on_site_at ? " " + new Date(r.on_site_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" }) : ""}` : "On site"}
+                  </button>
                 </span>
               </td>
               {COLUMNS.map((c) => (
@@ -259,6 +279,10 @@ export default function OrdersListClient({ listDate, initialRows, savedDates }: 
             <span className="flex items-center gap-1.5 font-bold text-red-600">
               <span className="rounded-full border-2 border-red-600 px-1 text-[10px] font-extrabold">OT</span>
               OT required ({rows.filter((r) => r.ot_required).length})
+            </span>
+            <span className="flex items-center gap-1.5 font-bold text-emerald-700">
+              <span className="rounded border-2 border-emerald-700 bg-emerald-600 px-1 text-[10px] font-extrabold text-white">ON SITE</span>
+              Trucks on site ({rows.filter((r) => r.on_site).length})
             </span>
             {MARKS.map((m) => (
               <span key={m.mark} className="flex items-center gap-1.5">
