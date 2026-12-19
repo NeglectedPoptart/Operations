@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
-import { clearOrdersDay, saveOrdersScreenshot, setOrderMark, setOrderNote, setOrderOnSite, setOrderOt, setOrderTomorrow, type InboundMark } from "./actions";
+import SendTimePicker from "@/components/SendTimePicker";
+import { clearOrdersDay, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderOnSite, setOrderOt, setOrderTomorrow, type InboundMark } from "./actions";
 
 export interface OrderListRow {
   id: string;
@@ -71,7 +72,7 @@ const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
-export default function OrdersListClient({ listDate, initialRows, savedDates }: { listDate: string; initialRows: OrderListRow[]; savedDates: string[] }) {
+export default function OrdersListClient({ listDate, initialRows, savedDates, otEmails }: { listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [busy, setBusy] = useState(false);
@@ -79,6 +80,38 @@ export default function OrdersListClient({ listDate, initialRows, savedDates }: 
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => setRows(initialRows), [initialRows]);
+
+  // The OT email window
+  const [otOpen, setOtOpen] = useState(false);
+  const [otTo, setOtTo] = useState(otEmails);
+  const [otMessage, setOtMessage] = useState("");
+  const [otSendAt, setOtSendAt] = useState("");
+  const [otLines, setOtLines] = useState<string[]>([]);
+  const [otBusy, setOtBusy] = useState(false);
+  const [otError, setOtError] = useState<string | null>(null);
+
+  async function openOt() {
+    setOtError(null);
+    setOtBusy(true);
+    const p = await ordersOtEmailPreview(listDate);
+    setOtLines(p.lines);
+    setOtBusy(false);
+    setOtOpen(true);
+  }
+
+  async function sendOt() {
+    setOtBusy(true);
+    setOtError(null);
+    const res = await sendOrdersOtEmail(listDate, { to: otTo, message: otMessage, sendAt: otSendAt });
+    setOtBusy(false);
+    if ("error" in res) {
+      setOtError(res.error);
+      return;
+    }
+    setOtOpen(false);
+    setOtMessage("");
+    setMsg(res.scheduledFor ? `OT email scheduled for ${res.scheduledFor}.` : `OT email sent to ${res.sentTo.join(", ")}.`);
+  }
 
   const go = (d: string) => router.push(`/supreme/inbound-list?tab=orders&date=${d}`);
   const older = savedDates.filter((d) => d < listDate).sort().at(-1);
@@ -273,6 +306,36 @@ export default function OrdersListClient({ listDate, initialRows, savedDates }: 
         {error && <div className="mt-1 text-red-600">{error}</div>}
       </div>
 
+      {otOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={() => !otBusy && setOtOpen(false)}>
+          <div className="w-full max-w-xl space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold">OT email (orders) - {dayLabel(listDate)}</h3>
+            <label className="block text-xs text-black/60">
+              To (the same people repack requests go to)
+              <input value={otTo} onChange={(e) => setOtTo(e.target.value)} className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-sm text-black" />
+            </label>
+            <div className="rounded border border-black/10 bg-black/[0.03] p-2 text-xs leading-relaxed">
+              <div className="mb-1 font-semibold text-black/60">The email lists these orders as OT:</div>
+              {otLines.length === 0 ? <div>No orders are marked OT required.</div> : otLines.map((l, i) => <div key={i}>{i + 1}) {l}</div>)}
+            </div>
+            <label className="block text-xs text-black/60">
+              Message (optional)
+              <textarea value={otMessage} onChange={(e) => setOtMessage(e.target.value)} rows={2} className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1 text-sm text-black" placeholder="e.g. Need 6 people until the last truck is loaded." />
+            </label>
+            <SendTimePicker value={otSendAt} onChange={setOtSendAt} disabled={otBusy} />
+            {otError && <p className="text-sm text-red-600">{otError}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setOtOpen(false)} disabled={otBusy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">
+                Cancel
+              </button>
+              <button disabled={otBusy || !otTo.trim() || otLines.length === 0} onClick={() => void sendOt()} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+                {otBusy ? (otSendAt ? "Scheduling..." : "Sending...") : otSendAt ? "Schedule the email" : "Send now"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {rows.length > 0 && (
         <>
           <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -280,6 +343,11 @@ export default function OrdersListClient({ listDate, initialRows, savedDates }: 
               <span className="rounded-full border-2 border-red-600 px-1 text-[10px] font-extrabold">OT</span>
               OT required ({rows.filter((r) => r.ot_required).length})
             </span>
+            {rows.some((r) => r.ot_required) && (
+              <button disabled={otBusy} onClick={() => void openOt()} className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
+                Send OT email
+              </button>
+            )}
             <span className="flex items-center gap-1.5 font-bold text-emerald-700">
               <span className="rounded border-2 border-emerald-700 bg-emerald-600 px-1 text-[10px] font-extrabold text-white">ON SITE</span>
               Trucks on site ({rows.filter((r) => r.on_site).length})

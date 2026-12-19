@@ -260,6 +260,76 @@ ${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
   return { ok: true, sentTo: to, ...(sent.scheduled ? { scheduledFor: sent.when } : {}) };
 }
 
+// ---- OT email for the Orders tab --------------------------------------------------------------------------
+
+interface OtOrder {
+  wh: string | null;
+  order_no: string | null;
+  po: string | null;
+  customer: string | null;
+  name: string | null;
+  ship_to: string | null;
+  status: string | null;
+  truck_id: string | null;
+  eta: string | null;
+  door: string | null;
+  qty: string | null;
+  pallets: string | null;
+  note: string | null;
+}
+
+const orderLine = (o: OtOrder) =>
+  [o.order_no && `Order ${o.order_no}`, o.po && `PO ${o.po}`, o.name || o.customer, o.ship_to && `ship to ${o.ship_to}`, o.truck_id && `Truck ${o.truck_id}`, o.eta && `ETA ${o.eta}`, o.door && `Door ${o.door}`, o.qty && `${o.qty} cases`, o.pallets && `${o.pallets} pallets`, o.note && `Note: ${o.note}`].filter(Boolean).join(" - ");
+
+export async function ordersOtEmailPreview(listDate: string): Promise<{ lines: string[] }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { lines: [] };
+  const { data } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
+  return { lines: ((data ?? []) as OtOrder[]).map(orderLine) };
+}
+
+// Emails the OT-required orders of the day to the same people the repack requests go to - now, or at the time chosen.
+export async function sendOrdersOtEmail(listDate: string, input: { to: string; message: string; sendAt?: string }): Promise<{ ok: true; sentTo: string[]; scheduledFor?: string } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  const to = [...new Set(input.to.split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  if (to.length === 0) return { error: "Add the email addresses to send it to." };
+  const bad = to.find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  if (bad) return { error: `"${bad}" isn't a valid email address.` };
+  if (!graphConfigured()) return { error: "Email isn't set up on this server." };
+
+  const { data, error } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
+  if (error) return { error: error.message };
+  const rows = (data ?? []) as OtOrder[];
+  if (rows.length === 0) return { error: "No orders are marked OT required for this day." };
+
+  const by = await personName(supabase, user);
+  const message = input.message.trim();
+  const n = rows.length;
+  const subject = `OT Required - ${dayName(listDate)} (${n} order${n === 1 ? "" : "s"})`;
+  const intro = `Overtime will be required to load ${n} order${n === 1 ? "" : "s"} on ${dayName(listDate)}. Please plan the crew for ${n === 1 ? "it" : "them"}.`;
+  const text = ["Hi,", "", intro, "", ...rows.map((o, i) => `${i + 1}. ${orderLine(o)}`), ...(message ? ["", message] : []), "", "Thank you,", by, "Harvest Best Inc."].join("\n");
+  const cell = "padding:4px 10px;border:1px solid #d4d4d4;text-align:left;";
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.5">
+<p>Hi,</p>
+<p><b>${esc(intro)}</b></p>
+<table style="border-collapse:collapse;margin:0 0 12px;font-size:13px"><tr style="background:#f3f4f6">${["#", "Order", "PO", "Customer / Name", "Ship To", "Truck ID", "ETA", "Door", "Qty", "Pallets", "Status", "Note"].map((h) => `<th style="${cell}">${h}</th>`).join("")}</tr>${rows
+    .map((o, i) => `<tr><td style="${cell}">${i + 1}</td><td style="${cell}"><b>${esc(o.order_no ?? "")}</b></td><td style="${cell}">${esc(o.po ?? "")}</td><td style="${cell}">${esc(o.name || o.customer || "")}</td><td style="${cell}">${esc(o.ship_to ?? "")}</td><td style="${cell}">${esc(o.truck_id ?? "")}</td><td style="${cell}">${esc(o.eta ?? "")}</td><td style="${cell}">${esc(o.door ?? "")}</td><td style="${cell}text-align:right">${esc(o.qty ?? "")}</td><td style="${cell}text-align:right">${esc(o.pallets ?? "")}</td><td style="${cell}">${esc(o.status ?? "")}</td><td style="${cell}">${esc(o.note ?? "")}</td></tr>`)
+    .join("")}</table>
+${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
+<p>Thank you,<br>${esc(by)}<br>Harvest Best Inc.</p>
+</div>`;
+
+  let sent: Awaited<ReturnType<typeof sendOrSchedule>>;
+  try {
+    sent = await sendOrSchedule(supabase, { to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject, body: text, html }, { sendAtLocal: input.sendAt, kind: "ot_request", ref: { list_date: listDate, tab: "orders" }, createdBy: by });
+  } catch (err) {
+    return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
+  }
+  await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
+  return { ok: true, sentTo: to, ...(sent.scheduled ? { scheduledFor: sent.when } : {}) };
+}
+
 // ---- Orders tab (migration 226) ---------------------------------------------------------------------------
 
 const ORDERS_SETUP = "The Orders tab isn't set up yet - run migration 226.";
