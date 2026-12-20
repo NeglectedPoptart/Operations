@@ -25,7 +25,10 @@ const emptyLine = (): Line => ({ commodity: "", variety: "", pack_style: "Carton
 // Grade). On Inventory the Commodity and Variety show together as one column ("Bell Peppers - Red").
 export default function PurchaseOrderModal({ vendors, produce, onClose, onCreated }: { vendors: SrVendor[]; produce: MxCommodity[]; onClose: () => void; onCreated: () => void }) {
   const [poNumber, setPoNumber] = useState("");
-  const [vendorId, setVendorId] = useState("");
+  const [vendorText, setVendorText] = useState("");
+  const typedVendor = vendorText.trim().toLowerCase();
+  const matchedVendor = typedVendor ? vendors.find((v) => v.name.trim().toLowerCase() === typedVendor) : undefined;
+  const vendorId = matchedVendor?.id ?? "";
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
   const [busy, setBusy] = useState(false);
@@ -42,6 +45,10 @@ export default function PurchaseOrderModal({ vendors, produce, onClose, onCreate
 
   async function save() {
     setError(null);
+    if (vendorText.trim() && !matchedVendor) {
+      setError("That vendor isn't in the list - pick one of the suggestions, or clear the box.");
+      return;
+    }
     setBusy(true);
     try {
       const res = await enterPurchaseOrder({
@@ -89,14 +96,20 @@ export default function PurchaseOrderModal({ vendors, produce, onClose, onCreate
           </label>
           <label className={label}>
             Vendor
-            <select value={vendorId} onChange={(e) => setVendorId(e.target.value)} className={field}>
-              <option value="">--</option>
+            <input
+              list="po-vendors"
+              value={vendorText}
+              onChange={(e) => setVendorText(e.target.value)}
+              placeholder="Type to search vendors"
+              autoComplete="off"
+              className={field}
+            />
+            <datalist id="po-vendors">
               {vendors.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
+                <option key={v.id} value={v.name} />
               ))}
-            </select>
+            </datalist>
+            {vendorText.trim() && !matchedVendor && <span className="mt-0.5 block text-[11px] text-amber-600">Not in the vendor list - pick one of the suggestions.</span>}
           </label>
           <label className={label}>
             Notes
