@@ -172,7 +172,7 @@ export default function InventoryClient({
         </div>
       </details>
 
-      {poOpen && <PurchaseOrderModal vendors={vendors} produce={produce} onClose={() => setPoOpen(false)} onCreated={() => router.refresh()} />}
+      {poOpen && <PurchaseOrderModal vendors={vendors} produce={produce} items={items} onClose={() => setPoOpen(false)} onCreated={() => router.refresh()} />}
       {orderLines && (
         <SalesOrderModal
           initialLines={orderLines}

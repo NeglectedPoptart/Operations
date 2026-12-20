@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { MxCommodity, SrVendor } from "@/lib/types";
+import { useId, useMemo, useState } from "react";
+import type { MxCommodity, SrItem, SrVendor } from "@/lib/types";
 import { enterPurchaseOrder } from "./actions";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
@@ -19,11 +19,41 @@ interface Line {
   unit_cost: string;
 }
 
+const lc = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
+const distinct = (vals: (string | null | undefined)[]) => [...new Set(vals.map((v) => (v ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
+// A box you type in that suggests the values already in the system as you type - anything else is flagged red and can't be saved.
+function PickInput({ value, options, onChange, placeholder, className }: { value: string; options: string[]; onChange: (v: string) => void; placeholder?: string; className?: string }) {
+  const id = useId();
+  const known = options.find((o) => lc(o) === lc(value));
+  const bad = value.trim() !== "" && !known;
+  return (
+    <>
+      <input
+        list={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={() => known && known !== value && onChange(known)}
+        placeholder={placeholder}
+        autoComplete="off"
+        className={`${className ?? ""} ${bad ? "!border-red-500 !bg-red-50" : ""}`}
+        data-pick
+      />
+      <datalist id={id}>
+        {options.map((o) => (
+          <option key={o} value={o} />
+        ))}
+      </datalist>
+      {bad && <span className="block text-[10px] leading-tight text-red-600">Not in the system</span>}
+    </>
+  );
+}
+
 const emptyLine = (): Line => ({ commodity: "", variety: "", pack_style: "Carton", qty_per_pallet: "", label: "", size: "", grade: "", qty: "", unit_cost: "" });
 
 // Enter Purchase Order: the PO's lines name the product (Commodity, Variety, Carton or Plastic, Qty per pallet, Label, Size,
 // Grade). On Inventory the Commodity and Variety show together as one column ("Bell Peppers - Red").
-export default function PurchaseOrderModal({ vendors, produce, onClose, onCreated }: { vendors: SrVendor[]; produce: MxCommodity[]; onClose: () => void; onCreated: () => void }) {
+export default function PurchaseOrderModal({ vendors, produce, items, onClose, onCreated }: { vendors: SrVendor[]; produce: MxCommodity[]; items: SrItem[]; onClose: () => void; onCreated: () => void }) {
   const [poNumber, setPoNumber] = useState("");
   const [vendorText, setVendorText] = useState("");
   const typedVendor = vendorText.trim().toLowerCase();
@@ -34,10 +64,19 @@ export default function PurchaseOrderModal({ vendors, produce, onClose, onCreate
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const lc = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
   const groups = useMemo(() => [...new Set(produce.map((c) => (c.commodity_group ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [produce]);
   const varietiesOf = (group: string) =>
     [...new Set(produce.filter((c) => lc(c.commodity_group) === lc(group)).map((c) => (c.variety ?? "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
+  // Label / Size / Grade suggest what is already in the system - for that commodity when it has any, else everything.
+  const optionsFor = (key: "label" | "size" | "grade", commodity: string) => {
+    const mine = items.filter((it) => lc(it.commodity ?? it.name) === lc(commodity) || lc(it.name).startsWith(lc(commodity) + " "));
+    const fromItems = (list: SrItem[]) => distinct(list.map((it) => it[key]));
+    const base = mine.length > 0 && fromItems(mine).length > 0 ? fromItems(mine) : fromItems(items);
+    if (key !== "size") return base;
+    const fromProduce = distinct(produce.filter((p) => lc(p.commodity_group) === lc(commodity)).map((p) => p.size));
+    return distinct([...base, ...fromProduce]);
+  };
 
   function patch(i: number, p: Partial<Line>) {
     setLines((prev) => prev.map((l, n) => (n === i ? { ...l, ...p } : l)));
@@ -49,6 +88,24 @@ export default function PurchaseOrderModal({ vendors, produce, onClose, onCreate
       setError("That vendor isn't in the list - pick one of the suggestions, or clear the box.");
       return;
     }
+    const canon = (opts: string[], v: string) => opts.find((o) => lc(o) === lc(v)) ?? "";
+    for (let n = 0; n < lines.length; n++) {
+      const l = lines[n];
+      if (!l.commodity.trim()) continue;
+      const checks: [string, string, string[]][] = [
+        ["Commodity", l.commodity, groups],
+        ["Variety", l.variety, varietiesOf(l.commodity)],
+        ["Label", l.label, optionsFor("label", l.commodity)],
+        ["Size", l.size, optionsFor("size", l.commodity)],
+        ["Grade", l.grade, optionsFor("grade", l.commodity)],
+      ];
+      for (const [name, val, opts] of checks) {
+        if (val.trim() && !canon(opts, val)) {
+          setError(`Line ${n + 1}: "${val.trim()}" isn't a ${name.toLowerCase()} in the system - pick one of the suggestions.`);
+          return;
+        }
+      }
+    }
     setBusy(true);
     try {
       const res = await enterPurchaseOrder({
@@ -58,13 +115,13 @@ export default function PurchaseOrderModal({ vendors, produce, onClose, onCreate
         lines: lines
           .filter((l) => l.commodity.trim())
           .map((l) => ({
-            commodity: l.commodity.trim(),
-            variety: l.variety.trim(),
+            commodity: canon(groups, l.commodity),
+            variety: canon(varietiesOf(l.commodity), l.variety),
             pack_style: l.pack_style,
             qty_per_pallet: l.qty_per_pallet.trim() === "" ? null : Number(l.qty_per_pallet),
-            label: l.label.trim(),
-            size: l.size.trim(),
-            grade: l.grade.trim(),
+            label: canon(optionsFor("label", l.commodity), l.label),
+            size: canon(optionsFor("size", l.commodity), l.size),
+            grade: canon(optionsFor("grade", l.commodity), l.grade),
             qty: Number(l.qty),
             unit_cost: l.unit_cost.trim() === "" ? null : Number(l.unit_cost),
           })),
@@ -89,6 +146,7 @@ export default function PurchaseOrderModal({ vendors, produce, onClose, onCreate
           <p className="text-xs text-black/60">The product shows on Inventory as In.T until it is received, then it goes straight to On floor.</p>
         </div>
 
+        <style>{"input[data-pick]::-webkit-calendar-picker-indicator { display: none !important; }"}</style>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className={label}>
             PO #
@@ -98,6 +156,7 @@ export default function PurchaseOrderModal({ vendors, produce, onClose, onCreate
             Vendor
             <input
               list="po-vendors"
+              data-pick
               value={vendorText}
               onChange={(e) => setVendorText(e.target.value)}
               placeholder="Type to search vendors"
@@ -117,12 +176,6 @@ export default function PurchaseOrderModal({ vendors, produce, onClose, onCreate
           </label>
         </div>
 
-        <datalist id="po-commodities">
-          {groups.map((g) => (
-            <option key={g} value={g} />
-          ))}
-        </datalist>
-
         <div className="overflow-x-auto rounded-lg border border-black/10">
           <table className="w-full text-sm">
             <thead className="bg-black/5 text-left text-xs">
@@ -139,33 +192,31 @@ export default function PurchaseOrderModal({ vendors, produce, onClose, onCreate
               {lines.map((l, i) => (
                 <tr key={i} className="border-t border-black/10">
                   <td className="min-w-[8rem] px-1 py-1">
-                    <input list="po-commodities" value={l.commodity} onChange={(e) => patch(i, { commodity: e.target.value })} className={field} />
+                    <PickInput value={l.commodity} options={groups} onChange={(v) => patch(i, { commodity: v })} className={field} />
                   </td>
                   <td className="min-w-[7rem] px-1 py-1">
-                    <input list={`po-varieties-${i}`} value={l.variety} onChange={(e) => patch(i, { variety: e.target.value })} className={field} />
-                    <datalist id={`po-varieties-${i}`}>
-                      {varietiesOf(l.commodity).map((v) => (
-                        <option key={v} value={v} />
-                      ))}
-                    </datalist>
+                    <PickInput value={l.variety} options={varietiesOf(l.commodity)} onChange={(v) => patch(i, { variety: v })} className={field} />
                   </td>
                   <td className="min-w-[6.5rem] px-1 py-1">
-                    <select value={l.pack_style} onChange={(e) => patch(i, { pack_style: e.target.value as Line["pack_style"] })} className={field}>
-                      <option value="Carton">Carton</option>
-                      <option value="Plastic">Plastic</option>
-                    </select>
+                    <div className="flex overflow-hidden rounded border border-gray-300 text-xs font-medium">
+                      {(["Carton", "Plastic"] as const).map((p) => (
+                        <button key={p} type="button" onClick={() => patch(i, { pack_style: p })} className={`flex-1 px-2 py-1.5 ${l.pack_style === p ? "bg-green-600 text-white" : "bg-white text-black/70 hover:bg-black/5"}`}>
+                          {p}
+                        </button>
+                      ))}
+                    </div>
                   </td>
                   <td className="w-20 px-1 py-1">
                     <input inputMode="numeric" value={l.qty_per_pallet} onChange={(e) => patch(i, { qty_per_pallet: e.target.value.replace(/[^0-9]/g, "") })} className={`${field} text-right`} />
                   </td>
                   <td className="w-20 px-1 py-1">
-                    <input value={l.label} onChange={(e) => patch(i, { label: e.target.value })} placeholder="GEN" className={field} />
+                    <PickInput value={l.label} options={optionsFor("label", l.commodity)} onChange={(v) => patch(i, { label: v })} placeholder="GEN" className={field} />
                   </td>
                   <td className="w-20 px-1 py-1">
-                    <input value={l.size} onChange={(e) => patch(i, { size: e.target.value })} placeholder="LGE" className={field} />
+                    <PickInput value={l.size} options={optionsFor("size", l.commodity)} onChange={(v) => patch(i, { size: v })} placeholder="LGE" className={field} />
                   </td>
                   <td className="w-20 px-1 py-1">
-                    <input value={l.grade} onChange={(e) => patch(i, { grade: e.target.value })} placeholder="NON" className={field} />
+                    <PickInput value={l.grade} options={optionsFor("grade", l.commodity)} onChange={(v) => patch(i, { grade: v })} placeholder="NON" className={field} />
                   </td>
                   <td className="w-24 px-1 py-1">
                     <input inputMode="numeric" value={l.qty} onChange={(e) => patch(i, { qty: e.target.value.replace(/[^0-9.]/g, "") })} className={`${field} text-right`} />
