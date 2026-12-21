@@ -4,6 +4,8 @@
 //   Total Sale      = price x cases
 //   Product Cost    = price x 90%               (so Gross Profit is 10% of the sale)
 //                     PUR line with the vendor cost entered: product cost = that vendor cost per case
+//                     REAL GROSS PROFIT MONTHS (see REAL_GROSS_MONTHS): every line, Grower or PUR - no 10% rule, product cost = the
+//                     vendor cost entered (nothing entered yet = no profit counted until it is)
 //   Gross Profit    = (price - product cost) x cases
 //   HB Cost         = Grower:  cases x $0.50 + Customs + QC + Admin + In&Out
 //                     PUR:     Admin + In&Out, plus Customs / QC only if they are entered (blank = N/A); no per-case charge
@@ -77,6 +79,11 @@ export const HBW_TERMS = {
   bigShare: 0.6,
 };
 
+// Months whose gross profit is the real one: price - vendor cost, for every line (no 10% rule). Every other month keeps the
+// sheet's rules above. Add "YYYY-MM" here to switch another month over.
+export const REAL_GROSS_MONTHS = ["2026-08", "2026-09", "2026-10"];
+export const usesRealGross = (saleDate: string | null | undefined): boolean => !!saleDate && REAL_GROSS_MONTHS.includes(saleDate.slice(0, 7));
+
 const n = (v: number | null | undefined): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
 // Excel's ROUND: half away from zero.
@@ -98,13 +105,15 @@ export interface HbCalc {
   invoiceTotal: number;
 }
 
-export function calcHb(l: Pick<HbwLine, "cases" | "price" | "product_cost" | "source" | "customs" | "qc" | "admin" | "in_out" | "temp_recorder" | "other_expenses" | "freight_cost" | "warehouse_cost">): HbCalc {
+export function calcHb(l: Pick<HbwLine, "cases" | "price" | "product_cost" | "sale_date" | "source" | "customs" | "qc" | "admin" | "in_out" | "temp_recorder" | "other_expenses" | "freight_cost" | "warehouse_cost">): HbCalc {
   const cases = n(l.cases);
   const price = n(l.price);
   const totalSale = price * cases;
   // A purchase-order (PUR) line with its real vendor cost entered: profit is price - that cost. Otherwise the sheet's rule, 90% of the price.
-  const vendorCost = !isGrower(l.source) && n(l.product_cost) > 0 ? n(l.product_cost) : null;
-  const productCostPerCase = vendorCost ?? price * HBW_TERMS.productCostPct;
+  const real = usesRealGross(l.sale_date);
+  const vendorCost = (real || !isGrower(l.source)) && n(l.product_cost) > 0 ? n(l.product_cost) : null;
+  // Real-gross months: only the vendor cost counts (none entered yet = no profit counted). Other months: the 90% rule as before.
+  const productCostPerCase = vendorCost ?? (real ? price : price * HBW_TERMS.productCostPct);
   const grossProfit = (price - productCostPerCase) * cases;
   const hbCost = isGrower(l.source)
     ? cases * HBW_TERMS.growerPerCase + n(l.customs) + n(l.qc) + n(l.admin) + n(l.in_out)

@@ -9,6 +9,7 @@ import {
   fmtMoney,
   guessRateGroup,
   HBW_IMPORT_SHEETS,
+  usesRealGross,
   type HbwLedger,
   type HbwLine,
   type HbwRate,
@@ -211,7 +212,8 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
   const cols = ledger === "hb" ? HB_COLS : HBI_COLS;
   // A purchase-order (PUR) line must carry the cost of the product.
   const costField = ledger === "hb" ? "product_cost" : "unit_price";
-  const needsCost = (l: HbwLine) => l.status === "active" && l.source === "PUR" && !(l[costField] ?? 0);
+  // (and, in the real-gross-profit months, every line - the vendor cost is what makes its gross profit real)
+  const needsCost = (l: HbwLine) => l.status === "active" && (l.source === "PUR" || (ledger === "hb" && usesRealGross(l.sale_date))) && !(l[costField] ?? 0);
   const rateNames = rates.map((r) => r.name);
 
   const inLedger = useMemo(() => lines.filter((l) => l.ledger === ledger), [lines, ledger]);
@@ -553,7 +555,7 @@ export default function HbwClient({ initialLines, initialRates }: { initialLines
 
       {inLedger.some(needsCost) && (
         <div className="rounded-lg border border-red-600 bg-red-50 px-3 py-2 text-sm font-bold text-red-700">
-          {inLedger.filter(needsCost).length} purchase-order (PUR) line{inLedger.filter(needsCost).length === 1 ? "" : "s"} still need the vendor cost per case - enter it in the red box.
+          {inLedger.filter(needsCost).length} line{inLedger.filter(needsCost).length === 1 ? "" : "s"} still need the vendor cost per case - enter it in the red box.
         </div>
       )}
 
