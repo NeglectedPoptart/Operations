@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { CatConfig } from "@/lib/catEffects";
 
-// The oo-ee-aa cat. A cartoon cat head drawn right here (no picture file) with its mouth going oo / ee / aa to a made-up
-// "oo ee oo ee aa" tune. To use a real cat GIF and sound instead, put them at public/oiia/cat.gif and public/oiia/oiia.mp3 -
-// they are used automatically when present.
+// The oo-ee-aa cat. In order of preference:
+//   1. public/oiia/cat.mp4 - a green-screen video: the green is removed on the fly and the video's own sound plays.
+//   2. public/oiia/cat.gif (+ public/oiia/oiia.mp3 for the sound).
+//   3. A cartoon cat drawn right here, its mouth going oo / ee / aa to a made-up "oo ee oo ee aa" tune.
 const STEP = 0.27; // seconds per syllable
 const SYLLABLES = ["oo", "ee", "oo", "ee", "aa", "oo", "ee", "aa"] as const;
 const PITCH = [392, 587, 392, 587, 523, 392, 587, 659];
@@ -65,8 +66,59 @@ export default function CatOverlay({ config, onClose }: { config: CatConfig; onC
   const has = (e: string) => (effects as string[]).includes(e);
   const [gifFailed, setGifFailed] = useState(false);
   const stopSound = useRef<() => void>(() => {});
+  // "probe": still checking for the green-screen video. "video": it's there. "other": use the GIF / drawn cat.
+  const [mode, setMode] = useState<"probe" | "video" | "other">("probe");
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  // Green-screen video: play it (with its sound) and paint it onto a canvas with the green made see-through.
+  useEffect(() => {
+    if (mode !== "video") return;
+    const v = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!v || !canvas) return;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    v.muted = false;
+    v.play().catch(() => {
+      v.muted = true; // the browser wouldn't allow sound yet - at least show it
+      void v.play().catch(() => {});
+    });
+    let raf = 0;
+    const draw = () => {
+      if (v.videoWidth > 0 && v.readyState >= 2) {
+        const w = Math.min(720, v.videoWidth);
+        const h = Math.round((w * v.videoHeight) / v.videoWidth);
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        ctx.drawImage(v, 0, 0, w, h);
+        const img = ctx.getImageData(0, 0, w, h);
+        const d = img.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const r = d[i];
+          const g = d[i + 1];
+          const b = d[i + 2];
+          const m = r > b ? r : b;
+          const over = g - m;
+          if (over > 40) d[i + 3] = 0;
+          else if (over > 15) d[i + 3] = Math.round(255 * (1 - (over - 15) / 25));
+          if (over > 0) d[i + 1] = m; // take the green tint off the edges
+        }
+        ctx.putImageData(img, 0, 0);
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(raf);
+      v.pause();
+    };
+  }, [mode]);
 
   useEffect(() => {
+    if (mode !== "other") return;
     // A real sound file wins when there is one; otherwise the made-up tune.
     const audio = new Audio("/oiia/oiia.mp3");
     audio.loop = true;
@@ -86,14 +138,19 @@ export default function CatOverlay({ config, onClose }: { config: CatConfig; onC
         fallbackTune();
       },
     );
+    return () => {
+      audio.pause();
+      stopSound.current();
+    };
+  }, [mode, durationMs]);
+
+  useEffect(() => {
     const timer = window.setTimeout(onClose, durationMs);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKey);
-      audio.pause();
-      stopSound.current();
     };
   }, [durationMs, onClose]);
 
@@ -135,7 +192,14 @@ export default function CatOverlay({ config, onClose }: { config: CatConfig; onC
           <div className="cat-l3">
             <div className="cat-l4">
               <div className="cat-l5">
-                {!gifFailed ? (
+                {mode !== "other" && (
+                  <video ref={videoRef} src="/oiia/cat.mp4" loop playsInline preload="auto" className="hidden" onCanPlay={() => setMode((m) => (m === "probe" ? "video" : m))} onError={() => setMode("other")} />
+                )}
+                {mode === "video" ? (
+                  <canvas ref={canvasRef} className="cat-size object-contain" />
+                ) : mode === "probe" ? (
+                  <div className="cat-size" />
+                ) : !gifFailed ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src="/oiia/cat.gif" alt="" className="cat-size object-contain" onError={() => setGifFailed(true)} />
                 ) : (
