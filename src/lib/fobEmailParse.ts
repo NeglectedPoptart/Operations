@@ -59,7 +59,10 @@ interface Target {
 // `separateJbo`: this email lists JBO on its own line under the category, so a plain "XL" there
 // means XL only. Without a JBO line, "XL" still covers both JBO and XL, as before.
 function resolveTargets(category: string, label: string, separateJbo = false): Target[] {
-  const cat = category.toLowerCase().replace(/\s+/g, " ").trim();
+  // A note in brackets after the header ("Broccoli (iced & iceless)", "Green Cabbage (Texas Grown)") isn't part of the name.
+  const rawCat = category.toLowerCase().replace(/\s+/g, " ").trim();
+  const catNote = [...rawCat.matchAll(/\(([^)]*)\)/g)].map((m) => m[1]).join(" ");
+  const cat = rawCat.replace(/\([^)]*\)/g, "").replace(/\s+/g, " ").trim();
   const lbl = label.toLowerCase().replace(/\s+/g, " ").trim();
 
   if (cat === "green pepper") {
@@ -118,10 +121,25 @@ function resolveTargets(category: string, label: string, separateJbo = false): T
     if (lbl === "cello 24") return [{ group: "Lettuce", variety: "Iceberg", size: "Cello" }];
     if (lbl === "liner 24") return [{ group: "Lettuce", variety: "Iceberg", size: "Liner" }];
   }
-  if (cat === "broccoli") {
-    if (lbl === "#1") return [{ group: "Broccoli", variety: "Fu Choy Red" }];
-    if (lbl === "#2") return [{ group: "Broccoli", variety: "Fu Choy Green" }];
-    if (lbl === "iceless") return [{ group: "Broccoli", variety: "Iceless" }];
+  // Broccoli is typed several ways: "Broccoli (iced & iceless)", "Broccoli - iceless", "Iced #1", "#1 iceless", "Iceless....$14".
+  // The pack ("iced" / "iceless") can be in the header, its brackets, or the line itself.
+  if (cat.startsWith("broccoli")) {
+    const packText = `${cat} ${catNote} ${lbl}`;
+    const iceless = /ice[\s-]?less/.test(packText);
+    const iced = /\biced\b/.test(packText.replace(/ice[\s-]?less/g, " "));
+    const grade = lbl.replace(/ice[\s-]?less|\biced\b|[()&,]/g, " ").replace(/\s+/g, " ").trim();
+    const g1 = grade === "#1" || grade === "1" || grade === "no 1" || grade === "no. 1" || grade === "number 1";
+    const g2 = grade === "#2" || grade === "2" || grade === "no 2" || grade === "no. 2" || grade === "number 2";
+    const labelIceless = /ice[\s-]?less/.test(lbl);
+    const labelIced = /\biced\b/.test(lbl.replace(/ice[\s-]?less/g, " "));
+    // Iceless on its own (a line, or a header that says only iceless).
+    if (labelIceless || (iceless && !iced && !/\biced\b/.test(lbl))) {
+      if (grade === "" || g1 || g2) return [{ group: "Broccoli", variety: "Iceless" }];
+    }
+    if (labelIced || !iceless || iced) {
+      if (g1) return iceless && !labelIced ? [{ group: "Broccoli", variety: "Fu Choy Red" }, { group: "Broccoli", variety: "Iceless" }] : [{ group: "Broccoli", variety: "Fu Choy Red" }];
+      if (g2) return [{ group: "Broccoli", variety: "Fu Choy Green" }];
+    }
   }
   if (cat === "cauliflower" && lbl === "12ct") return [{ group: "Cauliflower", variety: "12ct" }];
   if (cat === "romaine" && lbl === "24ct") return [{ group: "Lettuce", variety: "Romaine", size: "Liner" }];
