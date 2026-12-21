@@ -1,3 +1,4 @@
+import { takeBatchSlot } from "./pace";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { APP_TIMEZONE, currentWeekStart, todayISO } from "../dates";
 import { renderRateBanner } from "../carrierRates/banner";
@@ -158,6 +159,7 @@ export async function runCarrierRates(db: SupabaseClient, agent: Agent, ctx: Car
   due.sort((a, b) => a.last - b.last);
   let sent = 0;
   for (const d of due.slice(0, ctx.force ? MAX_PER_FORCED_RUN : MAX_PER_RUN)) {
+    if (!takeBatchSlot()) break;
     const { carrier } = d;
     try {
       const email = buildRateEmail({

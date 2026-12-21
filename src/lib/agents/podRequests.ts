@@ -1,3 +1,4 @@
+import { takeBatchSlot } from "./pace";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { stopClient } from "@/lib/stopClient";
 import { APP_TIMEZONE, todayISO } from "../dates";
@@ -152,8 +153,14 @@ export async function runPodRequests(db: SupabaseClient, agent: Agent, ctx: PodR
     return 1;
   }
 
+  // Carriers already asked today: when one pass is full, the next one carries on with the rest.
+  const sentKey = `pod_sent:${today}`;
+  const { data: sentRow } = await db.from("agent_state").select("value").eq("key", sentKey).maybeSingle();
+  const asked = new Set<string>(((sentRow?.value as string | null) ?? "").split(",").filter(Boolean));
+  let cutShort = false;
   let sent = 0;
-  for (const g of groups.values()) {
+  for (const [brokerId, g] of groups) {
+    if (!ctx.force && asked.has(brokerId)) continue;
     try {
       const away = await awayEmails(db, g.to);
       const to = g.to.filter((e) => !away.has(e));
@@ -161,9 +168,15 @@ export async function runPodRequests(db: SupabaseClient, agent: Agent, ctx: PodR
         await ctx.log("skipped", `${g.name}: ${g.to.join(", ")} ${g.to.length === 1 ? "is" : "are"} out of the office - not emailed today.`);
         continue;
       }
+      if (!takeBatchSlot()) {
+        cutShort = true;
+        break;
+      }
       const email = buildEmail(g, false);
       await sendEmail({ to, cc: carrierCc(to), subject: email.subject, body: email.body });
       sent++;
+      asked.add(brokerId);
+      await db.from("agent_state").upsert({ key: sentKey, value: [...asked].join(","), updated_at: new Date().toISOString() });
       await ctx.log("sent", `POD request sent to ${g.name} (${to.join(", ")}) for ${g.loads.length} load${g.loads.length === 1 ? "" : "s"}.`);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -172,6 +185,6 @@ export async function runPodRequests(db: SupabaseClient, agent: Agent, ctx: PodR
     }
   }
   if (noEmail.size > 0) await ctx.log("skipped", `No email on file for: ${[...noEmail].join(", ")} - their delivered loads still need a POD.`);
-  await stamp();
+  if (!cutShort) await stamp();
   return sent;
 }

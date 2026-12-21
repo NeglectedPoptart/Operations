@@ -1,3 +1,4 @@
+import { takeBatchSlot } from "./pace";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { APP_TIMEZONE, isoDateOf, mondayOf, todayISO } from "../dates";
 import { awayEmails } from "../mail/away";
@@ -189,6 +190,7 @@ export async function runStatementRequests(db: SupabaseClient, agent: Agent, ctx
         await ctx.log("skipped", `${carrier.name}: ${carrier.to.join(", ")} ${carrier.to.length === 1 ? "is" : "are"} out of the office - will ask again when back.`);
         continue;
       }
+      if (!takeBatchSlot()) break;
       const sends = (row.sends as number | undefined) ?? 0;
       const email = buildEmail(carrier, { sends, roundStart: row.round_start as string }, false);
       await sendEmail({ to, cc: carrierCc(to), subject: email.subject, body: email.body });

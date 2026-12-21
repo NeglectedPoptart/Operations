@@ -1,3 +1,4 @@
+import { endBatchPass, startBatchPass, takeBatchSlot } from "./pace";
 import { createClient as createSupabaseClient, type SupabaseClient } from "@supabase/supabase-js";
 import { APP_TIMEZONE, addDays, todayISO } from "@/lib/dates";
 import { importColdInventoryEmail } from "@/lib/coldInventoryImport";
@@ -407,6 +408,7 @@ async function runLoadEta(db: SupabaseClient, agent: Agent, force: boolean): Pro
       if (t.status === "sent") await db.from("agent_threads").update({ status: "no_reply" }).eq("id", t.id);
     }
 
+    if (agent.mode === "auto" && !takeBatchSlot()) break;
     const tag = newTag();
     const email = carrierUpdateEmail(carrier?.name ?? "team", carrierLoads, tag, readsReplies(agent));
     const thread = await createThread(db, agent, { tag, recordIds: carrierLoads.map((l) => l.id), to, cc: carrierCc(to), ...email });
@@ -550,6 +552,7 @@ async function runCustomerEta(db: SupabaseClient, agent: Agent, force: boolean, 
     const earlier = mine.filter((t) => t.status !== "draft").map((t) => t.body.replace(/\n {3}Scheduled delivery:[^\n]*/g, ""));
     if (blocks.every((b) => earlier.some((body) => body.includes(b)))) continue;
 
+    if (agent.mode === "auto" && !takeBatchSlot()) break;
     const tag = newTag();
     const email = customerEtaEmail(blocks);
     const thread = await createThread(db, agent, {
@@ -702,6 +705,7 @@ async function runCustomerDelivered(
     }
     const cc = splitEmails(row?.cc_emails as string | null | undefined);
 
+    if (agent.mode === "auto" && !takeBatchSlot()) break;
     const podFiles = [...entry.docs.values()];
     const blocks = entry.stops.map((s) => deliveredBlock(s, podFiles[0].created_at));
     const email = customerDeliveredEmail(blocks, podFiles.length);
@@ -1170,6 +1174,7 @@ export async function runAgents(
   let created = 0;
   const skipped: string[] = [];
   const notes: string[] = [];
+  startBatchPass();
   for (const agent of (agents ?? []) as Agent[]) {
     if (agent.key !== "load_eta" && agent.key !== "customer_eta" && agent.key !== "buyers_list" && agent.key !== "orders_pending" && agent.key !== "delivered_sheets" && agent.key !== "fob_campaign" && agent.key !== "carrier_rates" && agent.key !== "statement_requests" && agent.key !== "pod_requests" && agent.key !== "freight_statements" && !opts.ignoreHours && !withinActiveHours(agent)) {
       skipped.push(`${agent.name}: outside ${agent.active_start_hour}:00-${agent.active_end_hour}:00`);
@@ -1232,6 +1237,8 @@ export async function runAgents(
       if (opts.ignoreHours) notes.push(failure);
     }
   }
+
+  endBatchPass();
 
   if (created > 0 && (agents ?? []).some((a) => (a as Agent).mode === "approve")) {
     await notifyOwner(db, "HOPS Agents", `${created} follow-up email${created === 1 ? "" : "s"} ready to review.`);

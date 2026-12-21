@@ -1,3 +1,4 @@
+import { paceSend } from "./pace";
 // Microsoft Graph (Outlook / Microsoft 365) access for the HOPS Agents
 // shared mailbox. App-only auth (client credentials) against an Entra ID
 // app registration with Mail.Send + Mail.ReadWrite application permissions,
@@ -123,6 +124,7 @@ export async function sendEmail(input: {
   html?: string;
   attachments?: EmailAttachment[];
 }): Promise<{ messageId: string; conversationId: string }> {
+  await paceSend(); // never in bursts: see pace.ts
   const mailbox = encodeURIComponent(agentMailbox());
   const draftRes = await graph(`/users/${mailbox}/messages`, {
     method: "POST",
