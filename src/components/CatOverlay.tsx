@@ -159,7 +159,14 @@ export default function CatOverlay({ config, onClose }: { config: CatConfig; onC
   const layer = (name: string, css: string) => (has(name) ? css : "none");
 
   return (
-    <div role="alertdialog" aria-label="Oo ee aa cat" onClick={onClose} className="cat-bg fixed inset-0 z-[99999] flex cursor-pointer items-center justify-center overflow-hidden bg-black/85">
+    <div
+      role="alertdialog"
+      aria-label="Oo ee aa cat"
+      onClick={onClose}
+      className="cat-bg fixed inset-0 z-[99999] flex cursor-pointer items-center justify-center overflow-hidden bg-black/85"
+      // The real cat is dark for part of its spin, so it gets a lighter blue-grey backdrop to stay visible.
+      style={mode === "video" ? { background: "radial-gradient(circle at 50% 45%, rgba(125,145,175,.96), rgba(28,38,54,.96))" } : undefined}
+    >
       <style>{`
         @keyframes cat-in { from { opacity: 0; } to { opacity: 1; } }
         @keyframes cat-out { from { opacity: 1; } to { opacity: 0; } }
