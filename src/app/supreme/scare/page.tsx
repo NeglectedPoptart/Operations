@@ -21,7 +21,7 @@ export default async function ScarePage() {
   // Table comes from migration 170 - show the page either way, with a note until it exists.
   const { data: scares, error: scaresError } = await adminClient()
     .from("scares")
-    .select("id, target_user_id, created_at, shown_at")
+    .select("*")
     .order("created_at", { ascending: false })
     .limit(20);
   const recent: ScareRow[] = (scares ?? []).map((s) => ({
@@ -29,6 +29,7 @@ export default async function ScarePage() {
     who: labelById.get(s.target_user_id as string) ?? "(removed user)",
     createdAt: s.created_at as string,
     shownAt: (s.shown_at as string | null) ?? null,
+    kind: ((s as { kind?: string | null }).kind as string | null) ?? "scare",
   }));
 
   return <ScareClient people={people} recent={recent} notSetUp={!!scaresError} />;

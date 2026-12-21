@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { claimScare } from "@/app/scare/actions";
+import CatOverlay from "@/components/CatOverlay";
+import type { CatConfig } from "@/lib/catEffects";
 
 const POLL_MS = 8000;
 const SHOW_MS = 4000;
@@ -54,7 +56,16 @@ function screech() {
 // One white flash on the way in (never a strobe), then a huge face lunges at the screen. Tap or Esc to close.
 export default function ScareOverlay() {
   const [show, setShow] = useState(false);
+  const [cat, setCat] = useState<CatConfig | null>(null);
   const busy = useRef(false);
+  const closeCat = useCallback(() => setCat(null), []);
+
+  // The Scare page's "Preview on my screen" button plays the cat here, on this screen only.
+  useEffect(() => {
+    const onPreview = (e: Event) => setCat((e as CustomEvent<CatConfig>).detail);
+    window.addEventListener("hops-cat", onPreview);
+    return () => window.removeEventListener("hops-cat", onPreview);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,8 +74,11 @@ export default function ScareOverlay() {
       if (busy.current || document.visibilityState !== "visible") return;
       busy.current = true;
       try {
-        const scared = await claimScare();
-        if (!cancelled && scared) setShow(true);
+        const got = await claimScare();
+        if (!cancelled && got) {
+          if (got.kind === "cat") setCat({ durationMs: got.durationMs, effects: got.effects });
+          else setShow(true);
+        }
       } catch (err) {
         // A tab left open across a deploy still has the old bundle; reload picks up the new one.
         const message = err instanceof Error ? err.message : String(err);
@@ -97,6 +111,7 @@ export default function ScareOverlay() {
     };
   }, [show]);
 
+  if (cat) return <CatOverlay config={cat} onClose={closeCat} />;
   if (!show) return null;
 
   return (

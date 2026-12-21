@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { sendScare } from "@/app/scare/actions";
 import { formatTimestamp } from "@/lib/dates";
+import { CAT_DEFAULT_EFFECTS, CAT_DEFAULT_SECONDS, CAT_EFFECTS, CAT_MAX_SECONDS, CAT_MIN_SECONDS, type CatEffect } from "@/lib/catEffects";
 
 export interface ScarePerson {
   id: string;
@@ -14,6 +15,7 @@ export interface ScareRow {
   who: string;
   createdAt: string;
   shownAt: string | null;
+  kind: string;
 }
 
 export default function ScareClient({ people, recent, notSetUp }: { people: ScarePerson[]; recent: ScareRow[]; notSetUp: boolean }) {
@@ -21,6 +23,26 @@ export default function ScareClient({ people, recent, notSetUp }: { people: Scar
   const [userId, setUserId] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
+  const [seconds, setSeconds] = useState(CAT_DEFAULT_SECONDS);
+  const [effects, setEffects] = useState<CatEffect[]>(CAT_DEFAULT_EFFECTS);
+  const toggle = (k: CatEffect) => setEffects((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
+
+  function sendCat() {
+    const who = people.find((p) => p.id === userId)?.label ?? "them";
+    startTransition(async () => {
+      const res = await sendScare(userId, { seconds, effects });
+      if ("error" in res) {
+        setMsg({ ok: false, text: res.error });
+        return;
+      }
+      setMsg({ ok: true, text: `Cat sent. ${who} gets it within a few seconds if they have HOPS open.` });
+      router.refresh();
+    });
+  }
+
+  function previewCat() {
+    window.dispatchEvent(new CustomEvent("hops-cat", { detail: { durationMs: seconds * 1000, effects } }));
+  }
 
   function scare() {
     const who = people.find((p) => p.id === userId)?.label ?? "them";
@@ -76,13 +98,43 @@ export default function ScareClient({ people, recent, notSetUp }: { people: Scar
         {msg && <p className={`text-sm ${msg.ok ? "text-green-700 dark:text-green-400" : "text-red-600"}`}>{msg.text}</p>}
       </div>
 
+      <div className="space-y-3 rounded-lg border border-black/10 p-4 dark:border-white/10">
+        <div>
+          <h2 className="text-lg font-bold">😺 Oo-ee-aa cat</h2>
+          <p className="text-xs text-black/60 dark:text-white/60">
+            A spinning cat sings oo-ee-aa on their screen (it uses the person picked above). Choose how long it stays and the effects. Tap or Esc closes it. To use a real
+            cat GIF and song instead, put them in the app&apos;s public/oiia folder as cat.gif and oiia.mp3.
+          </p>
+        </div>
+        <label className="block text-sm font-medium">
+          How long: {seconds} seconds
+          <input type="range" min={CAT_MIN_SECONDS} max={CAT_MAX_SECONDS} value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} className="mt-1 block w-full" />
+        </label>
+        <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
+          {CAT_EFFECTS.map((e) => (
+            <label key={e.key} className="flex items-center gap-2">
+              <input type="checkbox" checked={effects.includes(e.key)} onChange={() => toggle(e.key)} />
+              {e.label}
+            </label>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <button onClick={sendCat} disabled={!userId || pending || notSetUp} className="flex-1 rounded-lg bg-orange-500 px-4 py-3 text-lg font-black text-white shadow hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-40">
+            {pending ? "Sending…" : "🐱 SEND THE CAT"}
+          </button>
+          <button onClick={previewCat} className="rounded-lg border border-black/20 px-4 py-3 text-sm font-medium hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10">
+            Preview on my screen
+          </button>
+        </div>
+      </div>
+
       {recent.length > 0 && (
         <div>
           <h2 className="mb-1 text-sm font-semibold">Recent scares</h2>
           <ul className="divide-y divide-black/10 rounded-lg border border-black/10 text-sm dark:divide-white/10 dark:border-white/10">
             {recent.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-3 px-3 py-2">
-                <span className="min-w-0 truncate">{r.who}</span>
+                <span className="min-w-0 truncate">{r.who}{r.kind === "cat" ? " 🐱" : ""}</span>
                 <span className="shrink-0 text-xs text-black/60 dark:text-white/60">
                   {formatTimestamp(r.createdAt)} · {r.shownAt ? "✅ seen" : "⏳ not seen yet"}
                 </span>
