@@ -258,3 +258,27 @@ export async function importColdInventoryEmail(
   }
   return false;
 }
+
+// Fills in the age of the lines already on the list, from a report's "Days In Storage" figures.
+// Only received_date is written - quantities, Good/Issue/Dump marks and notes are not touched.
+export async function fillColdAges(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: SupabaseClient<any, any, any>,
+  items: ParsedColdInventoryItem[],
+  reportDate: string | null,
+): Promise<number> {
+  const asOf = reportDate ?? todayISO();
+  const byKey = new Map(items.filter((i) => i.daysInStorage !== undefined).map((i) => [keyOf(i), addDays(asOf, -i.daysInStorage!)]));
+  const { data, error } = await supabase.from("cold_inventory_items").select("id, manifest, commodity, size");
+  if (error) throw new Error(error.message);
+  let filled = 0;
+  for (const row of (data ?? []) as { id: string; manifest: string; commodity: string; size: string }[]) {
+    const received = byKey.get(keyOf(row));
+    if (!received) continue;
+    const { error: updateError } = await supabase.from("cold_inventory_items").update({ received_date: received }).eq("id", row.id);
+    if (updateError) throw new Error(updateError.message);
+    filled++;
+  }
+  if (filled > 0) await saveColdSnapshot(supabase, null);
+  return filled;
+}

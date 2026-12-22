@@ -12,7 +12,7 @@ import {
   type ParsedColdInventoryItem,
 } from "@/lib/coldInventoryParse";
 import type { ColdInventoryImport, ColdInventoryItem, ColdInventoryStatus } from "@/lib/types";
-import { applyColdInventoryEmail, importColdInventory, loadColdSnapshot, readColdInventoryXlsx, updateColdInventoryNotes, updateColdInventoryStatus } from "./actions";
+import { applyColdInventoryEmail, fillColdInventoryAges, importColdInventory, loadColdSnapshot, readColdInventoryXlsx, updateColdInventoryNotes, updateColdInventoryStatus } from "./actions";
 
 const STATUS_CYCLE: (ColdInventoryStatus | null)[] = [null, "good", "issue", "dump"];
 
@@ -336,6 +336,29 @@ function EmailedReportBanner({ report }: { report: ColdInventoryImport | null })
   );
 }
 
+// Shown while some lines have no age: reads it from the emailed report without touching marks or notes.
+function FillAgesButton() {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  async function fill() {
+    setBusy(true);
+    setMessage("");
+    const result = await fillColdInventoryAges().catch(() => ({ error: "Could not fill in the ages." }));
+    if ("error" in result) setMessage(result.error);
+    else if (result.filled === 0) setMessage("No ages found for these lines in the last emailed report.");
+    else return window.location.reload();
+    setBusy(false);
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button onClick={() => void fill()} disabled={busy} className="rounded-md border border-green-700 px-3 py-1.5 text-sm font-medium hover:bg-green-700/10 disabled:opacity-60">
+        {busy ? "Reading report..." : "Fill in ages"}
+      </button>
+      <span className="text-xs text-black/60 dark:text-white/60">{message || "Highlights and notes stay as they are."}</span>
+    </div>
+  );
+}
+
 export default function ColdInventoryClient({ initialItems, lastEmail, snapshotDates }: { initialItems: ColdInventoryItem[]; lastEmail: ColdInventoryImport | null; snapshotDates: string[] }) {
   const [liveItems, setItems] = useState(initialItems);
   // Version history: null = today's live list; a date = that day's saved copy (read-only).
@@ -578,6 +601,8 @@ export default function ColdInventoryClient({ initialItems, lastEmail, snapshotD
             )}
           </div>
         )}
+
+        {!readOnly && items.some((i) => !i.received_date) && <FillAgesButton />}
 
         {daysAsc.length > 1 && (
           <div className="flex flex-wrap items-center gap-2">

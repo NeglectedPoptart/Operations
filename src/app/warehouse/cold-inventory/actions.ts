@@ -1,8 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { canOpenPage } from "@/lib/pageAccess";
 import { createClient } from "@/lib/supabase/server";
-import { readColdInventoryBuffer, replaceColdInventory, saveColdSnapshot } from "@/lib/coldInventoryImport";
+import { fillColdAges, readColdInventoryBuffer, replaceColdInventory, saveColdSnapshot } from "@/lib/coldInventoryImport";
+import { listXlsxAttachments } from "@/lib/agents/graph";
 import type { ColdInventoryItem, ColdInventoryStatus } from "@/lib/types";
 import type { ParsedColdInventoryItem } from "@/lib/coldInventoryParse";
 
@@ -83,4 +85,34 @@ export async function loadColdSnapshot(date: string): Promise<ColdInventoryItem[
   const supabase = await createClient();
   const { data } = await supabase.from("cold_inventory_snapshots").select("items").eq("snapshot_date", date).maybeSingle();
   return data ? ((data.items ?? []) as ColdInventoryItem[]) : null;
+}
+
+// "Fill in ages": re-reads the newest emailed report and writes only the age of each line -
+// highlights, notes and quantities stay as they are.
+export async function fillColdInventoryAges(): Promise<{ filled: number; reportDate: string | null } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!(await canOpenPage(supabase, user, "/warehouse/cold-inventory"))) return { error: "Not allowed." };
+  const { data: row, error } = await supabase
+    .from("cold_inventory_imports")
+    .select("graph_message_id, report_date")
+    .neq("status", "error")
+    .order("received_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !row) return { error: error?.message ?? "No emailed report is on file." };
+  try {
+    for (const file of await listXlsxAttachments(row.graph_message_id as string)) {
+      const read = await readColdInventoryBuffer(file.data);
+      if ("error" in read) continue;
+      const filled = await fillColdAges(supabase, read.items, read.reportDate);
+      revalidateAll();
+      return { filled, reportDate: read.reportDate };
+    }
+    return { error: "No inventory report was found on that email." };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Could not read that report." };
+  }
 }
