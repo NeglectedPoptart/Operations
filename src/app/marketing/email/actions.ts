@@ -337,3 +337,86 @@ export async function deleteMailPromo(id: string): Promise<Result> {
     return { ok: true };
   });
 }
+
+// ---- who did what -------------------------------------------------------------------------------------------
+
+export type RecipientKind = "sent" | "opened" | "clicked" | "unsubscribed" | "bounced";
+
+export interface Recipient {
+  email: string;
+  name: string;
+  company: string;
+  at: string | null;
+  count: number; // times opened / clicked
+  links: string[];
+}
+
+type Contact = { first_name: string; last_name: string; company: string } | null;
+
+// The people behind one of the number boxes on a sent campaign.
+export async function campaignRecipients(campaignId: string, kind: RecipientKind): Promise<{ ok: true; people: Recipient[] } | { error: string }> {
+  try {
+    const ctx = await allowed();
+    if (!ctx) return { error: "Not allowed." };
+    const db = ctx.supabase;
+    const PAGE = 1000;
+    const person = (email: string, c: Contact, at: string | null, count = 0): Recipient => ({
+      email,
+      name: c ? `${c.first_name} ${c.last_name}`.trim() : "",
+      company: c?.company ?? "",
+      at,
+      count,
+      links: [],
+    });
+
+    if (kind === "unsubscribed") {
+      const { data, error } = await db
+        .from("mail_contacts")
+        .select("email, first_name, last_name, company, status_at")
+        .eq("unsubscribed_campaign_id", campaignId)
+        .order("status_at", { ascending: false })
+        .limit(PAGE);
+      if (error) return { error: error.message };
+      return { ok: true, people: (data ?? []).map((c) => person(c.email as string, c as unknown as Contact, c.status_at as string | null)) };
+    }
+
+    const column = kind === "opened" ? "first_opened_at" : kind === "clicked" ? "first_clicked_at" : "sent_at";
+    const people: Recipient[] = [];
+    const bySend = new Map<string, Recipient>();
+    for (let from = 0; ; from += PAGE) {
+      let q = db
+        .from("mail_sends")
+        .select("id, email, sent_at, first_opened_at, first_clicked_at, open_count, click_count, contact:mail_contacts(first_name, last_name, company)")
+        .eq("campaign_id", campaignId);
+      if (kind === "sent") q = q.in("status", ["sent", "delivered", "bounced", "complained"]);
+      else if (kind === "bounced") q = q.in("status", ["bounced", "complained"]);
+      else q = q.not(column, "is", null);
+      const { data, error } = await q.order(column, { ascending: false }).order("id").range(from, from + PAGE - 1);
+      if (error) return { error: error.message };
+      for (const r of data ?? []) {
+        const contact = (Array.isArray(r.contact) ? r.contact[0] : r.contact) as Contact;
+        const count = kind === "opened" ? r.open_count : kind === "clicked" ? r.click_count : 0;
+        const p = person(r.email as string, contact, r[column] as string | null, Number(count));
+        people.push(p);
+        bySend.set(r.id as string, p);
+      }
+      if ((data?.length ?? 0) < PAGE) break;
+    }
+
+    if (kind === "clicked") {
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await db.from("mail_events").select("send_id, url").eq("campaign_id", campaignId).eq("kind", "click").order("id").range(from, from + PAGE - 1);
+        if (error) return { error: error.message };
+        for (const e of data ?? []) {
+          const p = bySend.get(e.send_id as string);
+          if (p && e.url && !p.links.includes(e.url as string)) p.links.push(e.url as string);
+        }
+        if ((data?.length ?? 0) < PAGE) break;
+      }
+    }
+    return { ok: true, people };
+  } catch (e) {
+    console.error("campaign recipients failed", e);
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}

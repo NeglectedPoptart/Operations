@@ -9,6 +9,7 @@ import { prepareImage } from "@/lib/mail/prepareImage";
 import type { Promo } from "@/lib/mail/promos";
 import PromoLibrary from "./PromoLibrary";
 import PullFobSheet from "./PullFobSheet";
+import CampaignStats from "./CampaignStats";
 import { applyMerge, BLOCK_LABELS, emptyItem, ensureCompliance, newBlock, renderBlocks, SAMPLE_VARS, type Block, type BlockType, type ColumnItem } from "@/lib/mail/blocks";
 import type { Progress } from "@/lib/mail/send";
 import { continueCampaign, countAudience, duplicateCampaign, launchCampaign, retryFailed, saveCampaign, sendTestEmail, unscheduleCampaign, type CampaignFields } from "../actions";
@@ -433,23 +434,7 @@ export default function EditorClient({
 
       {report && s && (
         <section className={card}>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {[
-              ["Sent", s.sent.toLocaleString(), ""],
-              ["Opened", s.opened.toLocaleString(), pct(s.opened, s.sent)],
-              ["Clicked", s.clicked.toLocaleString(), pct(s.clicked, s.sent)],
-              ["Unsubscribed", String(s.unsubscribed), pct(s.unsubscribed, s.sent)],
-              ["Bounced", String(s.bounced), pct(s.bounced, s.sent)],
-            ].map(([k, v, p]) => (
-              <div key={k} className="rounded bg-black/5 p-3 text-center dark:bg-white/10">
-                <div className="text-2xl font-bold tabular-nums">{v}</div>
-                <div className="text-xs text-black/60 dark:text-white/60">
-                  {k}
-                  {p ? ` · ${p}` : ""}
-                </div>
-              </div>
-            ))}
-          </div>
+          <CampaignStats campaignId={campaign.id} stats={s} />
           {report.topLinks.length > 0 && (
             <div className="mt-3">
               <p className={label}>Most clicked links</p>
