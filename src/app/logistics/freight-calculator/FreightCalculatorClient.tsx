@@ -133,7 +133,7 @@ export default function FreightCalculatorClient() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Freight Calculator</h1>
+        <h2 className="text-xl font-bold">Freight Calculator</h2>
         <button onClick={clearAll} className="text-sm font-medium text-red-600 hover:underline">
           Clear All
         </button>

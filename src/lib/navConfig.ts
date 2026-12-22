@@ -69,12 +69,7 @@ export const NAV: NavCategory[] = [
       },
       {
         href: "/logistics/freight-calculator",
-        label: "Freight Calculator",
-        excludeRoles: LOGISTICS_OVERSIGHT_ONLY_ROLES,
-      },
-      {
-        href: "/logistics/weight-calculator",
-        label: "Weight Calculator",
+        label: "Logistics Calculators",
         excludeRoles: LOGISTICS_OVERSIGHT_ONLY_ROLES,
       },
       { href: "/logistics/customer-lumpers", label: "Customer Lumpers" },

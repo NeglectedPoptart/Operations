@@ -26,8 +26,7 @@ export const NOTIFY_BREAKDOWN: NotifyTab[] = [
       { label: "List", href: "/logistics/board" },
       { label: "Freight Rates", href: "/logistics/rates" },
       { label: "Broker Rate Entry", href: "/logistics/broker-rate-entry" },
-      { label: "Freight Calculator", href: "/logistics/freight-calculator" },
-      { label: "Weight Calculator", href: "/logistics/weight-calculator" },
+      { label: "Logistics Calculators", href: "/logistics/freight-calculator" },
     ],
   },
   {
@@ -222,7 +221,6 @@ export async function getLastEditedMap(supabase: SupabaseServerClient): Promise<
     "/logistics/rates": brokerRateEntries,
     "/logistics/broker-rate-entry": brokerRateEntries,
     "/logistics/freight-calculator": null, // calculator only, nothing persisted
-    "/logistics/weight-calculator": null,
     "/warehouse/am-holdovers": amHoldovers,
     "/warehouse/repack-inventory": repackItems,
     "/warehouse/cold-inventory": coldInv,
