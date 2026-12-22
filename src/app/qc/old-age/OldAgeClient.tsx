@@ -18,6 +18,8 @@ import {
   updateOldAgeItem,
 } from "./actions";
 import HorizontalBarChart from "@/components/HorizontalBarChart";
+import type { EmailGroup } from "@/lib/emailGroups";
+import EmailOldAge from "./EmailOldAge";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
 
@@ -557,10 +559,14 @@ function CashListSection({
 export default function OldAgeClient({
   initialItems,
   initialMoves,
+  emailGroups,
 }: {
   initialItems: OldAgeItem[];
   initialMoves: OldAgeMove[];
+  // null for anyone who isn't an Admin - they don't get the Email button.
+  emailGroups: EmailGroup[] | null;
 }) {
+  const [emailing, setEmailing] = useState(false);
   const confirm = useConfirm();
   const [items, setItems] = useState(initialItems);
   const [moves, setMoves] = useState(initialMoves);
@@ -770,8 +776,17 @@ export default function OldAgeClient({
     }
   }
 
-  async function handleCopyAllImage() {
-    try {
+  // The picture for "Copy All as Image" and for the email: the whole report, or just the Cash List.
+  async function renderOldAgeImage(what: "all" | "cash"): Promise<Blob> {
+    if (what === "cash") {
+      const cash: CanvasBlock = {
+        title: "Cash List",
+        headerColor: "#8DC63F",
+        columnHeaders: CASH_LIST_HEADERS,
+        rows: toCanvasRows(buildCashRows(cashListItems).map(cashRowValues), CASH_LIST_HEADERS.length),
+      };
+      return renderPriceSheetPng({ title: "Cash List", message: "", blocks: [cash] });
+    }
       const blocks: CanvasBlock[] = [
         {
           title: "Next Step Summary",
@@ -802,7 +817,12 @@ export default function OldAgeClient({
           rows: toCanvasRows(items.map((item) => fullListRowValues(item, moves)), FULL_LIST_HEADERS.length),
         },
       ];
-      const blob = await renderPriceSheetPng({ title: "Old Age Report", message: "", blocks, direction: "column" });
+    return renderPriceSheetPng({ title: "Old Age Report", message: "", blocks, direction: "column" });
+  }
+
+  async function handleCopyAllImage() {
+    try {
+      const blob = await renderOldAgeImage("all");
       const result = await copyOrDownloadPng(blob, "old-age-report.png");
       setImageStatusAll(result === "copied" ? "Image copied!" : "Image downloaded!");
       setTimeout(() => setImageStatusAll(null), 2500);
@@ -830,6 +850,14 @@ export default function OldAgeClient({
               >
                 {imageStatusAll ?? "Copy All as Image"}
               </button>
+              {emailGroups && (
+                <button
+                  onClick={() => setEmailing(true)}
+                  className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+                >
+                  Email
+                </button>
+              )}
             </>
           )}
           <button
@@ -861,6 +889,10 @@ export default function OldAgeClient({
             <HorizontalBarChart data={commoditySummary} />
           </div>
         </div>
+      )}
+
+      {emailing && emailGroups && (
+        <EmailOldAge groups={emailGroups} hasCashList={cashListItems.length > 0} renderImage={renderOldAgeImage} onClose={() => setEmailing(false)} />
       )}
 
       <CashListSection

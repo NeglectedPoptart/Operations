@@ -1,3 +1,5 @@
+import { adminUser } from "@/lib/adminOnly";
+import type { EmailGroup } from "@/lib/emailGroups";
 import { createClient } from "@/lib/supabase/server";
 import type { OldAgeItem, OldAgeMove } from "@/lib/types";
 import OldAgeClient from "./OldAgeClient";
@@ -19,5 +21,8 @@ export default async function OldAgePage() {
     return <p className="text-red-600">Failed to load Old Age: {error?.message ?? movesError?.message}</p>;
   }
 
-  return <OldAgeClient initialItems={(data ?? []) as OldAgeItem[]} initialMoves={(moves ?? []) as OldAgeMove[]} />;
+  const admin = await adminUser();
+  const emailGroups = admin ? ((await admin.supabase.from("email_groups").select("id, name, emails").order("name")).data ?? []) : null;
+
+  return <OldAgeClient initialItems={(data ?? []) as OldAgeItem[]} initialMoves={(moves ?? []) as OldAgeMove[]} emailGroups={emailGroups as EmailGroup[] | null} />;
 }

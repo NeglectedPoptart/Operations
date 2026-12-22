@@ -12,9 +12,10 @@ export interface MapStats {
   labels: number | null;
   employees: number | null;
   customers: number | null;
+  emailGroups: number | null;
 }
 
-type NodeKey = "carriers" | "lanes" | "produce" | "growers" | "customers" | "vendors" | "warehouses" | "employees";
+type NodeKey = "carriers" | "lanes" | "produce" | "growers" | "customers" | "vendors" | "warehouses" | "employees" | "emailGroups";
 
 interface NodeDef {
   key: NodeKey;
@@ -25,7 +26,7 @@ interface NodeDef {
   href?: string;
 }
 
-// Eight tables spaced evenly around the center. Carriers, Lanes, Produce and Employees are live; the rest are what comes next.
+// The tables spaced evenly around the center. The ones with a page are live; the rest are what comes next.
 const TABLES: Omit<NodeDef, "x" | "y">[] = [
   { key: "carriers", label: "Carriers", feeds: "Load board · Logistics invoicing · Statement requests · POD requests", href: "/database/carriers" },
   { key: "lanes", label: "Lanes", feeds: "Freight Rates · Rate requests to carriers · Carrier rate portal", href: "/database/lanes" },
@@ -34,11 +35,12 @@ const TABLES: Omit<NodeDef, "x" | "y">[] = [
   { key: "warehouses", label: "Warehouses", feeds: "Inventory · Logistics · Shipping" },
   { key: "vendors", label: "Vendors", feeds: "Buyers · Accounting · Inbounds" },
   { key: "customers", label: "Customers", feeds: "Customer ETA emails · Logistics list · Orders · Accounting", href: "/database/customers" },
+  { key: "emailGroups", label: "Email Groups", feeds: "Old Age emails", href: "/database/email-groups" },
   { key: "employees", label: "Employees", feeds: "Org chart · Performance reviews · Schedules · Email signatures", href: "/database/employee-files" },
 ];
 const NODES: NodeDef[] = TABLES.map((t, i) => {
   const angle = -Math.PI / 2 + (i * 2 * Math.PI) / TABLES.length;
-  return { ...t, x: Math.round(250 + 168 * Math.cos(angle)), y: Math.round(160 + 122 * Math.sin(angle)) };
+  return { ...t, x: Math.round(250 + 182 * Math.cos(angle)), y: Math.round(160 + 122 * Math.sin(angle)) };
 });
 
 const n = (v: number | null) => (v === null ? "-" : v.toLocaleString("en-US"));
@@ -49,7 +51,7 @@ export default function DatabaseMap({ stats, open }: { stats: MapStats; open: Re
   const [active, setActive] = useState<NodeKey>("carriers");
   const nodes = NODES.map((d) => {
     const live = Boolean(d.href) && Boolean(open[d.key]);
-    const count: Record<string, string> = { carriers: `${n(stats.carriers)} live`, lanes: `${n(stats.lanes)} live`, produce: `${n(stats.commodities)} items live`, employees: `${n(stats.employees)} people`, customers: `${n(stats.customers)} live` };
+    const count: Record<string, string> = { carriers: `${n(stats.carriers)} live`, lanes: `${n(stats.lanes)} live`, produce: `${n(stats.commodities)} items live`, employees: `${n(stats.employees)} people`, customers: `${n(stats.customers)} live`, emailGroups: `${n(stats.emailGroups)} groups` };
     const sub = d.href ? (live ? (count[d.key] ?? "live") : "restricted") : "planned";
     return { ...d, live, sub };
   });
@@ -63,6 +65,8 @@ export default function DatabaseMap({ stats, open }: { stats: MapStats; open: Re
           ? `${n(stats.commodities)} commodities, varieties and sizes - ${n(stats.cartons)} carton types - ${n(stats.labels)} product labels`
           : current.key === "customers"
             ? `${n(stats.customers)} customers - ETA email addresses, contacts, and which are HBW (sister company)`
+          : current.key === "emailGroups"
+            ? `${n(stats.emailGroups)} groups - who HOPS emails, by name`
           : current.key === "employees"
             ? `${n(stats.employees)} people - employee files, documents, equipment, pay history and photos (the photos go on email signatures)`
             : "Not built yet. It will move here from wherever it lives today.";

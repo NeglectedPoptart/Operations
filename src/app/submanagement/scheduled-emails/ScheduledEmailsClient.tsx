@@ -17,7 +17,7 @@ export interface ScheduledRow {
   error: string | null;
 }
 
-const KIND: Record<string, string> = { repack_request: "Repack request", iht_approval: "In-house transfer", price_sheet: "Delivered price sheet", weekly_reports: "Weekly reports", qc_report: "QC report", ot_request: "OT email", eta_update: "Inbound ETAs" };
+const KIND: Record<string, string> = { old_age: "Old Age", repack_request: "Repack request", iht_approval: "In-house transfer", price_sheet: "Delivered price sheet", weekly_reports: "Weekly reports", qc_report: "QC report", ot_request: "OT email", eta_update: "Inbound ETAs" };
 const STATUS: Record<string, string> = {
   scheduled: "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200",
   sending: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200",
