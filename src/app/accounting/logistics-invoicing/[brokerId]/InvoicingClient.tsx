@@ -2,12 +2,13 @@
 
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
-import { carrierKeyForBrokerName, CARRIER_PARSERS, CSV_CARRIERS } from "@/lib/carrierStatementParse";
+import { carrierKeyForBrokerName, CARRIER_PARSERS, CSV_CARRIERS, isCarrierStatementPdf } from "@/lib/carrierStatementParse";
 import { daysSince, formatDateSlash } from "@/lib/dates";
 import { copyOrDownloadPng, renderPriceSheetPng, type CanvasBlock } from "@/lib/fobPricing";
 import { OVERDUE_DAYS, parsePastedInvoices, type ParsedInvoiceRow, type ParseResult } from "@/lib/invoicingParse";
+import { invoicesNotOnStatement, PARTIAL_STATEMENT_CARRIERS, SINGLE_INVOICE_CARRIERS, statementAsOf } from "@/lib/statementMissing";
 import type { Broker, InvoiceStatement, InvoiceStatus } from "@/lib/types";
-import { deleteInvoiceStatement, extractPdfText, importInvoices, updateInvoiceStatement } from "./actions";
+import { deleteInvoiceStatement, extractPdfText, importInvoices, removeNotOnStatement, updateInvoiceStatement } from "./actions";
 import { getInvoiceStatementsForBroker, logInvoicingOpened } from "../actions";
 import StatementCheckerClient from "../StatementCheckerClient";
 
@@ -69,17 +70,27 @@ interface PreviewRow extends ParsedInvoiceRow {
 
 function PastePreview({
   rows,
+  missing,
+  asOf,
+  keep,
+  onToggleKeep,
   onConfirm,
   onCancel,
   adding,
 }: {
   rows: PreviewRow[];
+  // On our list but not on this statement; null when the file isn't a full statement.
+  missing: InvoiceStatement[] | null;
+  asOf: string | null;
+  keep: Set<string>;
+  onToggleKeep: (id: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
   adding: boolean;
 }) {
   const newCount = rows.filter((r) => !r.alreadyImported).length;
   const skipCount = rows.length - newCount;
+  const removeCount = (missing ?? []).filter((i) => !keep.has(i.id)).length;
 
   return (
     <div className="space-y-3 rounded-lg border border-black/10 p-3 dark:border-white/10">
@@ -117,13 +128,30 @@ function PastePreview({
           </tbody>
         </table>
       </div>
+      {missing && missing.length > 0 && (
+        <div className="space-y-1 rounded-lg border border-red-300 p-3 dark:border-red-800">
+          <p className="text-sm font-medium text-red-700 dark:text-red-400">
+            On our list but not on this statement{asOf ? ` (as of ${formatDateSlash(asOf)})` : ""} - ticked ones come off the list:
+          </p>
+          {missing.map((i) => (
+            <label key={i.id} className="flex flex-wrap items-center gap-2 text-sm">
+              <input type="checkbox" checked={!keep.has(i.id)} onChange={() => onToggleKeep(i.id)} />
+              <span className="font-medium">{i.invoice_no}</span>
+              <span>{formatDateSlash(i.invoice_date) || "-"}</span>
+              <span>PO {i.customer_po || "-"}</span>
+              <span>{formatMoney(i.amount)}</span>
+              {i.notes && <span className="italic text-black/60 dark:text-white/60">{i.notes}</span>}
+            </label>
+          ))}
+        </div>
+      )}
       <div className="flex gap-2">
         <button
           onClick={onConfirm}
-          disabled={adding || newCount === 0}
+          disabled={adding || (newCount === 0 && !missing)}
           className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60"
         >
-          {adding ? "Adding..." : `Add ${newCount} New Row${newCount === 1 ? "" : "s"}`}
+          {adding ? "Saving..." : missing ? `Apply: add ${newCount}, remove ${removeCount}` : `Add ${newCount} New Row${newCount === 1 ? "" : "s"}`}
         </button>
         <button
           onClick={onCancel}
@@ -157,6 +185,9 @@ export default function InvoicingClient({
   const [items, setItems] = useState(initialItems);
   const [previewRows, setPreviewRows] = useState<PreviewRow[] | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [missing, setMissing] = useState<InvoiceStatement[] | null>(null);
+  const [asOf, setAsOf] = useState<string | null>(null);
+  const [keep, setKeep] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState(false);
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [uploadingCsv, setUploadingCsv] = useState(false);
@@ -221,7 +252,10 @@ export default function InvoicingClient({
 
   // Shared by the paste flow and the PDF-upload flow below - both end up
   // with a ParseResult, then build the same preview/already-imported table.
-  function applyParseResult(result: ParseResult) {
+  // statementText is given when the file is this carrier's full statement, so what it leaves out can come off.
+  function applyParseResult(result: ParseResult, statementText: string | null = null) {
+    setMissing(null);
+    setKeep(new Set());
     if (result.error) {
       setPreviewError(result.error);
       setPreviewRows(null);
@@ -229,6 +263,11 @@ export default function InvoicingClient({
     }
     const existingKeys = new Set(items.map((i) => matchKey(i.invoice_no)));
     setPreviewRows(result.rows.map((r) => ({ ...r, alreadyImported: existingKeys.has(matchKey(r.invoice_no)) })));
+    if (statementText !== null) {
+      const date = statementAsOf(statementText, result.rows);
+      setAsOf(date);
+      setMissing(invoicesNotOnStatement(items, result.rows, date));
+    }
   }
 
   async function handlePdfUpload(e: ChangeEvent<HTMLInputElement>) {
@@ -245,7 +284,11 @@ export default function InvoicingClient({
         setPreviewError(`Couldn't read that PDF (${result.error}).`);
         return;
       }
-      applyParseResult((carrierParser ?? parsePastedInvoices)(result.text));
+      const isStatement =
+        !!carrierParser &&
+        !PARTIAL_STATEMENT_CARRIERS.has(carrierKey) &&
+        (!SINGLE_INVOICE_CARRIERS.has(carrierKey) || isCarrierStatementPdf(carrierKey, result.text));
+      applyParseResult((carrierParser ?? parsePastedInvoices)(result.text), isStatement ? result.text : null);
     } finally {
       setUploadingPdf(false);
     }
@@ -263,7 +306,7 @@ export default function InvoicingClient({
     setUploadingCsv(true);
     try {
       const text = await file.text();
-      applyParseResult(csvParser(text));
+      applyParseResult(csvParser(text), text);
     } finally {
       setUploadingCsv(false);
     }
@@ -276,8 +319,10 @@ export default function InvoicingClient({
       const newRows: ParsedInvoiceRow[] = previewRows
         .filter((r) => !r.alreadyImported)
         .map(({ invoice_no, invoice_date, customer_po, amount }) => ({ invoice_no, invoice_date, customer_po, amount }));
-      const inserted = await importInvoices(broker.id, newRows);
-      setItems((prev) => [...prev, ...(inserted as InvoiceStatement[])]);
+      const inserted = newRows.length > 0 ? await importInvoices(broker.id, newRows) : [];
+      const removeIds = (missing ?? []).filter((i) => !keep.has(i.id)).map((i) => i.id);
+      if (missing) await removeNotOnStatement(broker.id, removeIds);
+      setItems((prev) => [...prev.filter((i) => !removeIds.includes(i.id)), ...(inserted as InvoiceStatement[])]);
       setPreviewRows(null);
     } finally {
       setAdding(false);
@@ -449,11 +494,21 @@ export default function InvoicingClient({
 
       {(previewRows || previewError) && (
         <div className="space-y-3">
-          <p className="text-sm text-black/60 dark:text-white/60">Rows already on this list (matched on Invoice #) are skipped automatically.</p>
+          <p className="text-sm text-black/60 dark:text-white/60">Rows already on this list (matched on Invoice #) are skipped. A full statement also lists what it leaves out.</p>
           {previewError && <p className="text-sm text-red-600">{previewError}</p>}
           {previewRows && (
             <PastePreview
               rows={previewRows}
+              missing={missing}
+              asOf={asOf}
+              keep={keep}
+              onToggleKeep={(id) =>
+                setKeep((prev) => {
+                  const next = new Set(prev);
+                  if (!next.delete(id)) next.add(id);
+                  return next;
+                })
+              }
               onConfirm={handleConfirmImport}
               onCancel={() => setPreviewRows(null)}
               adding={adding}

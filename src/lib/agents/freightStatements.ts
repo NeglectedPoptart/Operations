@@ -17,6 +17,7 @@ import {
   splitCsvLine,
 } from "@/lib/carrierStatementParse";
 import { mergeInvoices } from "@/lib/invoiceImport";
+import { SINGLE_INVOICE_CARRIERS } from "@/lib/statementMissing";
 import type { ParsedInvoiceRow, ParseResult } from "@/lib/invoicingParse";
 import { SUPREME_EMAIL } from "@/lib/roles";
 import { agentMailbox, listInboxSince, listStatementAttachments, markRead, sendEmail, type InboxMessage } from "./graph";
@@ -43,7 +44,6 @@ const OWN_MAIL = /\[HOPS-[0-9A-F]{6}\]|^\s*(re|fw|fwd)\s*:\s*(new load booked|or
 // Carriers whose PDF is a single invoice, not a statement of many. It adds a line, and doesn't count as a statement check.
 // The subject HOPS puts on its own statement requests and reminders ("Statement request - DSV Logistics LLC - 12/7/2026").
 const STATEMENT_REQUEST_SUBJECT = /statement request\s*-/i;
-const SINGLE_INVOICE_CARRIERS = new Set(["AFNIN", "ALIMAT", "FREIGHTUP", "PGTRANS", "RAPIDO", "ROCA", "RWB"]);
 // A scanned proof-of-delivery file sent along with an invoice ("POD_Invoice_AF271B.pdf"): no text to read, not a statement.
 const POD_FILE = /(^|[^a-z])pod([^a-z]|$)|camscanner/i;
 const SUPPORTED = "AFNIN (invoices), ALIMAT (statements and invoices), AMP, DSV, Freightup (statements and invoices), Griffith, Jear, Jerue, PGTrans (statements and invoices), Primary Freight, Profreight, Rapido y Furioso (statements and invoices), Ro-Ca (invoices, typed or scanned), RWB, Scotlynn (the table in their email) and Vita Transport";

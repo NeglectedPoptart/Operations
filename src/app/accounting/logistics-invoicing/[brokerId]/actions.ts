@@ -100,6 +100,25 @@ export async function setInvoiceStatus(id: string, brokerId: string, status: Inv
   return updateInvoiceStatement(id, brokerId, { status });
 }
 
+// The invoices a carrier's uploaded statement leaves out (ticked in the upload preview) come off the list. Also
+// called with none, to stamp that a statement was checked. What was removed stays in Change History.
+export async function removeNotOnStatement(brokerId: string, ids: string[]) {
+  const supabase = await createClient();
+  let numbers: string[] = [];
+  if (ids.length > 0) {
+    const { data, error } = await supabase.from("invoice_statements").delete().eq("broker_id", brokerId).in("id", ids).select("invoice_no");
+    if (error) throw new Error(error.message);
+    numbers = (data ?? []).map((r) => String(r.invoice_no));
+  }
+  const now = new Date().toISOString();
+  const { error } = await supabase.from("brokers").update({ last_statement_checked_at: now, ...(numbers.length ? { last_activity_at: now } : {}) }).eq("id", brokerId);
+  if (error) throw new Error(error.message);
+  if (numbers.length) {
+    await logActivity("li_change", `Removed ${numbers.length} ${await carrierName(supabase, brokerId)} invoice${numbers.length === 1 ? "" : "s"} not on their statement: ${numbers.join(", ")}`, { broker_id: brokerId, removed: numbers });
+  }
+  revalidateAll(brokerId);
+}
+
 export async function deleteInvoiceStatement(id: string, brokerId: string) {
   const supabase = await createClient();
   const { data: before } = await supabase.from("invoice_statements").select("invoice_no, status").eq("id", id).maybeSingle();
