@@ -85,10 +85,6 @@ function ImageField({ value, onChange, onError }: { value: string; onChange: (ur
   );
 }
 
-function pct(n: number, of: number): string {
-  return of > 0 ? `${((n / of) * 100).toFixed(1)}%` : "-";
-}
-
 export default function EditorClient({
   campaign,
   tagCounts,
