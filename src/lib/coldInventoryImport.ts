@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import ExcelJS from "exceljs";
 import { findColdInventoryTable, parseColdInventoryPaste, type ParsedColdInventoryItem } from "./coldInventoryParse";
-import { todayISO } from "./dates";
+import { addDays, todayISO } from "./dates";
 import type { ColdInventoryItem, ColdInventoryStatus } from "./types";
 
 // Version history: one saved copy of the whole list per day (cold_inventory_snapshots). Written on
@@ -122,9 +122,14 @@ export async function replaceColdInventory(
     qty: number;
     manifest_order: number;
     column_order: number;
+    received_date?: string;
   }[] = [];
-  const toKeep: { id: string; qty: number; manifest_order: number; column_order: number }[] = [];
-  const toReset: { id: string; qty: number; manifest_order: number; column_order: number }[] = [];
+  const toKeep: { id: string; qty: number; manifest_order: number; column_order: number; received_date?: string }[] = [];
+  const toReset: { id: string; qty: number; manifest_order: number; column_order: number; received_date?: string }[] = [];
+
+  // The day it came into storage. Left alone when a list has no "Days In Storage" figure.
+  const asOf = reportDate ?? todayISO();
+  const received = (item: ParsedColdInventoryItem) => (item.daysInStorage === undefined ? {} : { received_date: addDays(asOf, -item.daysInStorage) });
 
   for (const item of items) {
     const existing = existingByKey.get(keyOf(item));
@@ -136,11 +141,12 @@ export async function replaceColdInventory(
         qty: item.qty,
         manifest_order: item.manifestOrder,
         column_order: item.columnOrder,
+        ...received(item),
       });
     } else if (existing.status === "issue" || existing.status === "dump") {
-      toKeep.push({ id: existing.id, qty: item.qty, manifest_order: item.manifestOrder, column_order: item.columnOrder });
+      toKeep.push({ id: existing.id, qty: item.qty, manifest_order: item.manifestOrder, column_order: item.columnOrder, ...received(item) });
     } else {
-      toReset.push({ id: existing.id, qty: item.qty, manifest_order: item.manifestOrder, column_order: item.columnOrder });
+      toReset.push({ id: existing.id, qty: item.qty, manifest_order: item.manifestOrder, column_order: item.columnOrder, ...received(item) });
     }
   }
 
@@ -151,7 +157,7 @@ export async function replaceColdInventory(
   for (const u of toKeep) {
     const { error } = await supabase
       .from("cold_inventory_items")
-      .update({ qty: u.qty, manifest_order: u.manifest_order, column_order: u.column_order, carried_over: true })
+      .update({ qty: u.qty, manifest_order: u.manifest_order, column_order: u.column_order, carried_over: true, ...(u.received_date ? { received_date: u.received_date } : {}) })
       .eq("id", u.id);
     if (error) throw new Error(error.message);
   }
@@ -162,6 +168,7 @@ export async function replaceColdInventory(
         qty: u.qty,
         manifest_order: u.manifest_order,
         column_order: u.column_order,
+        ...(u.received_date ? { received_date: u.received_date } : {}),
         status: null,
         carried_over: false,
       })

@@ -311,6 +311,7 @@ export interface ColdInventoryItem {
   status: ColdInventoryStatus | null;
   notes: string | null;
   carried_over: boolean;
+  received_date?: string | null; // when it came into storage (migration 236)
   created_at: string;
   updated_at: string;
 }

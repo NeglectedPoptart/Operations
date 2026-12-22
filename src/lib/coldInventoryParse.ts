@@ -11,6 +11,7 @@ export interface ParsedColdInventoryItem {
   qty: number;
   manifestOrder: number;
   columnOrder: number;
+  daysInStorage?: number; // from the report's "Days In Storage" row, as of the report date
 }
 
 const QTY_METRIC_LABEL = "sum of on hand cases";
@@ -86,6 +87,7 @@ export function parseColdInventoryPaste(raw: string): { items: ParsedColdInvento
 
   const items: ParsedColdInventoryItem[] = [];
   let currentManifest: string | null = null;
+  const days = new Map<string, number>(); // "manifest|column" -> Days In Storage
 
   for (let r = 2; r < rows.length; r++) {
     const row = rows[r];
@@ -112,6 +114,13 @@ export function parseColdInventoryPaste(raw: string): { items: ParsedColdInvento
     }
     if (manifestCell !== "") currentManifest = manifestCell;
     if (!currentManifest || currentManifest.toLowerCase() === "grand total") continue;
+    if (label === "days in storage") {
+      for (const col of colInfo.keys()) {
+        const cell = normCell(row[col]);
+        const n = Number(cell.replace(/,/g, ""));
+        if (cell !== "" && Number.isFinite(n) && n >= 0) days.set(`${currentManifest}|${col}`, Math.round(n));
+      }
+    }
     if (label !== QTY_METRIC_LABEL) continue;
 
     if (!manifestOrder.has(currentManifest)) manifestOrder.set(currentManifest, manifestOrder.size);
@@ -128,6 +137,7 @@ export function parseColdInventoryPaste(raw: string): { items: ParsedColdInvento
         qty,
         manifestOrder: manifestOrder.get(currentManifest)!,
         columnOrder: columnOrder.get(col)!,
+        daysInStorage: days.get(`${currentManifest}|${col}`),
       });
     }
   }

@@ -81,13 +81,23 @@ function buildManifestList(items: ColdInventoryItem[]): string[] {
     .map(([manifest]) => manifest);
 }
 
+// Days in storage on the day being viewed, going by the oldest line on the manifest.
+function ageLabel(lines: ColdInventoryItem[], asOf: string): string {
+  const dates = lines.map((i) => i.received_date).filter((d): d is string => !!d);
+  if (dates.length === 0) return "-";
+  const days = Math.round((Date.parse(asOf) - Date.parse(dates.sort()[0])) / 86_400_000);
+  return days === 1 ? "1 day" : `${Math.max(0, days)} days`;
+}
+
 function InventorySection({
   title,
+  asOf,
   items,
   onCycleStatus,
   readOnly,
 }: {
   title: string;
+  asOf: string;
   items: ColdInventoryItem[];
   onCycleStatus: (item: ColdInventoryItem) => void;
   readOnly?: boolean;
@@ -119,6 +129,9 @@ function InventorySection({
               <th rowSpan={2} className="sticky left-0 z-10 bg-black/5 px-2 py-2 align-bottom dark:bg-neutral-900">
                 Manifest
               </th>
+              <th rowSpan={2} className="whitespace-nowrap border-l border-black/10 px-2 py-2 align-bottom dark:border-white/10">
+                Age
+              </th>
               {columnGroups.map((g) => (
                 <th
                   key={g.commodity}
@@ -148,6 +161,9 @@ function InventorySection({
               <tr key={manifest} className="border-t border-black/10 dark:border-white/10">
                 <td className="sticky left-0 z-10 whitespace-nowrap bg-white px-2 py-1 font-medium dark:bg-neutral-950">
                   {manifest}
+                </td>
+                <td className="whitespace-nowrap border-l border-black/10 px-2 py-1 tabular-nums dark:border-white/10">
+                  {ageLabel(items.filter((i) => i.manifest === manifest), asOf)}
                 </td>
                 {columnGroups.map((g) =>
                   g.sizes.map((s) => {
@@ -191,11 +207,13 @@ function InventorySection({
 }
 
 function FlaggedItemsTable({
+  asOf,
   items,
   onCycleStatus,
   onNotesSave,
   readOnly,
 }: {
+  asOf: string;
   items: ColdInventoryItem[];
   onCycleStatus: (item: ColdInventoryItem) => void;
   onNotesSave: (id: string, notes: string) => void;
@@ -213,6 +231,7 @@ function FlaggedItemsTable({
           <thead className="bg-black/5 text-left dark:bg-white/5">
             <tr>
               <th className="px-2 py-1.5">Manifest</th>
+              <th className="px-2 py-1.5">Age</th>
               <th className="px-2 py-1.5">Commodity</th>
               <th className="px-2 py-1.5">Size</th>
               <th className="px-2 py-1.5">Qty</th>
@@ -224,6 +243,7 @@ function FlaggedItemsTable({
             {items.map((item) => (
               <tr key={item.id} className="border-t border-black/10 dark:border-white/10">
                 <td className="px-2 py-1 font-medium">{item.manifest}</td>
+                <td className="whitespace-nowrap px-2 py-1 tabular-nums">{ageLabel([item], asOf)}</td>
                 <td className="px-2 py-1">{item.commodity}</td>
                 <td className="px-2 py-1">{item.size}</td>
                 <td className="px-2 py-1">{item.qty.toLocaleString()}</td>
@@ -599,7 +619,7 @@ export default function ColdInventoryClient({ initialItems, lastEmail, snapshotD
           </div>
         )}
 
-        <FlaggedItemsTable items={flaggedItems} onCycleStatus={handleCycleStatus} onNotesSave={handleNotesSave} readOnly={readOnly} />
+        <FlaggedItemsTable asOf={viewDate ?? todayISO()} items={flaggedItems} onCycleStatus={handleCycleStatus} onNotesSave={handleNotesSave} readOnly={readOnly} />
 
         {items.length === 0 ? (
           <p className="text-sm text-black/40 dark:text-white/40">
@@ -607,16 +627,18 @@ export default function ColdInventoryClient({ initialItems, lastEmail, snapshotD
           </p>
         ) : (
           <div className="space-y-8">
-            <InventorySection title="Bell Peppers" items={sections.bellPeppers} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
-            <InventorySection title="Broccoli" items={sections.broccoli} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
+            <InventorySection asOf={viewDate ?? todayISO()} title="Bell Peppers" items={sections.bellPeppers} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
+            <InventorySection asOf={viewDate ?? todayISO()} title="Broccoli" items={sections.broccoli} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
             <InventorySection
+              asOf={viewDate ?? todayISO()}
               title="Carrots and Celery"
               items={sections.carrotsCelery}
               onCycleStatus={handleCycleStatus}
               readOnly={readOnly}
             />
-            <InventorySection title="Lettuce" items={sections.lettuce} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
+            <InventorySection asOf={viewDate ?? todayISO()} title="Lettuce" items={sections.lettuce} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
             <InventorySection
+              asOf={viewDate ?? todayISO()}
               title="Everything Else"
               items={sections.everythingElse}
               onCycleStatus={handleCycleStatus}
