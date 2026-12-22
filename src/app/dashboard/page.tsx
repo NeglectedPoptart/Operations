@@ -31,6 +31,7 @@ export default async function DashboardPage() {
     if (category.supremeOnly && !supreme) continue;
     if (category.gamesOnly && !canPlayGames(user?.email ?? null)) continue;
     for (const item of category.items) {
+      if (modules.some((m) => m.href === item.href)) continue; // listed in two sections
       const granted = access.allowedPages.includes(item.href);
       if (!granted) {
         if (category.tab && !canAccessTab(access, category.tab) && !(category.tab === "logistics" && hasLogisticsOversight(role))) continue;

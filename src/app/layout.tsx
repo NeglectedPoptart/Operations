@@ -5,6 +5,7 @@ import AutoRefresh from "@/components/AutoRefresh";
 import ConfirmProvider from "@/components/ConfirmProvider";
 import DailyReminderModal from "@/components/DailyReminderModal";
 import NavBar from "@/components/NavBar";
+import PageTabs from "@/components/PageTabs";
 import NflTeamPrompt from "@/components/NflTeamPrompt";
 import NotesLauncher from "@/components/notes/NotesLauncher";
 import NotificationPopup from "@/components/NotificationPopup";
@@ -128,7 +129,10 @@ export default async function RootLayout({
                 <TimezoneSync saved={savedTimezone} manual={timezoneIsManual} />
                 <AutoRefresh />
                 <main className="popout-main flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8 print:overflow-visible print:px-0 print:py-0">
-                  <div className="mx-auto w-full max-w-7xl">{children}</div>
+                  <div className="mx-auto w-full max-w-7xl">
+                    <PageTabs role={role} email={user.email ?? null} access={access} />
+                    {children}
+                  </div>
                 </main>
               </div>
             </div>

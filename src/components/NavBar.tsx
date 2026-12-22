@@ -9,14 +9,10 @@ import { createClient } from "@/lib/supabase/client";
 import {
   BROKER_CARRIER_PATH,
   BROKER_PENDING_PATH,
-  canAccessTab,
-  canPlayGames,
-  hasLogisticsOversight,
-  isSupremeUser,
   type Role,
   type RoleAccess,
 } from "@/lib/roles";
-import { NAV } from "@/lib/navConfig";
+import { menuEntries, onEntry, onPage, visibleNav } from "@/lib/visibleNav";
 import ChatUnreadBadge from "@/components/ChatUnreadBadge";
 import ChangePasswordModal from "@/components/ChangePasswordModal";
 
@@ -285,44 +281,12 @@ export default function NavBar({
     leaveTimer.current = setTimeout(() => setHovered(false), 260);
   }
   const isBrokerCarrier = role === "broker_carrier";
-  // A broker/carrier login gets none of the normal categories - not even
-  // Home, which every other role gets for free (it has no `.tab`, so the
-  // filter below would otherwise always keep it).
-  const nav = useMemo(
-    () =>
-      isBrokerCarrier
-        ? []
-        : NAV.filter((category) => {
-            if (category.supremeOnly) return isSupremeUser(email);
-            if (category.gamesOnly) return canPlayGames(email);
-            if (category.tab === "logistics") return canAccessTab(access, "logistics") || hasLogisticsOversight(role);
-            if (!category.tab) return true;
-            // A section shows when the role has it, or has been given one of its pages on its own.
-            return canAccessTab(access, category.tab) || (category.orTabs ?? []).some((t) => canAccessTab(access, t)) || (category.href === "/database" && access.allowedPages.includes("/management/employee-files")) || (category.items ?? []).some((item) => access.allowedPages.includes(item.href));
-          }).map((category) => ({
-            ...category,
-            items: category.items?.filter((item) => {
-              if (item.navHidden) return false;
-              // A page given to the role on its own always shows.
-              if (access.allowedPages.includes(item.href)) return true;
-              // Otherwise a section the role doesn't have shows none of its pages
-              // (the section may only be listed because of a page given on its own).
-              if (category.tab && category.tab !== "logistics" && !canAccessTab(access, category.tab)) return false;
-              return (
-                !(role && item.excludeRoles?.includes(role)) &&
-                !(item.supremeOnly && !isSupremeUser(email)) &&
-                !(item.onlyRoles && !isSupremeUser(email) && !(role && item.onlyRoles.includes(role))) &&
-                !access.hiddenPages.includes(item.href)
-              );
-            }),
-          })),
-    [isBrokerCarrier, role, email, access],
-  );
+  const nav = useMemo(() => visibleNav(role, email, access), [role, email, access]);
 
   const activeCategoryLabel = useMemo(
     () =>
       nav.find((category) =>
-        (category.items ?? []).some((item) => pathname === item.href || pathname.startsWith(`${item.href}/`)),
+        (category.items ?? []).some((item) => onPage(pathname, item.href)),
       )?.label ?? null,
     [nav, pathname],
   );
@@ -400,13 +364,13 @@ export default function NavBar({
             );
           }
 
-          const items = category.items ?? [];
+          const items = menuEntries(category.items ?? []);
 
           // A single-item category has nothing to expand into - link
           // straight to that one page instead of a pointless accordion.
           if (items.length === 1) {
             const only = items[0];
-            const active = pathname === only.href || pathname.startsWith(`${only.href}/`);
+            const active = onEntry(pathname, only);
             return (
               <Link key={category.label} href={only.href} className={topLevelClass(active)}>
                 <CategoryIcon label={category.label} className="h-5 w-5 shrink-0" />
@@ -415,7 +379,7 @@ export default function NavBar({
             );
           }
 
-          const active = items.some((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
+          const active = items.some((item) => onEntry(pathname, item));
           const open = openCategory === category.label;
 
           return (
@@ -431,7 +395,7 @@ export default function NavBar({
               {open && (
                 <div className="mt-0.5 ml-4 space-y-0.5 border-l border-sidebar-border pl-3">
                   {items.map((item) => {
-                    const itemActive = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                    const itemActive = onEntry(pathname, item);
                     return (
                       <div key={item.href} className="group flex items-center">
                         <Link

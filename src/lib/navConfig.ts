@@ -15,6 +15,8 @@ export interface NavItem {
   excludeRoles?: Role[];
   // Not shown in the sidebar (the page lives somewhere else now) but still listed on User Roles and the Dashboard picker.
   navHidden?: boolean;
+  // Pages in one section with the same group are one menu entry with that name, shown as tabs on the page (PageTabs).
+  group?: string;
   // Shown only to the Supreme account, even inside an otherwise
   // role-eligible category (see isSupremeUser in roles.ts).
   supremeOnly?: boolean;
@@ -65,6 +67,7 @@ export const NAV: NavCategory[] = [
       {
         href: "/logistics/broker-rate-entry",
         label: "Broker Rate Entry",
+        navHidden: true, // in the Supreme Tab menu; carriers reach it from their own login
         excludeRoles: LOGISTICS_OVERSIGHT_ONLY_ROLES,
       },
       {
@@ -82,10 +85,10 @@ export const NAV: NavCategory[] = [
     items: [
       { href: "/warehouse/orders", label: "Orders" },
       { href: "/warehouse/am-holdovers", label: "AM Holdovers" },
-      { href: "/warehouse/repack-inventory", label: "Repack Inventory" },
-      { href: "/warehouse/repacks", label: "Repacks" },
-      { href: "/warehouse/cold-inventory", label: "Cold Inventory" },
-      { href: "/warehouse/broccoli-inventory", label: "Broccoli Inventory" },
+      { href: "/warehouse/repacks", label: "Repacks", group: "Repacks" },
+      { href: "/warehouse/repack-inventory", label: "Repack Inventory", group: "Repacks" },
+      { href: "/warehouse/cold-inventory", label: "Cold Inventory", group: "Warehouse Inventory" },
+      { href: "/warehouse/broccoli-inventory", label: "Broccoli Inventory", group: "Warehouse Inventory" },
     ],
   },
   {
@@ -93,7 +96,8 @@ export const NAV: NavCategory[] = [
     tab: "qc",
     items: [
       { href: "/qc/agenda", label: "QC Agenda" },
-      { href: "/qc/inspections/new", label: "New Inspection" },
+      // Opened from the button on Inspection History.
+      { href: "/qc/inspections/new", label: "New Inspection", navHidden: true },
       { href: "/qc/inspections", label: "Inspection History" },
       { href: "/qc/dashboard", label: "Quality Dashboard" },
       // Only the Quality Control Manager role (and the Supreme account) sees this.
@@ -106,9 +110,9 @@ export const NAV: NavCategory[] = [
     tab: "sales",
     items: [
       { href: "/sales/fob-pharr", label: "FOB - Pharr" },
-      { href: "/sales/delivered/houston", label: "Houston Delivered" },
-      { href: "/sales/delivered/dallas", label: "Dallas Delivered" },
-      { href: "/sales/delivered/east-coast", label: "East Coast Delivered" },
+      { href: "/sales/delivered/houston", label: "Houston Delivered", group: "Delivered Prices" },
+      { href: "/sales/delivered/dallas", label: "Dallas Delivered", group: "Delivered Prices" },
+      { href: "/sales/delivered/east-coast", label: "East Coast Delivered", group: "Delivered Prices" },
       { href: "/sales/calculator", label: "Sales Calculator" },
       { href: "/sales/custom-sheets", label: "Custom Price Sheets" },
     ],
@@ -154,8 +158,8 @@ export const NAV: NavCategory[] = [
     items: [
       { href: "/submanagement/agents", label: "Agents" },
       { href: "/submanagement/whatsapp", label: "WhatsApp Groups" },
-      { href: "/submanagement/activity-log", label: "Activity Log" },
-      { href: "/submanagement/change-history", label: "Change History" },
+      { href: "/submanagement/activity-log", label: "Activity Log", group: "History" },
+      { href: "/submanagement/change-history", label: "Change History", group: "History" },
       { href: "/submanagement/scheduled-emails", label: "Scheduled Emails" },
     ],
   },
@@ -238,6 +242,7 @@ export const NAV: NavCategory[] = [
       { href: "/supreme/devices", label: "Devices" },
       { href: "/supreme/reset", label: "Reset Tools" },
       { href: "/supreme/scare", label: "Scare" },
+      { href: "/logistics/broker-rate-entry", label: "Broker Rate Entry" },
     ],
   },
 ];
