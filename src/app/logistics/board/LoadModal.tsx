@@ -851,7 +851,7 @@ export default function LoadModal({
                   {podUploading ? "Uploading..." : multiDrop && podStopId ? "Attach POD to this drop" : load.status === "complete" ? "Attach POD" : "Attach POD and mark Complete"}
                   <input
                     type="file"
-                    accept="application/pdf,image/*"
+                    accept="application/pdf,image/*,.doc,.docx"
                     multiple
                     className="hidden"
                     disabled={podUploading}

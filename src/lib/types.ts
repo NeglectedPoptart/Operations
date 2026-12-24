@@ -168,6 +168,8 @@ export interface Load {
   source_is_pickup?: boolean;
   // Carrier says it's delivered but the signed POD hasn't arrived yet.
   pod_pending: boolean;
+  // Worked out by the Logistics List, not stored: delivered, but a POD isn't on file.
+  missing_pod?: boolean;
   // Flagged as a Claim (something bad happened) to review later - see migration 155.
   claim_flag?: boolean;
   claim_note?: string | null;

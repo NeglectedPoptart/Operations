@@ -55,6 +55,23 @@ export default async function BoardPage() {
     (selectedLotsByLoadId[a.linked_load_id] ??= []).push(growerName);
   }
 
+  // Delivered loads with no POD on file get flagged for upload (same rule as the carrier scorecards: each delivered
+  // drop needs one, or a whole-load one). If the documents can't be read, nothing is flagged.
+  const podStops = new Map<string, (string | null)[]>();
+  let podsRead = true;
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from("load_documents").select("load_id, stop_id, review_status").eq("kind", "pod").is("archived_at", null).order("id").range(from, from + 999);
+    if (error) {
+      podsRead = false;
+      break;
+    }
+    for (const d of data ?? []) {
+      if (d.review_status === "rejected") continue;
+      podStops.set(d.load_id as string, [...(podStops.get(d.load_id as string) ?? []), (d.stop_id as string | null) ?? null]);
+    }
+    if ((data ?? []).length < 1000) break;
+  }
+
   // Extra freight charges (migration 155). Fetched on its own so the board still loads if it is not set up yet.
   const { data: chargeRows } = await supabase.from("load_charges").select("*").order("created_at", { ascending: true });
   const chargesByLoadId: Record<string, LoadCharge[]> = {};
@@ -96,6 +113,14 @@ export default async function BoardPage() {
   const hubOptions = ((hubs ?? []) as Hub[]).map((h) => h.name);
   const cityOptions = ((destinationCities ?? []) as DestinationCity[]).map((c) => `${c.city}, ${c.state}`);
   const allLoads = (loads ?? []) as unknown as Load[];
+  if (podsRead) {
+    for (const load of allLoads) {
+      if (load.status !== "complete") continue;
+      const pods = podStops.get(load.id) ?? [];
+      const delivered = (load.load_stops ?? []).filter((s) => s.delivered_at);
+      load.missing_pod = delivered.length === 0 ? pods.length === 0 : delivered.some((s) => !pods.some((p) => p === null || p === s.id));
+    }
+  }
 
   // First time today this user has opened the List page: surface anything
   // still Pending to Load from before today (a load with no date set isn't

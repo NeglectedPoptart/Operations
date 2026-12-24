@@ -17,6 +17,7 @@ export function loadFlags(load: Load, rejectionCount: number): LoadFlag[] {
   if (load.claim_flag) flags.push({ text: "Claim", level: "bad" });
   if (load.pod_submitted_at) flags.push({ text: "POD to review", level: "warn" });
   if (load.status === "on_the_road" && load.pod_pending) flags.push({ text: "Pending POD", level: "warn" });
+  if (load.status === "complete" && load.missing_pod && !load.pod_submitted_at) flags.push({ text: "No POD - upload", level: "warn" });
   if (load.status === "complete" && load.broker_id && load.rate_con_sent && !load.ratecon_signed_at) flags.push({ text: "Rate con not signed", level: "warn" });
   return flags;
 }
@@ -54,12 +55,13 @@ export function loadDots(load: Load): LoadDot[] {
         : { state: "bad", label: "POD", detail: "no POD yet" };
     return [sent, signed, confirmed, pod];
   }
-  return [sent, signed, confirmed];
+  const onFile: LoadDot = load.missing_pod ? { state: "warn", label: "POD", detail: "none on file - upload it" } : { state: "ok", label: "POD", detail: "on file" };
+  return [sent, signed, confirmed, onFile];
 }
 
 export const DOT_LEGEND: Record<Load["status"], string> = {
   pending_to_load: "ready to load, rate con sent, carrier signed, rate confirmed",
   on_the_road: "rate con sent, carrier signed, rate confirmed, POD",
-  complete: "rate con sent, carrier signed, rate confirmed",
+  complete: "rate con sent, carrier signed, rate confirmed, POD",
   canceled: "",
 };
