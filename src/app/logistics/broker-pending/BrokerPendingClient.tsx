@@ -29,13 +29,23 @@ const STATUS_LABEL: Record<PortalLoad["status"], string> = {
   complete: "Delivered",
 };
 
+// A POD on file that hasn't been sent back.
+function hasPod(l: PortalLoad): boolean {
+  return l.pods.some((p) => p.status !== "rejected");
+}
+
+const UPLOAD_TYPES = "application/pdf,image/*,.doc,.docx";
+
 // What this carrier still has to do on a load.
 function openTasks(l: PortalLoad): string[] {
   const tasks: string[] = [];
   // A load Harvest Best has already marked delivered still needs the signature and the rate confirmed.
   if (l.rateConSent && !l.signedAt && l.rateCons.length > 0) tasks.push("Sign the rate confirmation");
   if (l.rate !== null && !rateIsConfirmed(l)) tasks.push(l.rateConfirmedAt ? "Confirm the new rate" : "Confirm the rate");
-  if (l.status === "complete") return tasks;
+  if (l.status === "complete") {
+    if (!hasPod(l)) tasks.push("Upload the POD");
+    return tasks;
+  }
   if (l.status === "on_the_road" && !(l.etaNote ?? "").trim()) tasks.push("Add the delivery ETA");
   if (l.status === "pending_to_load" && l.rateConSent && !(l.pickupEta ?? "").trim()) tasks.push("Add your ETA to the pickup");
   if (l.podRejectedNote) tasks.push("Upload the POD again");
@@ -112,7 +122,7 @@ function StaffActions({ load: l, onMessage }: { load: PortalLoad; onMessage: (m:
           <input
             type="file"
             multiple
-            accept="application/pdf,image/*"
+            accept={UPLOAD_TYPES}
             className="hidden"
             disabled={busy}
             onChange={(e) => {
@@ -489,15 +499,15 @@ function LoadTile({ load: l, readOnly, onSign, onMessage }: { load: PortalLoad; 
         )}
 
         {/* POD */}
-        <Check done={l.status === "complete"}>
+        <Check done={l.status === "complete" && hasPod(l)}>
           <p className="font-semibold">Proof of delivery</p>
-          {l.status === "complete" ? (
-            <p className="text-black/70 dark:text-white/70">Delivered and approved by Harvest Best.</p>
+          {l.status === "complete" && hasPod(l) ? (
+            <p className="text-black/70 dark:text-white/70">Delivered, POD on file.</p>
           ) : (
             <>
               {l.podRejectedNote && <p className="font-medium text-red-600">Sent back: {l.podRejectedNote}</p>}
               {pendingPod && <p className="text-amber-700 dark:text-amber-300">POD received {when(l.podSubmittedAt)} - Harvest Best is reviewing it.</p>}
-              {!pendingPod && !l.podRejectedNote && <p className="text-black/60 dark:text-white/60">Upload the signed POD after the load delivers. Harvest Best reviews it and marks the load delivered.</p>}
+              {!pendingPod && !l.podRejectedNote && <p className="text-black/60 dark:text-white/60">{l.status === "complete" ? "This load shows delivered, but we don't have the POD yet. Upload it here." : "Upload the signed POD after the load delivers. Harvest Best reviews it and marks the load delivered."}</p>}
               {!pendingPod && (
                 <button className={`${btnLight} mt-1.5`} disabled={readOnly} onClick={() => setPanel(panel === "pod" ? null : "pod")}>
                   {l.podRejectedNote ? "Upload a new POD" : "Upload POD"}
@@ -575,7 +585,7 @@ function FilePicker({ files, setFiles, label }: { files: File[]; setFiles: (f: F
     <div className="space-y-1">
       <label className={`${btnLight} inline-block cursor-pointer`}>
         {label}
-        <input type="file" multiple accept="application/pdf,image/*" className="hidden" onChange={(e) => setFiles([...files, ...Array.from(e.target.files ?? [])].slice(0, 10))} />
+        <input type="file" multiple accept={UPLOAD_TYPES} className="hidden" onChange={(e) => setFiles([...files, ...Array.from(e.target.files ?? [])].slice(0, 10))} />
       </label>
       {files.length > 0 && (
         <ul className="text-xs text-black/70 dark:text-white/70">

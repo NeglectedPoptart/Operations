@@ -253,7 +253,7 @@ export async function prepareUploads(input: { loadId: string; purpose: "pod" | "
   const admin = adminClient();
   const load = await ownedLoad(admin, who.broker.brokerId, input.loadId);
   if (!load) return { error: "That load isn't on your list." };
-  if (input.purpose === "pod" && load.status === "complete") return { error: "This load is already complete." };
+  if (input.purpose === "pod" && load.status === "complete" && (await podOnFile(admin, load.id))) return { error: "This load already has its POD." };
   if (input.files.length === 0 || input.files.length > 10) return { error: "Pick between 1 and 10 files." };
   const uploads: { path: string; token: string }[] = [];
   for (const f of input.files) {
@@ -282,6 +282,12 @@ async function checkUploads(admin: ReturnType<typeof adminClient>, loadId: strin
   return null;
 }
 
+// Whether a load already has a POD that hasn't been sent back. A load marked delivered without one can still take it.
+async function podOnFile(admin: ReturnType<typeof adminClient>, loadId: string): Promise<boolean> {
+  const { data } = await admin.from("load_documents").select("review_status").eq("load_id", loadId).eq("kind", "pod").is("archived_at", null);
+  return (data ?? []).some((d) => d.review_status !== "rejected");
+}
+
 export async function submitPod(input: { loadId: string; files: UploadedFile[] }): Promise<Result> {
   const who = await requireBroker();
   if ("error" in who) return who;
@@ -289,7 +295,8 @@ export async function submitPod(input: { loadId: string; files: UploadedFile[] }
   const admin = adminClient();
   const load = await ownedLoad(admin, broker.brokerId, input.loadId);
   if (!load) return { error: "That load isn't on your list." };
-  if (load.status === "complete") return { error: "This load is already complete." };
+  const late = load.status === "complete";
+  if (late && (await podOnFile(admin, load.id))) return { error: "This load already has its POD." };
   if (input.files.length === 0) return { error: "Attach the proof of delivery." };
   const bad = await checkUploads(admin, load.id, "pod", input.files);
   if (bad) return { error: bad };
@@ -303,17 +310,21 @@ export async function submitPod(input: { loadId: string; files: UploadedFile[] }
       content_type: f.type || null,
       size_bytes: f.size,
       source: "carrier",
-      review_status: "pending",
+      // A load already marked delivered has nothing left to approve - the POD just goes on file.
+      review_status: late ? null : "pending",
       uploaded_by: broker.brokerName,
     })),
   );
   if (docError) return { error: docError.message };
-  const { error } = await admin.from("loads").update({ pod_submitted_at: new Date().toISOString(), pod_rejected_note: null }).eq("id", load.id);
+  const { error } = await admin
+    .from("loads")
+    .update(late ? { pod_pending: false, pod_submitted_at: null, pod_rejected_note: null } : { pod_submitted_at: new Date().toISOString(), pod_rejected_note: null })
+    .eq("id", load.id);
   if (error) return { error: error.message };
 
-  await notifyStaff("POD uploaded by a carrier", `${broker.brokerName} uploaded a POD for ${loadRef(load)}. Review it and mark the load Delivered.`);
+  await notifyStaff("POD uploaded by a carrier", `${broker.brokerName} uploaded a POD for ${loadRef(load)}. ${late ? "The load was already marked delivered; the POD is on it." : "Review it and mark the load Delivered."}`);
   refresh();
-  return { ok: true, message: "POD sent. Harvest Best will review it and mark the load delivered." };
+  return { ok: true, message: late ? "POD sent. Thank you." : "POD sent. Harvest Best will review it and mark the load delivered." };
 }
 
 // ---- Charges ----------------------------------------------------------------------------------
