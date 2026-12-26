@@ -574,7 +574,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
       {otOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={() => !otBusy && setOtOpen(false)}>
           <div className="w-full max-w-xl space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-base font-bold">OT email - {dayLabel(listDate)}</h3>
+            <h3 className={`text-base font-bold ${otBatches.length === 1 && otBatches[0].sunday ? "text-red-700" : ""}`}>{otBatches.length === 1 && otBatches[0].sunday ? otBatches[0].label : `OT email - ${dayLabel(listDate)}`}</h3>
             {otHistory.length > 0 && (
               <div className="rounded border border-amber-400 bg-amber-50 p-2 text-xs leading-relaxed text-amber-950">
                 <div className="mb-1 font-semibold">Already sent for this day</div>
@@ -597,7 +597,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
               <div className="mb-1 font-semibold text-black/60">{otBatches.length > 1 ? "Send goes out as " + otBatches.length + " separate emails - Sunday OT is its own:" : "The email lists these lines as OT:"}</div>
               {otBatches.length === 0 ? <div>No lines are marked OT required.</div> : otBatches.map((b) => (
                 <div key={b.label} className="mb-1.5 last:mb-0">
-                  {otBatches.length > 1 && <div className={`font-semibold ${b.sunday ? "text-red-700" : ""}`}>{b.label}</div>}
+                  {(otBatches.length > 1 || b.sunday) && <div className={`font-semibold ${b.sunday ? "text-red-700" : ""}`}>{b.label}</div>}
                   {b.lines.map((l, i) => (
                     <div key={i} className={l.isNew ? "font-semibold text-amber-800" : ""}>
                       {i + 1}) {l.text}
