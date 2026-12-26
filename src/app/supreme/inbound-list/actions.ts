@@ -151,6 +151,15 @@ export async function setInboundNote(id: string, note: string): Promise<{ ok: tr
   return error ? { error: error.message } : { ok: true };
 }
 
+export async function deleteInboundRow(id: string): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { error } = await supabase.from("daily_inbound_rows").delete().eq("id", id);
+  if (error) return { error: error.message };
+  revalidatePath("/supreme/inbound-list");
+  return { ok: true };
+}
+
 export async function clearInboundDay(listDate: string): Promise<{ ok: true } | { error: string }> {
   const { supabase, user } = await supreme();
   if (!user) return { error: "Only the Supreme account can use this page." };
@@ -663,6 +672,15 @@ export async function setOrderNote(id: string, note: string): Promise<{ ok: true
   if (!user) return { error: "Only the Supreme account can use this page." };
   const { error } = await supabase.from("daily_order_rows").update({ note: note.trim() || null }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
+}
+
+export async function deleteOrderRow(id: string): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { error } = await supabase.from("daily_order_rows").delete().eq("id", id);
+  if (error) return { error: error.message };
+  revalidatePath("/supreme/inbound-list");
+  return { ok: true };
 }
 
 export async function clearOrdersDay(listDate: string): Promise<{ ok: true } | { error: string }> {

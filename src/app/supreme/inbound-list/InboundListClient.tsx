@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
 import { REPACK_WAREHOUSES } from "@/lib/repackRequests";
-import { clearInboundDay, otEmailPreview, saveInboundScreenshot, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark, otSentLog } from "./actions";
+import { clearInboundDay, deleteInboundRow, otEmailPreview, saveInboundScreenshot, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark, otSentLog } from "./actions";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface InboundListRow {
@@ -296,6 +296,15 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     }
   }
 
+  async function remove(id: string) {
+    const r = rows.find((x) => x.id === id);
+    const name = [r?.document, r?.truck_ref].filter(Boolean).join(" / ");
+    if (!window.confirm(`Delete this line${name ? ` (${name})` : ""}?`)) return;
+    const res = await deleteInboundRow(id);
+    if ("error" in res) setError(res.error);
+    else setRows((p) => p.filter((x) => x.id !== id));
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -440,12 +449,15 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
                           </td>
                         ))}
                         <td className={`px-2 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
-                          <input
+                          <div className="flex items-center gap-1">
+<input
                             defaultValue={r.note ?? ""}
                             onBlur={(e) => void note(r.id, e.target.value)}
                             placeholder="note"
                             className="w-full min-w-[7rem] rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black"
                           />
+<button onClick={() => void remove(r.id)} title="Delete this line" aria-label="Delete this line" className="shrink-0 px-1 text-base leading-none text-black/40 hover:text-red-600 dark:text-white/50">×</button>
+</div>
                         </td>
                       </tr>
                     );
