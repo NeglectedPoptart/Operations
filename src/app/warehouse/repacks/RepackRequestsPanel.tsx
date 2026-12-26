@@ -16,6 +16,7 @@ import {
 } from "@/lib/repackRequests";
 import type { RepackItem } from "@/lib/types";
 import { cancelRepackRequest, completeRepackRequest, confirmRepackRequest, deleteRepackRequest, reviseRepackRequest, updateRepackRequest } from "./actions";
+import { readShot, type Shot } from "./NewRepackRequest";
 import NewRepackRequest from "./NewRepackRequest";
 
 const BADGE: Record<RepackRequestStatus, string> = {
@@ -77,6 +78,8 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
   const [dirty, setDirty] = useState(false);
   const [naming, setNaming] = useState(false);
   const [revising, setRevising] = useState(false);
+  const [revShots, setRevShots] = useState<Shot[]>([]);
+  const [revTotal, setRevTotal] = useState("");
   const [revTags, setRevTags] = useState<RepackTag[]>([]);
   const [revOut, setRevOut] = useState("");
   const [revNote, setRevNote] = useState("");
@@ -159,13 +162,26 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
     setRevTags((r.tags ?? []).map((t) => ({ ...t, qty_out: null })));
     setRevOut(r.out_qty_target !== null && r.out_qty_target !== undefined ? String(r.out_qty_target) : "");
     setRevNote("");
+    setRevShots([]);
+    setRevTotal(r.total_cases !== null ? String(r.total_cases) : "");
     setRevInstr(r.instructions ?? "");
     setConfirmTo(warehouseEmails);
     setRevising(true);
   }
 
+  async function addRevShots(files: File[]) {
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    if (images.length === 0) return;
+    try {
+      const read = await Promise.all(images.map(readShot));
+      setRevShots((prev) => [...prev, ...read].slice(0, 4));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't read that image.");
+    }
+  }
+
   async function sendRevision() {
-    if (await run(reviseRepackRequest(r.id, { to: confirmTo, note: revNote, tags: revTags, outTarget: toNum(revOut), instructions: revInstr }))) {
+    if (await run(reviseRepackRequest(r.id, { to: confirmTo, note: revNote, tags: revTags, totalCases: toNum(revTotal), outTarget: toNum(revOut), instructions: revInstr, screenshots: revShots.map(({ name, contentType, base64 }) => ({ name, contentType, base64 })) }))) {
       setRevising(false);
       setTags(revTags);
       setDirty(false);
@@ -464,7 +480,17 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
 
       {revising && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={() => !busy && setRevising(false)}>
-          <div className="w-full max-w-2xl space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="w-full max-w-2xl space-y-3 rounded-lg bg-white p-4 text-black shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+            onPaste={(e) => {
+              const files = [...e.clipboardData.files];
+              if (files.some((f) => f.type.startsWith("image/"))) {
+                e.preventDefault();
+                void addRevShots(files);
+              }
+            }}
+          >
             <h3 className="text-base font-bold">Revise repack REF {r.repack_no ?? "?"} and resend it</h3>
             <p className="text-xs text-black/60">The warehouse gets the whole request again, marked REVISED, with what changed at the top. The request goes back to Requested so their new price is picked up.</p>
             <label className="block text-xs text-black/60">
@@ -475,7 +501,44 @@ function RequestCard({ r, supplyItems, warehouseEmails }: { r: RepackRequest; su
               What changed (goes at the top of the email)
               <input autoFocus value={revNote} onChange={(e) => setRevNote(e.target.value)} placeholder="e.g. 2 pallets less - run 1,160 cases instead of 1,280" className={`${field} mt-0.5 w-full font-normal`} />
             </label>
-            <div className="overflow-x-auto">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="cursor-pointer rounded-md border border-black/20 px-2.5 py-1 text-xs font-medium hover:bg-black/5">
+                  + Add new tag screenshot
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      void addRevShots([...(e.target.files ?? [])]);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <span className="text-[11px] text-black/50">or paste one here (Ctrl+V). It goes in the revised email.</span>
+              </div>
+              {revShots.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {revShots.map((sh, n) => (
+                    <div key={n} className="relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={sh.url} alt="Tags screenshot" className="max-h-40 max-w-full rounded border border-black/20" />
+                      <button onClick={() => setRevShots((prev) => prev.filter((_, i) => i !== n))} aria-label="Remove screenshot" className="absolute right-1 top-1 rounded bg-white/90 px-1.5 text-sm text-red-600 shadow">
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            {revTags.length === 0 && (
+              <label className="block text-xs text-black/60">
+                Total cases IN
+                <input type="number" value={revTotal} onChange={(e) => setRevTotal(e.target.value)} className={`${field} mt-0.5 block w-28`} />
+              </label>
+            )}
+            <div className={revTags.length === 0 ? "hidden" : "overflow-x-auto"}>
               <table className="text-xs">
                 <thead className="text-left text-black/50">
                   <tr>

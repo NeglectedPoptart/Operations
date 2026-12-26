@@ -15,9 +15,9 @@ const toNum = (v: string): number | null => (v.trim() === "" || !Number.isFinite
 // "New repack request": enter how the repack should be done and HOPS emails it to the warehouse, saves it under
 // Repack requests, and the warehouse's price reply is added to it automatically.
 const NEW_MOVEMENT = "__new__";
-type Shot = { name: string; contentType: string; base64: string; url: string };
+export type Shot = { name: string; contentType: string; base64: string; url: string };
 
-function readShot(file: File): Promise<Shot> {
+export function readShot(file: File): Promise<Shot> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {

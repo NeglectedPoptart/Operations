@@ -421,7 +421,7 @@ export async function cancelRepackRequest(id: string, input: { to: string; reaso
 // marked REVISED with what changed, and puts the request back to "Requested" so their new price is picked up when they reply.
 export async function reviseRepackRequest(
   id: string,
-  input: { to: string; note: string; tags: RepackTag[]; outTarget: number | null; instructions: string },
+  input: { to: string; note: string; tags: RepackTag[]; totalCases?: number | null; outTarget: number | null; instructions: string; screenshots?: { name: string; contentType: string; base64: string }[] },
 ): Promise<{ ok: true; sentTo: string[] } | { error: string }> {
   const supabase = await createClient();
   const {
@@ -443,17 +443,19 @@ export async function reviseRepackRequest(
   if (!r.repack_no) return { error: "This request has no repack number (REF) - add it before revising." };
 
   const tags = input.tags.filter((t) => t.tag.trim() || t.document.trim() || t.description.trim() || t.size.trim() || t.qty !== null);
-  const totalCases = sumQty(tags, "qty") ?? (r.total_cases === null ? null : Number(r.total_cases));
-  if (totalCases === null) return { error: "Enter the cases on each tag." };
+  const typedTotal = input.totalCases !== undefined && input.totalCases !== null && Number.isFinite(input.totalCases) ? input.totalCases : null;
+  const totalCases = sumQty(tags, "qty") ?? typedTotal ?? (r.total_cases === null ? null : Number(r.total_cases));
+  if (totalCases === null) return { error: "Enter the number of cases (on each tag, or the total)." };
+  const screenshots = (input.screenshots ?? []).slice(0, 4).filter((f) => /^image\//.test(f.contentType) && f.base64);
   const outTarget = input.outTarget;
   if (outTarget !== null && (!Number.isFinite(outTarget) || outTarget <= 0)) return { error: "Enter the cases needed OUT, or leave it blank to run all of the IN." };
 
   const by = await personName(supabase, user);
   const instructions = input.instructions.trim() || null;
   const movement = ((r.name as string | null) ?? "").trim() || ((r.product as string) ?? "");
-  const email = buildRepackEmail({ movement, product: (r.product as string) ?? "", repackNo: r.repack_no as string, orderNo: (r.order_no as string | null) ?? null, totalCases, outTarget, tags, instructions, requestedBy: by, revisionNote: note });
+  const email = buildRepackEmail({ movement, product: (r.product as string) ?? "", repackNo: r.repack_no as string, orderNo: (r.order_no as string | null) ?? null, totalCases, outTarget, tags, instructions, requestedBy: by, revisionNote: note, screenshots: screenshots.map((f, n) => ({ name: f.name || `tags-${n + 1}.png`, contentType: f.contentType, data: new Uint8Array(Buffer.from(f.base64, "base64")) })) });
   try {
-    await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html });
+    await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject: email.subject, body: email.text, html: email.html, attachments: email.screenshots.map((f, n) => ({ ...f, contentId: `repack-tags-${n + 1}` })) });
   } catch (err) {
     return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
   }
