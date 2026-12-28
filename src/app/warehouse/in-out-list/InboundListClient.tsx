@@ -59,9 +59,6 @@ const COLUMNS: { key: keyof InboundListRow; label: string; right?: boolean }[] =
   { key: "status", label: "Status" },
   { key: "eta", label: "ETA" },
   { key: "qty", label: "Qty", right: true },
-  { key: "pallets", label: "Pallets*", right: true },
-  { key: "checkin_status", label: "CheckIn Status" },
-  { key: "tg", label: "TG", right: true },
 ];
 
 const MARKS: { mark: InboundMark; label: string; dot: string; row: string }[] = [
