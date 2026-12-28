@@ -13,7 +13,6 @@ export interface WidgetDef {
 }
 
 export const WIDGETS: WidgetDef[] = [
-  { id: "orders", label: "Orders pending", href: "/warehouse/orders" },
   { id: "loads", label: "Loads on the road", href: "/logistics/board" },
   { id: "arrivals", label: "Arrivals today", href: "/mexico/arrivals" },
   { id: "qc", label: "QC results today", href: "/qc/inspections" },

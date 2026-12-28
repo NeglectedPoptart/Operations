@@ -36,7 +36,6 @@ export const PAGE_INFO: Record<string, string> = {
   "/logistics/freight-calculator": "Freight cost for a trip, plus pallet and load weight.",
   "/logistics/customer-lumpers": "Customers' lumper (unloading) details.",
   "/logistics/contracts": "Carrier and customer contracts.",
-  "/warehouse/orders": "Orders to ship today, tomorrow and later.",
   "/warehouse/am-holdovers": "Product held over from the morning.",
   "/warehouse/repack-inventory": "What's in repack inventory.",
   "/warehouse/repacks": "Repack jobs and requests.",
@@ -119,8 +118,6 @@ export function liveLine(key: string, d: DashboardData | null): string | null {
     case "/logistics/board":
       return d.loads ? `${n(d.loads.onRoad)} on the road · ${n(d.loads.podPending)} waiting on a POD` : null;
     case "Warehouse":
-    case "/warehouse/orders":
-      return d.orders ? `${n(d.orders.today)} orders today · ${n(d.orders.tomorrow)} tomorrow · ${n(d.orders.all)} open` : null;
     case "/warehouse/cold-inventory":
       return d.cold ? `${n(d.cold.items)} items · ${n(d.cold.issues)} issues · ${n(d.cold.dumps)} to dump` : null;
     case "QC":

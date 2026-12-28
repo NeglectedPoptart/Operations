@@ -83,7 +83,6 @@ export const NAV: NavCategory[] = [
     label: "Warehouse",
     tab: "warehouse",
     items: [
-      { href: "/warehouse/orders", label: "Orders" },
       { href: "/warehouse/am-holdovers", label: "AM Holdovers" },
       { href: "/warehouse/repacks", label: "Repacks", group: "Repacks" },
       { href: "/warehouse/repack-inventory", label: "Repack Inventory", group: "Repacks" },

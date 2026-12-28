@@ -47,13 +47,13 @@ function makeWindow(rect: Rect, z: number, href: string | null): WindowConfig {
 
 function starterConfig(modules: ModuleOption[]): WorkspaceConfig {
   const has = (href: string) => modules.some((m) => m.href === href);
-  const first = ["/warehouse/orders", "/logistics/board"].find(has) ?? modules[0]?.href ?? null;
+  const first = ["/logistics/board"].find(has) ?? modules[0]?.href ?? null;
   const second = ["/mexico/arrivals", "/qc/inspections"].find((h) => has(h) && h !== first) ?? null;
   const rects = tileRects(second ? 2 : 1);
   return {
     windows: [makeWindow(rects[0], 1, first), ...(second ? [makeWindow(rects[1], 2, second)] : [])],
     widgetsOpen: true,
-    widgets: ["orders", "qc", "arrivals", "agents", "out"],
+    widgets: ["qc", "arrivals", "agents", "out"],
     notes: "",
   };
 }
