@@ -12,7 +12,7 @@ import {
   type ParsedColdInventoryItem,
 } from "@/lib/coldInventoryParse";
 import type { ColdInventoryImport, ColdInventoryItem, ColdInventoryStatus } from "@/lib/types";
-import { applyColdInventoryEmail, fillColdInventoryAges, importColdInventory, loadColdSnapshot, readColdInventoryXlsx, updateColdInventoryNotes, updateColdInventoryStatus } from "./actions";
+import { applyColdInventoryEmail, fillColdInventoryAges, importColdInventory, loadColdSnapshot, readColdInventoryXlsx, updateColdInventoryNotes, updateColdInventoryStatus, deleteColdItems, renameColdCommodity, setColdQty } from "./actions";
 
 const STATUS_CYCLE: (ColdInventoryStatus | null)[] = [null, "good", "issue", "dump"];
 
@@ -89,18 +89,32 @@ function ageLabel(lines: ColdInventoryItem[], asOf: string): string {
   return days === 1 ? "1 day" : `${Math.max(0, days)} days`;
 }
 
+interface EditHandlers {
+  setQty: (item: ColdInventoryItem, value: string) => void;
+  remove: (items: ColdInventoryItem[], what: string) => void;
+  rename: (from: string, to: string) => void;
+}
+
+const editInput = "rounded border border-black/20 bg-white px-1 py-0.5 text-center text-sm text-black";
+const removeButton = "px-1 text-base leading-none text-red-600 hover:font-bold";
+const blurOnEnter = (e: { key: string; currentTarget: HTMLInputElement }) => {
+  if (e.key === "Enter") e.currentTarget.blur();
+};
+
 function InventorySection({
   title,
   asOf,
   items,
   onCycleStatus,
   readOnly,
+  edit,
 }: {
   title: string;
   asOf: string;
   items: ColdInventoryItem[];
   onCycleStatus: (item: ColdInventoryItem) => void;
   readOnly?: boolean;
+  edit?: EditHandlers;
 }) {
   const columnGroups = useMemo(() => buildColumnGroups(items), [items]);
   const manifests = useMemo(() => buildManifestList(items), [items]);
@@ -139,7 +153,23 @@ function InventorySection({
                   title={g.commodity}
                   className="whitespace-nowrap border-l border-black/10 px-2 py-1.5 text-center dark:border-white/10"
                 >
-                  {displayCommodity(g.commodity)}
+                  {edit ? (
+                    <input
+                      key={g.commodity}
+                      defaultValue={displayCommodity(g.commodity)}
+                      aria-label={`Name of the ${g.commodity} column`}
+                      onKeyDown={blurOnEnter}
+                      onBlur={(e) => {
+                        const typed = e.target.value.trim();
+                        if (!typed || typed.toUpperCase() === displayCommodity(g.commodity).toUpperCase()) return;
+                        const prefix = g.commodity.slice(0, g.commodity.length - displayCommodity(g.commodity).length);
+                        edit.rename(g.commodity, `${prefix}${typed}`);
+                      }}
+                      className={`${editInput} w-36 font-semibold`}
+                    />
+                  ) : (
+                    displayCommodity(g.commodity)
+                  )}
                 </th>
               ))}
             </tr>
@@ -151,6 +181,11 @@ function InventorySection({
                     className="whitespace-nowrap border-l border-black/10 px-2 py-1 text-center font-normal text-black/60 dark:border-white/10 dark:text-white/60"
                   >
                     {s.size}
+                    {edit && (
+                      <button type="button" onClick={() => edit.remove(items.filter((i) => i.commodity === g.commodity && i.size === s.size), `the ${g.commodity} column`)} title="Delete this column" aria-label="Delete this column" className={`ml-2 ${removeButton}`}>
+                        ×
+                      </button>
+                    )}
                   </th>
                 )),
               )}
@@ -161,6 +196,11 @@ function InventorySection({
               <tr key={manifest} className="border-t border-black/10 dark:border-white/10">
                 <td className="sticky left-0 z-10 whitespace-nowrap bg-white px-2 py-1 font-medium dark:bg-neutral-950">
                   {manifest}
+                  {edit && (
+                    <button type="button" onClick={() => edit.remove(items.filter((i) => i.manifest === manifest), `line ${manifest} from ${title}`)} title="Delete this line" aria-label="Delete this line" className={`ml-2 ${removeButton}`}>
+                      ×
+                    </button>
+                  )}
                 </td>
                 <td className="whitespace-nowrap border-l border-black/10 px-2 py-1 tabular-nums dark:border-white/10">
                   {ageLabel(items.filter((i) => i.manifest === manifest), asOf)}
@@ -175,6 +215,21 @@ function InventorySection({
                           className="border-l border-black/10 px-2 py-1 text-center text-black/20 dark:border-white/10 dark:text-white/20"
                         >
                           -
+                        </td>
+                      );
+                    }
+                    if (edit) {
+                      return (
+                        <td key={s.key} className="border-l border-black/10 px-1 py-0.5 text-center dark:border-white/10">
+                          <input
+                            key={`${item.id}:${item.qty}`}
+                            type="number"
+                            defaultValue={item.qty}
+                            aria-label={`Quantity of ${g.commodity} on ${manifest}`}
+                            onKeyDown={blurOnEnter}
+                            onBlur={(e) => edit.setQty(item, e.target.value)}
+                            className={`${editInput} w-20`}
+                          />
                         </td>
                       );
                     }
@@ -367,6 +422,8 @@ export default function ColdInventoryClient({ initialItems, lastEmail, snapshotD
   const [loadingDay, setLoadingDay] = useState(false);
   const [savedDays, setSavedDays] = useState(snapshotDates);
   const readOnly = viewDate !== null;
+  const [editing, setEditing] = useState(false);
+  const [editError, setEditError] = useState("");
   const items = readOnly ? pastItems : liveItems;
   const [showPaste, setShowPaste] = useState(initialItems.length === 0);
   const [pasteText, setPasteText] = useState("");
@@ -490,6 +547,29 @@ export default function ColdInventoryClient({ initialItems, lastEmail, snapshotD
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, notes } : i)));
     updateColdInventoryNotes(id, notes).catch(() => {});
   }
+
+  async function saveEdit(work: () => ReturnType<typeof setColdQty>) {
+    setEditError("");
+    const result = await work().catch(() => ({ error: "Could not save that change." }));
+    if ("error" in result) setEditError(result.error);
+    else setItems(result.items);
+  }
+
+  const edit: EditHandlers | undefined =
+    editing && !readOnly
+      ? {
+          // A cleared (or zero) quantity takes that line off.
+          setQty: (item, value) => {
+            const qty = value.trim() === "" ? 0 : Number(value);
+            if (qty === item.qty) return;
+            void saveEdit(() => (qty === 0 ? deleteColdItems([item.id]) : setColdQty(item.id, qty)));
+          },
+          remove: (rows, what) => {
+            if (window.confirm(`Delete ${what}?`)) void saveEdit(() => deleteColdItems(rows.map((r) => r.id)));
+          },
+          rename: (from, to) => void saveEdit(() => renameColdCommodity(from, to)),
+        }
+      : undefined;
 
   return (
     <div className="relative left-1/2 right-1/2 -mx-[50vw] w-screen lg:mx-[calc(7.5rem-50vw)] lg:w-[calc(100vw-15rem)] px-2 sm:px-4">
@@ -644,6 +724,16 @@ export default function ColdInventoryClient({ initialItems, lastEmail, snapshotD
           </div>
         )}
 
+        {!readOnly && items.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={() => setEditing((e) => !e)} className={`rounded-md px-3 py-1.5 text-sm font-medium ${editing ? "bg-green-600 text-white hover:bg-green-700" : "border border-black/20 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"}`}>
+              {editing ? "Done editing" : "Edit lines"}
+            </button>
+            {editing && <span className="text-xs text-black/60 dark:text-white/60">Change a column name or quantity and press Enter. × deletes. Giving a column the same name as another adds them together.</span>}
+            {editError && <span className="text-sm text-red-600">{editError}</span>}
+          </div>
+        )}
+
         <FlaggedItemsTable asOf={viewDate ?? todayISO()} items={flaggedItems} onCycleStatus={handleCycleStatus} onNotesSave={handleNotesSave} readOnly={readOnly} />
 
         {items.length === 0 ? (
@@ -652,22 +742,24 @@ export default function ColdInventoryClient({ initialItems, lastEmail, snapshotD
           </p>
         ) : (
           <div className="space-y-8">
-            <InventorySection asOf={viewDate ?? todayISO()} title="Bell Peppers" items={sections.bellPeppers} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
-            <InventorySection asOf={viewDate ?? todayISO()} title="Broccoli" items={sections.broccoli} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
+            <InventorySection asOf={viewDate ?? todayISO()} title="Bell Peppers" items={sections.bellPeppers} onCycleStatus={handleCycleStatus} readOnly={readOnly} edit={edit} />
+            <InventorySection asOf={viewDate ?? todayISO()} title="Broccoli" items={sections.broccoli} onCycleStatus={handleCycleStatus} readOnly={readOnly} edit={edit} />
             <InventorySection
               asOf={viewDate ?? todayISO()}
               title="Carrots and Celery"
               items={sections.carrotsCelery}
               onCycleStatus={handleCycleStatus}
               readOnly={readOnly}
+              edit={edit}
             />
-            <InventorySection asOf={viewDate ?? todayISO()} title="Lettuce" items={sections.lettuce} onCycleStatus={handleCycleStatus} readOnly={readOnly} />
+            <InventorySection asOf={viewDate ?? todayISO()} title="Lettuce" items={sections.lettuce} onCycleStatus={handleCycleStatus} readOnly={readOnly} edit={edit} />
             <InventorySection
               asOf={viewDate ?? todayISO()}
               title="Everything Else"
               items={sections.everythingElse}
               onCycleStatus={handleCycleStatus}
               readOnly={readOnly}
+              edit={edit}
             />
           </div>
         )}

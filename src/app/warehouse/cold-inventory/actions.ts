@@ -116,3 +116,64 @@ export async function fillColdInventoryAges(): Promise<{ filled: number; reportD
     return { error: e instanceof Error ? e.message : "Could not read that report." };
   }
 }
+
+// ---- Editing today's list by hand ----------------------------------------------------------------------------
+
+type EditResult = { items: ColdInventoryItem[] } | { error: string };
+
+async function editor() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  return { supabase, allowed: await canOpenPage(supabase, user, "/warehouse/cold-inventory") };
+}
+
+async function afterEdit(supabase: Awaited<ReturnType<typeof createClient>>): Promise<EditResult> {
+  await saveColdSnapshot(supabase);
+  revalidateAll();
+  const { data, error } = await supabase.from("cold_inventory_items").select("*").order("manifest_order", { ascending: true }).order("column_order", { ascending: true });
+  return error ? { error: error.message } : { items: (data ?? []) as ColdInventoryItem[] };
+}
+
+export async function setColdQty(id: string, qty: number): Promise<EditResult> {
+  const { supabase, allowed } = await editor();
+  if (!allowed) return { error: "Not allowed." };
+  if (!Number.isFinite(qty) || qty < 0) return { error: "Enter the quantity as a number." };
+  const { error } = await supabase.from("cold_inventory_items").update({ qty }).eq("id", id);
+  return error ? { error: error.message } : afterEdit(supabase);
+}
+
+export async function deleteColdItems(ids: string[]): Promise<EditResult> {
+  const { supabase, allowed } = await editor();
+  if (!allowed) return { error: "Not allowed." };
+  const { error } = await supabase.from("cold_inventory_items").delete().in("id", ids);
+  return error ? { error: error.message } : afterEdit(supabase);
+}
+
+// Renames a column. Where the manifest already has a line under the new name, the two are added together.
+export async function renameColdCommodity(from: string, to: string): Promise<EditResult> {
+  const { supabase, allowed } = await editor();
+  if (!allowed) return { error: "Not allowed." };
+  const name = to.trim().toUpperCase();
+  if (!name || name === from) return afterEdit(supabase);
+  const { data, error } = await supabase.from("cold_inventory_items").select("*").in("commodity", [from, name]);
+  if (error) return { error: error.message };
+  const rows = (data ?? []) as ColdInventoryItem[];
+  const key = (r: ColdInventoryItem) => `${r.manifest}|${r.size}`;
+  const targets = new Map(rows.filter((r) => r.commodity === name).map((r) => [key(r), r]));
+  for (const row of rows.filter((r) => r.commodity === from)) {
+    const target = targets.get(key(row));
+    if (!target) {
+      const { error: e } = await supabase.from("cold_inventory_items").update({ commodity: name }).eq("id", row.id);
+      if (e) return { error: e.message };
+      continue;
+    }
+    target.qty = Number(target.qty) + Number(row.qty);
+    const { error: e } = await supabase.from("cold_inventory_items").update({ qty: target.qty, notes: target.notes ?? row.notes }).eq("id", target.id);
+    if (e) return { error: e.message };
+    const { error: d } = await supabase.from("cold_inventory_items").delete().eq("id", row.id);
+    if (d) return { error: d.message };
+  }
+  return afterEdit(supabase);
+}
