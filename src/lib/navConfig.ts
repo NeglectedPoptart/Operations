@@ -83,6 +83,7 @@ export const NAV: NavCategory[] = [
     label: "Warehouse",
     tab: "warehouse",
     items: [
+      { href: "/warehouse/in-out-list", label: "In/Out List" },
       { href: "/warehouse/am-holdovers", label: "AM Holdovers" },
       { href: "/warehouse/repacks", label: "Repacks", group: "Repacks" },
       { href: "/warehouse/repack-inventory", label: "Repack Inventory", group: "Repacks" },
@@ -135,7 +136,6 @@ export const NAV: NavCategory[] = [
       { href: "/buyers/price-sheets", label: "Price Sheets" },
       { href: "/buyers/vendor-catalog", label: "Vendor Catalog" },
       { href: "/buyers/buyers-list", label: "Buyers List" },
-      { href: "/buyers/local-inbounds", label: "Local Inbounds" },
     ],
   },
   {
@@ -230,7 +230,6 @@ export const NAV: NavCategory[] = [
     label: "Supreme Tab",
     supremeOnly: true,
     items: [
-      { href: "/supreme/inbound-list", label: "Inbound List" },
       { href: "/supreme/weekly-reports", label: "Weekly Reports" },
       { href: "/supreme/upper-management-activity", label: "Upper Mgmt Activity" },
       { href: "/supreme/workflow", label: "Workflow" },

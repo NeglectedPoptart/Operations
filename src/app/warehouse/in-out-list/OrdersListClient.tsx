@@ -73,7 +73,7 @@ const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
-export default function OrdersListClient({ listDate, initialRows, savedDates, otEmails }: { listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
+export default function OrdersListClient({ canSend, listDate, initialRows, savedDates, otEmails }: { canSend: boolean; listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [busy, setBusy] = useState(false);
@@ -128,7 +128,7 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
     setMsg(res.scheduledFor ? `${what} scheduled for ${res.scheduledFor}.` : `${what} sent to ${res.sentTo.join(", ")}.`);
   }
 
-  const go = (d: string) => router.push(`/supreme/inbound-list?tab=orders&date=${d}`);
+  const go = (d: string) => router.push(`/warehouse/in-out-list?tab=orders&date=${d}`);
   const older = savedDates.filter((d) => d < listDate).sort().at(-1);
   const newer = savedDates.filter((d) => d > listDate).sort()[0];
 
@@ -430,7 +430,7 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
               <span className="rounded-full border-2 border-red-600 px-1 text-[10px] font-extrabold">OT</span>
               OT required ({rows.filter((r) => r.ot_required).length})
             </span>
-            {rows.some((r) => r.ot_required) && (
+            {canSend && rows.some((r) => r.ot_required) && (
               <button disabled={otBusy} onClick={() => void openOt()} className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
                 Send OT email
               </button>
@@ -446,7 +446,7 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
               </span>
             ))}
             <span className="text-black/50 dark:text-white/50">{rows.length} orders - click the circles to highlight a line</span>
-            <button
+            {canSend && <button
               onClick={async () => {
                 if (!confirm(`Remove the whole orders list for ${dayLabel(listDate)}?`)) return;
                 const r = await clearOrdersDay(listDate);
@@ -456,7 +456,7 @@ export default function OrdersListClient({ listDate, initialRows, savedDates, ot
               className="ml-auto text-red-600 hover:underline"
             >
               Clear this day
-            </button>
+            </button>}
           </div>
           {renderTable(todayRows)}
           {tomorrowRows.length > 0 && (

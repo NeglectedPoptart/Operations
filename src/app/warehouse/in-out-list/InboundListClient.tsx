@@ -74,7 +74,7 @@ const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
-export default function InboundListClient({ listDate, initialRows, savedDates, otEmails }: { listDate: string; initialRows: InboundListRow[]; savedDates: string[]; otEmails: string }) {
+export default function InboundListClient({ canSend, listDate, initialRows, savedDates, otEmails }: { canSend: boolean; listDate: string; initialRows: InboundListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [busy, setBusy] = useState(false);
@@ -181,7 +181,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     setMsg(group ? `Lines put on truck ${res.truck}.` : "Lines taken off their truck.");
   }
 
-  const go = (d: string) => router.push(`/supreme/inbound-list?date=${d}`);
+  const go = (d: string) => router.push(`/warehouse/in-out-list?date=${d}`);
   const older = savedDates.filter((d) => d < listDate).sort().at(-1);
   const newer = savedDates.filter((d) => d > listDate).sort()[0];
 
@@ -475,7 +475,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
     <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Inbound List</h1>
+          <h1 className="text-2xl font-bold">In/Out List</h1>
           <p className="text-sm text-black/60 dark:text-white/60">The day&apos;s inbound grid (Mexico and local), copied from a screenshot. Click a line to colour it, and add notes.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -648,10 +648,10 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
               <span className="rounded-full border-2 border-red-600 px-1 text-[10px] font-extrabold">OT</span>
               OT required ({rows.filter((r) => r.ot_required).length})
             </span>
-            <button onClick={openEta} className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-700">
+            {canSend && <button onClick={openEta} className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-700">
               Email ETAs
-            </button>
-            {rows.some((r) => r.ot_required) && (
+            </button>}
+            {canSend && rows.some((r) => r.ot_required) && (
               <button disabled={otBusy} onClick={() => void openOt()} className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
                 Send OT email
               </button>
@@ -685,7 +685,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
               </span>
             )}
             <span className="text-black/50 dark:text-white/50">{rows.length} lines - click the circles to highlight a line</span>
-            <button
+            {canSend && <button
               onClick={async () => {
                 if (!confirm(`Remove the whole list for ${dayLabel(listDate)}?`)) return;
                 const r = await clearInboundDay(listDate);
@@ -695,7 +695,7 @@ export default function InboundListClient({ listDate, initialRows, savedDates, o
               className="ml-auto text-red-600 hover:underline"
             >
               Clear this day
-            </button>
+            </button>}
           </div>
           <h2 className="text-lg font-bold">Purchases <span className="text-sm font-normal text-black/50 dark:text-white/50">({purchaseRows.length} - Warehouse 01)</span></h2>
           {renderTable(purchaseRows)}

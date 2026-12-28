@@ -1,5 +1,6 @@
 "use server";
 
+import { canOpenPage } from "@/lib/pageAccess";
 import { revalidatePath } from "next/cache";
 import { personName } from "@/lib/displayName";
 import { DAILY_INBOUND_COLUMNS, readDailyInboundScreenshot } from "@/lib/agents/dailyInboundScreenshot";
@@ -13,6 +14,16 @@ import { createClient } from "@/lib/supabase/server";
 export type InboundMark = "none" | "black" | "yellow" | "green";
 
 const SETUP = "The Inbound List isn't set up yet - run migration 223.";
+
+// Anyone who can open the page (User Roles) can work the list. Sending email and clearing a day use supreme().
+async function staff() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!(await canOpenPage(supabase, user, "/warehouse/in-out-list"))) return { supabase, user: null };
+  return { supabase, user };
+}
 
 async function supreme() {
   const supabase = await createClient();
@@ -34,8 +45,8 @@ const keyOf = (r: { whse?: string | null; type?: string | null; document?: strin
 // Reads the pasted screenshot and makes it the list for that day: the rows replace what was there, but a line that is still on the list
 // keeps its colour and note.
 export async function saveInboundScreenshot(listDate: string, base64: string, mediaType: string): Promise<{ ok: true; rows: number; kept: number; skipped: number } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(listDate)) return { error: "Pick the day this list is for." };
   const read = await readDailyInboundScreenshot(base64, mediaType);
   if ("error" in read) return read;
@@ -68,69 +79,69 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
     const { error } = await supabase.from("daily_inbound_rows").insert(rows.slice(i, i + 200));
     if (error) return { error: error.message };
   }
-  revalidatePath("/supreme/inbound-list");
+  revalidatePath("/warehouse/in-out-list");
   return { ok: true, rows: rows.length, kept, skipped };
 }
 
 export async function setInboundMark(id: string, mark: InboundMark): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   if (!["none", "black", "yellow", "green"].includes(mark)) return { error: "Unknown colour." };
   const { error } = await supabase.from("daily_inbound_rows").update({ mark }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
 export async function setInboundOt(id: string, ot: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_inbound_rows").update({ ot_required: ot }).eq("id", id);
   return error ? { error: /ot_required/.test(error.message) ? "Run migration 224 first (OT required)." : error.message } : { ok: true };
 }
 
 // Moves a line to the "For tomorrow" table at the bottom of the page (or back).
 export async function setInboundTomorrow(id: string, on: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_inbound_rows").update({ for_tomorrow: on }).eq("id", id);
   return error ? { error: /for_tomorrow/.test(error.message) ? "Run migration 227 first (For tomorrow)." : error.message } : { ok: true };
 }
 
 // Moves a line to the Loading direct table, or back to the Warehouse 01 table (overrides the warehouse it prints).
 export async function setInboundDirect(id: string, direct: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_inbound_rows").update({ direct_override: direct }).eq("id", id);
   return error ? { error: /direct_override/.test(error.message) ? "Run migration 228 first (move to Loading direct)." : error.message } : { ok: true };
 }
 
 // Moves a line to the Mexico table, or back to Purchases (overrides the document number it prints).
 export async function setInboundMexico(id: string, mexico: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_inbound_rows").update({ mexico_override: mexico }).eq("id", id);
   return error ? { error: /mexico_override/.test(error.message) ? "Run migration 230 first (Purchases / Mexico split)." : error.message } : { ok: true };
 }
 
 // Marks a line as needed that day (true), not needed that day (false), or clears it (null).
 export async function setInboundNeed(id: string, need: boolean | null): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_inbound_rows").update({ need_today: need }).eq("id", id);
   return error ? { error: /need_today/.test(error.message) ? "Run migration 231 first (Need / No need)." : error.message } : { ok: true };
 }
 
 // Marks a Loading direct line as shipped (it moves to the Shipped list at the bottom), or puts it back.
 export async function setInboundShipped(id: string, shipped: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_inbound_rows").update({ direct_shipped: shipped }).eq("id", id);
   return error ? { error: /direct_shipped/.test(error.message) ? "Run migration 232 first (Loading direct shipped)." : error.message } : { ok: true };
 }
 
 // Puts the chosen lines on one truck (they share a number), or - with group false - takes them off their truck. Billing is per truck.
 export async function setInboundTruck(listDate: string, ids: string[], group: boolean): Promise<{ ok: true; truck: number | null } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   if (ids.length === 0) return { error: "Tick the lines first." };
   let truck: number | null = null;
   if (group) {
@@ -145,18 +156,18 @@ export async function setInboundTruck(listDate: string, ids: string[], group: bo
 }
 
 export async function setInboundNote(id: string, note: string): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_inbound_rows").update({ note: note.trim() || null }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
 export async function deleteInboundRow(id: string): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_inbound_rows").delete().eq("id", id);
   if (error) return { error: error.message };
-  revalidatePath("/supreme/inbound-list");
+  revalidatePath("/warehouse/in-out-list");
   return { ok: true };
 }
 
@@ -165,7 +176,7 @@ export async function clearInboundDay(listDate: string): Promise<{ ok: true } | 
   if (!user) return { error: "Only the Supreme account can use this page." };
   const { error } = await supabase.from("daily_inbound_rows").delete().eq("list_date", listDate);
   if (error) return { error: error.message };
-  revalidatePath("/supreme/inbound-list");
+  revalidatePath("/warehouse/in-out-list");
   return { ok: true };
 }
 
@@ -590,8 +601,8 @@ const orderKey = (r: { wh?: string | null; order_no?: string | null }) => [r.wh,
 
 // Reads the pasted orders screenshot and makes it the list for that day; an order that is still on the list keeps its colour, OT flag and note.
 export async function saveOrdersScreenshot(listDate: string, base64: string, mediaType: string): Promise<{ ok: true; rows: number; kept: number; skipped: number } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(listDate)) return { error: "Pick the day this list is for." };
   const read = await readDailyOrdersScreenshot(base64, mediaType);
   if ("error" in read) return read;
@@ -624,36 +635,36 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
     const { error } = await supabase.from("daily_order_rows").insert(rows.slice(i, i + 200));
     if (error) return { error: error.message };
   }
-  revalidatePath("/supreme/inbound-list");
+  revalidatePath("/warehouse/in-out-list");
   return { ok: true, rows: rows.length, kept, skipped };
 }
 
 export async function setOrderMark(id: string, mark: InboundMark): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   if (!["none", "black", "yellow", "green"].includes(mark)) return { error: "Unknown colour." };
   const { error } = await supabase.from("daily_order_rows").update({ mark }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
 export async function setOrderOt(id: string, ot: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_order_rows").update({ ot_required: ot }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
 export async function setOrderTomorrow(id: string, on: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_order_rows").update({ for_tomorrow: on }).eq("id", id);
   return error ? { error: /for_tomorrow/.test(error.message) ? "Run migration 227 first (For tomorrow)." : error.message } : { ok: true };
 }
 
 // The truck for this order is on site (stamped with the time), or - with on false - not.
 export async function setOrderOnSite(id: string, on: boolean): Promise<{ ok: true; at: string | null } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const at = on ? new Date().toISOString() : null;
   const { error } = await supabase.from("daily_order_rows").update({ on_site: on, on_site_at: at }).eq("id", id);
   return error ? { error: /on_site/.test(error.message) ? "Run migration 229 first (truck on site)." : error.message } : { ok: true, at };
@@ -661,25 +672,25 @@ export async function setOrderOnSite(id: string, on: boolean): Promise<{ ok: tru
 
 // Marks an order as shipped (it moves to the Shipped list at the bottom), or puts it back.
 export async function setOrderShipped(id: string, shipped: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_order_rows").update({ shipped }).eq("id", id);
   return error ? { error: /shipped/.test(error.message) ? "Run migration 233 first (order shipped)." : error.message } : { ok: true };
 }
 
 export async function setOrderNote(id: string, note: string): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_order_rows").update({ note: note.trim() || null }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
 export async function deleteOrderRow(id: string): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await supreme();
-  if (!user) return { error: "Only the Supreme account can use this page." };
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_order_rows").delete().eq("id", id);
   if (error) return { error: error.message };
-  revalidatePath("/supreme/inbound-list");
+  revalidatePath("/warehouse/in-out-list");
   return { ok: true };
 }
 
@@ -688,6 +699,6 @@ export async function clearOrdersDay(listDate: string): Promise<{ ok: true } | {
   if (!user) return { error: "Only the Supreme account can use this page." };
   const { error } = await supabase.from("daily_order_rows").delete().eq("list_date", listDate);
   if (error) return { error: error.message };
-  revalidatePath("/supreme/inbound-list");
+  revalidatePath("/warehouse/in-out-list");
   return { ok: true };
 }
