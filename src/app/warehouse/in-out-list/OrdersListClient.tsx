@@ -55,11 +55,6 @@ const COLUMNS: { key: keyof OrderListRow; label: string; right?: boolean; wrap?:
   { key: "orig_ship", label: "Orig. Ship" },
   { key: "ship_to", label: "Ship To", wrap: true },
   { key: "status", label: "Status" },
-  { key: "truck_load", label: "TruckLoad", right: true },
-  { key: "truck_id", label: "Truck ID" },
-  { key: "eta", label: "ETA" },
-  { key: "door", label: "Door" },
-  { key: "order_type", label: "Order Type" },
   { key: "qty", label: "Qty", right: true },
   { key: "pallets", label: "Pallets*", right: true },
 ];
@@ -313,7 +308,7 @@ export default function OrdersListClient({ canSend, listDate, initialRows, saved
               ))}
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-center gap-1">
-<input defaultValue={r.note ?? ""} onBlur={(e) => void note(r.id, e.target.value)} placeholder="note" className="w-full min-w-[7rem] rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black" />
+<input defaultValue={r.note ?? ""} onBlur={(e) => void note(r.id, e.target.value)} placeholder="note" className="w-full min-w-[20rem] rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black" />
 <button onClick={() => void remove(r.id)} title="Delete this line" aria-label="Delete this line" className="shrink-0 px-1 text-base leading-none text-black/40 hover:text-red-600 dark:text-white/50">×</button>
 </div>
               </td>
