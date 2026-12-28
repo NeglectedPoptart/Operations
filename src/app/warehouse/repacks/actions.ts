@@ -6,7 +6,7 @@ import { personName } from "@/lib/displayName";
 import { graphConfigured, sendEmail } from "@/lib/agents/graph";
 import { sendOrSchedule } from "@/lib/scheduledEmail";
 import { buildRepackEmail, repackEmailSubject } from "@/lib/repackEmail";
-import { REPACK_EMAILS_KEY, repackRequestTotal, sumQty, type RepackMaterial, type RepackRequestStatus, type RepackTag, type RepackTimelineEvent } from "@/lib/repackRequests";
+import { REPACK_EMAILS_KEY, repackRequestTotal, sumQty, pushedToLabel, type RepackMaterial, type RepackRequestStatus, type RepackTag, type RepackTimelineEvent } from "@/lib/repackRequests";
 import { createClient } from "@/lib/supabase/server";
 
 function revalidateAll() {
@@ -410,6 +410,73 @@ export async function cancelRepackRequest(id: string, input: { to: string; reaso
   ];
   const { error: upError } = await supabase.from("repack_requests").update({ status: "cancelled", timeline }).eq("id", id);
   if (upError) return { error: `The cancellation went out, but the request couldn't be marked cancelled: ${upError.message}` };
+  await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
+  revalidateAll();
+  return { ok: true, sentTo: to };
+}
+
+// ---- Push a repack to another day ----------------------------------------------------------------------
+
+export async function pushRepackRequest(id: string, input: { to: string; date: string; time: string; note: string }): Promise<{ ok: true; sentTo: string[] } | { error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Not signed in." };
+  const to = [...new Set(input.to.split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  if (to.length === 0) return { error: "Add the warehouse's email address." };
+  const bad = to.find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  if (bad) return { error: `"${bad}" isn't a valid email address.` };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return { error: "Pick the day the repack is moving to." };
+  if (input.time && !/^\d{2}:\d{2}$/.test(input.time)) return { error: "Enter the time, or leave it blank." };
+  if (!graphConfigured()) return { error: "Email isn't set up on this server." };
+
+  const { data: r, error } = await supabase.from("repack_requests").select("*").eq("id", id).maybeSingle();
+  if (error || !r) return { error: error?.message ?? "That request isn't there any more." };
+  const status = r.status as RepackRequestStatus;
+  if (status === "completed" || status === "cancelled" || r.repack_id) return { error: "This request is already closed." };
+
+  const by = await personName(supabase, user);
+  const when = input.time ? `${input.date}T${input.time}` : input.date;
+  const label = pushedToLabel(when);
+  const note = input.note.trim();
+  const product = (r.product as string) ?? "";
+  const movement = ((r.name as string | null) ?? "").trim() || product;
+  const repackNo = (r.repack_no as string | null) ?? "?";
+  const orderNo = (r.order_no as string | null) ?? null;
+  const text = [
+    "Hi,",
+    "",
+    `Please push this repack to ${label}.`,
+    "",
+    `REF ${repackNo}${orderNo ? ` // Order ${orderNo}` : ""}`,
+    movement,
+    ...(r.total_cases !== null ? [`${Number(r.total_cases)} cases IN`] : []),
+    ...(note ? ["", note] : []),
+    "",
+    "Please reply to confirm.",
+    "",
+    "Thank you,",
+    by,
+    "Harvest Best Inc.",
+  ].join("\n");
+  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#111">${text
+    .split("\n")
+    .map((l) => (l === "" ? "<br>" : `<div>${escHtml(l)}</div>`))
+    .join("")}</div>`;
+  const subject = `Re: ${repackEmailSubject({ movement, repackNo, orderNo })} - PUSHED to ${label}`;
+  try {
+    await sendEmail({ to, cc: user.email && !to.includes(user.email.toLowerCase()) ? [user.email] : undefined, subject, body: text, html });
+  } catch (err) {
+    return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
+  }
+
+  const timeline: RepackTimelineEvent[] = [
+    ...(((r.timeline as RepackTimelineEvent[] | null) ?? []) as RepackTimelineEvent[]),
+    { at: new Date().toISOString(), kind: "pushed", by, pushed_to: when, text: `${by} pushed the repack to ${label} and emailed ${to.join(", ")}${note ? ` - ${note}` : ""}` },
+  ];
+  const { error: upError } = await supabase.from("repack_requests").update({ timeline }).eq("id", id);
+  if (upError) return { error: `The email went out, but the request couldn't be updated: ${upError.message}` };
   await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
   revalidateAll();
   return { ok: true, sentTo: to };

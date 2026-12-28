@@ -31,9 +31,20 @@ export const sumQty = (tags: RepackTag[], which: "qty" | "qty_out"): number | nu
 
 export interface RepackTimelineEvent {
   at: string;
-  kind: "requested" | "priced" | "confirmed" | "cancelled" | "note";
+  kind: "requested" | "priced" | "confirmed" | "cancelled" | "pushed" | "note";
   by: string;
   text: string;
+  // For "pushed": the new day and time, "YYYY-MM-DD" or "YYYY-MM-DDTHH:mm".
+  pushed_to?: string;
+}
+
+// "Tue, Dec 29 at 2:00 PM" for a pushed_to value.
+export function pushedToLabel(value: string): string {
+  const [date, time] = value.split("T");
+  const day = new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+  if (!time) return day;
+  const [h, m] = time.split(":").map(Number);
+  return `${day} at ${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 }
 
 export interface RepackRequest {
