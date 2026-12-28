@@ -307,7 +307,7 @@ export default function OrdersListClient({ canSend, listDate, initialRows, saved
                 </span>
               </td>
               {COLUMNS.map((c) => (
-                <td key={c.key} className={`${c.wrap ? "" : "whitespace-nowrap"} px-1.5 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""} ${r.ot_required ? `font-bold ${OT_EDGE}` : ""}`}>
+                <td key={c.key} className={`${c.wrap ? "" : "whitespace-nowrap"} ${c.key === "name" ? "min-w-[18rem] text-sm font-semibold" : ""} px-1.5 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""} ${r.ot_required ? `font-bold ${OT_EDGE}` : ""}`}>
                   {(r[c.key] as string | null) ?? ""}
                 </td>
               ))}
