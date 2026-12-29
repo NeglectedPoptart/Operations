@@ -22,7 +22,9 @@ export default function InventoryClient({
   inboundLines,
   produce,
   customers,
+  labels,
 }: {
+  labels: string[];
   initialItems: SrItem[];
   initialVendors: SrVendor[];
   initialLots: SrInventoryLot[];
@@ -80,7 +82,7 @@ export default function InventoryClient({
         onChanged={() => router.refresh()}
       />
 
-      {poOpen && <PurchaseOrderModal vendors={initialVendors} produce={produce} items={items} onClose={() => setPoOpen(false)} onCreated={() => router.refresh()} />}
+      {poOpen && <PurchaseOrderModal labels={labels} vendors={initialVendors} produce={produce} items={items} onClose={() => setPoOpen(false)} onCreated={() => router.refresh()} />}
       {orderLines && (
         <SalesOrderModal
           initialLines={orderLines}

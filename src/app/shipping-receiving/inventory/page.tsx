@@ -38,7 +38,7 @@ export default async function InventoryPage() {
     supabase.from("sr_so_lines").select("*"),
   ]);
   // ERP > Inbounds (migration 183) - the grid still loads without it.
-  const [{ data: inbounds }, { data: inboundLines }, { data: catalog }, { data: customers }, { data: lineLots }] = await Promise.all([
+  const [{ data: inbounds }, { data: inboundLines }, { data: catalog }, { data: customers }, { data: lineLots }, { data: labelRows }] = await Promise.all([
     supabase.from("sr_inbounds").select("*"),
     supabase.from("sr_inbound_lines").select("*"),
     // The Produce list (Supreme > Produce): inventory items take their Commodity and Variety from it.
@@ -46,6 +46,8 @@ export default async function InventoryPage() {
     supabase.from("sr_customers").select("*").order("name", { ascending: true }),
     // Lots promised to orders (migration 211) - the grid still loads without it.
     supabase.from("sr_so_line_lots").select("*"),
+    // Database > Produce > Labels.
+    supabase.from("qc_field_options").select("value").eq("field_key", "product_label").order("value", { ascending: true }),
   ]);
 
   const error = itemsError ?? vendorsError ?? lotsError ?? posError ?? poLinesError ?? sosError ?? soLinesError;
@@ -67,6 +69,7 @@ export default async function InventoryPage() {
       produce={(catalog ?? []) as MxCommodity[]}
       customers={(customers ?? []) as SrCustomer[]}
       lineLots={(lineLots ?? []) as SrSoLineLot[]}
+      labels={(labelRows ?? []).map((l) => l.value as string)}
     />
   );
 }
