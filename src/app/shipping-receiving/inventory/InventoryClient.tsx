@@ -6,7 +6,8 @@ import type { MxCommodity, SrCustomer, SrInbound, SrInboundLine, SrInventoryLot,
 import { updateItem } from "./actions";
 import InventoryGrid from "./InventoryGrid";
 import PurchaseOrderModal from "./PurchaseOrderModal";
-import SalesOrderModal, { type OrderDraftLine } from "./SalesOrderModal";
+import SalesOrderModal, { type OrderData, type OrderDraftLine, itemDescription } from "./SalesOrderModal";
+import type { OrderCharge } from "@/lib/orderCharges";
 
 
 export default function InventoryClient({
@@ -23,7 +24,11 @@ export default function InventoryClient({
   produce,
   customers,
   labels,
+  orderData,
+  soCharges,
 }: {
+  orderData: OrderData;
+  soCharges: (OrderCharge & { so_id: string })[];
   labels: string[];
   initialItems: SrItem[];
   initialVendors: SrVendor[];
@@ -46,10 +51,48 @@ export default function InventoryClient({
   // null = closed; otherwise the lines the new order starts with (empty for "Enter Sales Order").
   const [orderLines, setOrderLines] = useState<OrderDraftLine[] | null>(null);
 
+  // A saved order opened from the Order column.
+  const [editOrderId, setEditOrderId] = useState<string | null>(null);
+  const found = salesOrders.find((s) => s.id === editOrderId);
+  // An order entered before documents existed is matched to Database > Customers by name.
+  const oldName = customers.find((c) => c.id === found?.customer_id)?.name.trim().toLowerCase();
+  const editOrder = found && { ...found, db_customer_id: found.db_customer_id ?? orderData.customers.find((c) => c.name.trim().toLowerCase() === oldName)?.id ?? null };
+
   function handleItemSave(id: string, patch: Partial<SrItem>) {
     setEdits((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
     updateItem(id, patch).catch(() => {});
   }
+
+  const picker = (onPick: (lines: OrderDraftLine[]) => void, close: () => void) => (
+    <div className="fixed inset-0 z-[55] flex items-start justify-center overflow-y-auto bg-black/60 p-4 pt-8">
+      <div className="w-full max-w-[1400px] space-y-2 rounded-xl bg-white p-4 text-black shadow-2xl dark:bg-[#1f252d] dark:text-white">
+        <div className="flex items-baseline gap-3">
+          <h3 className="text-base font-bold">Add items</h3>
+          <span className="text-xs opacity-60">Type cases and price, then Add to order.</span>
+          <button onClick={close} className="ml-auto text-sm">
+            Close
+          </button>
+        </div>
+            <InventoryGrid
+              lots={initialLots}
+              items={items}
+              purchaseOrders={purchaseOrders}
+              poLines={poLines}
+              salesOrders={salesOrders}
+              soLines={soLines}
+              lineLots={lineLots}
+              inbounds={inbounds}
+              inboundLines={inboundLines}
+              onItemSave={handleItemSave}
+              onCreateOrder={onPick}
+              addLabel="Add to order"
+              vendors={initialVendors}
+              customers={customers}
+              onChanged={() => router.refresh()}
+            />
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -77,6 +120,7 @@ export default function InventoryClient({
         inboundLines={inboundLines}
         onItemSave={handleItemSave}
         onCreateOrder={setOrderLines}
+        onOpenOrder={setEditOrderId}
         vendors={initialVendors}
         customers={customers}
         onChanged={() => router.refresh()}
@@ -84,13 +128,26 @@ export default function InventoryClient({
 
       {poOpen && <PurchaseOrderModal labels={labels} vendors={initialVendors} produce={produce} items={items} onClose={() => setPoOpen(false)} onCreated={() => router.refresh()} />}
       {orderLines && (
+        <SalesOrderModal initialLines={orderLines} items={items} data={orderData} orderNumbers={salesOrders.map((s) => s.order_number)} renderPicker={picker} onClose={() => setOrderLines(null)} onSaved={() => router.refresh()} />
+      )}
+      {editOrder && (
         <SalesOrderModal
-          initialLines={orderLines}
+          key={editOrder.id}
+          order={editOrder}
+          savedCharges={soCharges.filter((c) => c.so_id === editOrder.id)}
+          initialLines={soLines
+            .filter((l) => l.so_id === editOrder.id)
+            .sort((a, b) => a.position - b.position)
+            .map((l) => {
+              const item = items.find((i) => i.id === l.item_id);
+              return { id: l.id, itemId: l.item_id ?? "", description: item ? itemDescription(item) : "Item", price: l.unit_price != null ? String(l.unit_price) : "", qty: l.qty_ordered != null ? String(l.qty_ordered) : "", lots: [], shipped: Number(l.qty_shipped ?? 0) };
+            })}
           items={items}
-          customers={customers}
+          data={orderData}
           orderNumbers={salesOrders.map((s) => s.order_number)}
-          onClose={() => setOrderLines(null)}
-          onCreated={() => router.refresh()}
+          renderPicker={picker}
+          onClose={() => setEditOrderId(null)}
+          onSaved={() => router.refresh()}
         />
       )}
     </div>

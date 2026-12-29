@@ -27,7 +27,7 @@ export async function listCustomerOptions(): Promise<CustomerOption[]> {
   return ((data ?? []) as CustomerOption[]).map((c) => ({ ...c, hbw_customers: c.hbw_customers ?? [] }));
 }
 
-export type CustomerPatch = Partial<Pick<Customer, "name" | "to_emails" | "cc_emails" | "contact_name" | "phone" | "email" | "terms" | "notes" | "is_hbw" | "hbw_customers" | "hbw_customer_emails" | "active">>;
+export type CustomerPatch = Partial<Pick<Customer, "name" | "to_emails" | "cc_emails" | "contact_name" | "phone" | "email" | "terms" | "notes" | "is_hbw" | "hbw_customers" | "hbw_customer_emails" | "active" | "bill_address" | "ship_address" | "buyer">>;
 
 const clean = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
 
@@ -50,7 +50,7 @@ export async function updateCustomer(id: string, patch: CustomerPatch): Promise<
   if (readError || !current) return { error: readError?.message ?? "Customer not found." };
 
   const update: Record<string, unknown> = {};
-  for (const k of ["to_emails", "cc_emails", "contact_name", "phone", "email", "terms", "notes"] as const) if (k in patch) update[k] = clean(patch[k]);
+  for (const k of ["to_emails", "cc_emails", "contact_name", "phone", "email", "terms", "notes", "bill_address", "ship_address", "buyer"] as const) if (k in patch) update[k] = clean(patch[k]);
   if ("is_hbw" in patch) update.is_hbw = !!patch.is_hbw;
   if (patch.hbw_customer_emails) {
     const out: Record<string, { to: string; cc: string }> = {};

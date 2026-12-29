@@ -1,5 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
+import type { ChargeType, OrderCharge, Warehouse, WarehousePrice } from "@/lib/orderCharges";
 import type {
+  Customer,
   MxCommodity,
   SrInbound,
   SrInboundLine,
@@ -50,6 +52,16 @@ export default async function InventoryPage() {
     supabase.from("qc_field_options").select("value").eq("field_key", "product_label").order("value", { ascending: true }),
   ]);
 
+  // Orders: customers, charges and warehouses (migration 240). The grid still loads without them.
+  const [custRes, typesRes, houseRes, priceRes, brokerRes, chargeRes] = await Promise.all([
+    supabase.from("customers").select("*").eq("active", true).order("name", { ascending: true }),
+    supabase.from("charge_types").select("*").order("name", { ascending: true }),
+    supabase.from("warehouses").select("*").order("name", { ascending: true }),
+    supabase.from("warehouse_charge_prices").select("*"),
+    supabase.from("brokers").select("name").order("name", { ascending: true }),
+    supabase.from("sr_so_charges").select("*").order("position", { ascending: true }),
+  ]);
+
   const error = itemsError ?? vendorsError ?? lotsError ?? posError ?? poLinesError ?? sosError ?? soLinesError;
   if (error) {
     return <p className="text-red-600">Failed to load Inventory: {error.message}</p>;
@@ -67,6 +79,14 @@ export default async function InventoryPage() {
       inbounds={(inbounds ?? []) as SrInbound[]}
       inboundLines={(inboundLines ?? []) as SrInboundLine[]}
       produce={(catalog ?? []) as MxCommodity[]}
+      orderData={{
+        customers: (custRes.data ?? []) as Customer[],
+        chargeTypes: (typesRes.data ?? []) as ChargeType[],
+        warehouses: (houseRes.data ?? []) as Warehouse[],
+        warehousePrices: (priceRes.data ?? []) as WarehousePrice[],
+        vendorNames: [...new Set([...(brokerRes.data ?? []), ...(vendors ?? [])].map((v) => v.name as string))].sort((a, b) => a.localeCompare(b)),
+      }}
+      soCharges={(chargeRes.data ?? []) as (OrderCharge & { so_id: string })[]}
       customers={(customers ?? []) as SrCustomer[]}
       lineLots={(lineLots ?? []) as SrSoLineLot[]}
       labels={(labelRows ?? []).map((l) => l.value as string)}

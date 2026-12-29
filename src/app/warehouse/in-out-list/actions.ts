@@ -13,15 +13,21 @@ import { createClient } from "@/lib/supabase/server";
 
 export type InboundMark = "none" | "black" | "yellow" | "green";
 
+// The same lists serve ERP > Inbounds/Outbounds ("erp"), which keeps its own rows and marks.
+export type Book = "erp" | undefined;
+const inboundTable = (book: Book) => (book === "erp" ? "erp_inbound_rows" : "daily_inbound_rows");
+const orderTable = (book: Book) => (book === "erp" ? "erp_order_rows" : "daily_order_rows");
+const logTab = (tab: "inbounds" | "orders", book: Book): OtTab => (book === "erp" ? `erp_${tab}` : tab);
+
 const SETUP = "The Inbound List isn't set up yet - run migration 223.";
 
 // Anyone who can open the page (User Roles) can work the list. Sending email and clearing a day use supreme().
-async function staff() {
+async function staff(book?: Book) {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!(await canOpenPage(supabase, user, "/warehouse/in-out-list"))) return { supabase, user: null };
+  if (!(await canOpenPage(supabase, user, book === "erp" ? "/shipping-receiving/in-out-list" : "/warehouse/in-out-list"))) return { supabase, user: null };
   return { supabase, user };
 }
 
@@ -87,89 +93,89 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
   return { ok: true, rows: rows.length, kept, skipped };
 }
 
-export async function setInboundMark(id: string, mark: InboundMark): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setInboundMark(id: string, mark: InboundMark, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
   if (!["none", "black", "yellow", "green"].includes(mark)) return { error: "Unknown colour." };
-  const { error } = await supabase.from("daily_inbound_rows").update({ mark }).eq("id", id);
+  const { error } = await supabase.from(inboundTable(book)).update({ mark }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
-export async function setInboundOt(id: string, ot: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setInboundOt(id: string, ot: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_inbound_rows").update({ ot_required: ot }).eq("id", id);
+  const { error } = await supabase.from(inboundTable(book)).update({ ot_required: ot }).eq("id", id);
   return error ? { error: /ot_required/.test(error.message) ? "Run migration 224 first (OT required)." : error.message } : { ok: true };
 }
 
 // Moves a line to the "For tomorrow" table at the bottom of the page (or back).
-export async function setInboundTomorrow(id: string, on: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setInboundTomorrow(id: string, on: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_inbound_rows").update({ for_tomorrow: on }).eq("id", id);
+  const { error } = await supabase.from(inboundTable(book)).update({ for_tomorrow: on }).eq("id", id);
   return error ? { error: /for_tomorrow/.test(error.message) ? "Run migration 227 first (For tomorrow)." : error.message } : { ok: true };
 }
 
 // Moves a line to the Loading direct table, or back to the Warehouse 01 table (overrides the warehouse it prints).
-export async function setInboundDirect(id: string, direct: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setInboundDirect(id: string, direct: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_inbound_rows").update({ direct_override: direct }).eq("id", id);
+  const { error } = await supabase.from(inboundTable(book)).update({ direct_override: direct }).eq("id", id);
   return error ? { error: /direct_override/.test(error.message) ? "Run migration 228 first (move to Loading direct)." : error.message } : { ok: true };
 }
 
 // Moves a line to the Mexico table, or back to Purchases (overrides the document number it prints).
-export async function setInboundMexico(id: string, mexico: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setInboundMexico(id: string, mexico: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_inbound_rows").update({ mexico_override: mexico }).eq("id", id);
+  const { error } = await supabase.from(inboundTable(book)).update({ mexico_override: mexico }).eq("id", id);
   return error ? { error: /mexico_override/.test(error.message) ? "Run migration 230 first (Purchases / Mexico split)." : error.message } : { ok: true };
 }
 
 // Marks a line as needed that day (true), not needed that day (false), or clears it (null).
-export async function setInboundNeed(id: string, need: boolean | null): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setInboundNeed(id: string, need: boolean | null, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_inbound_rows").update({ need_today: need }).eq("id", id);
+  const { error } = await supabase.from(inboundTable(book)).update({ need_today: need }).eq("id", id);
   return error ? { error: /need_today/.test(error.message) ? "Run migration 231 first (Need / No need)." : error.message } : { ok: true };
 }
 
 // Marks a Loading direct line as shipped (it moves to the Shipped list at the bottom), or puts it back.
-export async function setInboundShipped(id: string, shipped: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setInboundShipped(id: string, shipped: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_inbound_rows").update({ direct_shipped: shipped }).eq("id", id);
+  const { error } = await supabase.from(inboundTable(book)).update({ direct_shipped: shipped }).eq("id", id);
   return error ? { error: /direct_shipped/.test(error.message) ? "Run migration 232 first (Loading direct shipped)." : error.message } : { ok: true };
 }
 
 // Puts the chosen lines on one truck (they share a number), or - with group false - takes them off their truck. Billing is per truck.
-export async function setInboundTruck(listDate: string, ids: string[], group: boolean): Promise<{ ok: true; truck: number | null } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setInboundTruck(listDate: string, ids: string[], group: boolean, book?: Book): Promise<{ ok: true; truck: number | null } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
   if (ids.length === 0) return { error: "Tick the lines first." };
   let truck: number | null = null;
   if (group) {
     if (ids.length < 2) return { error: "Tick at least two lines that came on the same truck." };
-    const { data, error: maxError } = await supabase.from("daily_inbound_rows").select("truck_group").eq("list_date", listDate).not("truck_group", "is", null).order("truck_group", { ascending: false }).limit(1);
+    const { data, error: maxError } = await supabase.from(inboundTable(book)).select("truck_group").eq("list_date", listDate).not("truck_group", "is", null).order("truck_group", { ascending: false }).limit(1);
     if (maxError) return { error: /truck_group/.test(maxError.message) ? "Run migration 225 first (same-truck lines)." : maxError.message };
     truck = ((data?.[0] as { truck_group?: number } | undefined)?.truck_group ?? 0) + 1;
   }
-  const { error } = await supabase.from("daily_inbound_rows").update({ truck_group: truck }).in("id", ids);
+  const { error } = await supabase.from(inboundTable(book)).update({ truck_group: truck }).in("id", ids);
   if (error) return { error: /truck_group/.test(error.message) ? "Run migration 225 first (same-truck lines)." : error.message };
   return { ok: true, truck };
 }
 
-export async function setInboundNote(id: string, note: string): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setInboundNote(id: string, note: string, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_inbound_rows").update({ note: note.trim() || null }).eq("id", id);
+  const { error } = await supabase.from(inboundTable(book)).update({ note: note.trim() || null }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
-export async function deleteInboundRow(id: string): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function deleteInboundRow(id: string, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_inbound_rows").delete().eq("id", id);
+  const { error } = book === "erp" ? await supabase.from(inboundTable(book)).update({ hidden: true }).eq("id", id) : await supabase.from(inboundTable(book)).delete().eq("id", id);
   if (error) return { error: error.message };
   revalidatePath("/warehouse/in-out-list");
   return { ok: true };
@@ -301,7 +307,7 @@ interface OtTable {
   bold: number;
 }
 type OtBatchItems = { sunday: boolean; date: string; items: OtItem[] };
-type OtTab = "inbounds" | "orders";
+type OtTab = "inbounds" | "orders" | "erp_inbounds" | "erp_orders";
 
 const otLogKey = (tab: OtTab, listDate: string) => `ot_sent:${tab}:${listDate}`;
 
@@ -451,35 +457,35 @@ const inboundOtItems = (rows: OtRow[]): OtItem[] =>
   }));
 const INBOUND_OT_TABLE: OtTable = { headers: ["Document(s)", "Truck / Ref", "Name", "From", "Qty", "Pallets", "Status", "Note"], right: [4, 5], bold: 0 };
 
-async function inboundOtBatches(supabase: Awaited<ReturnType<typeof createClient>>, listDate: string): Promise<{ batches: OtBatchItems[]; error?: string }> {
-  const { data, error } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
+async function inboundOtBatches(supabase: Awaited<ReturnType<typeof createClient>>, listDate: string, book?: Book): Promise<{ batches: OtBatchItems[]; error?: string }> {
+  const { data, error } = await supabase.from(inboundTable(book)).select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
   if (error) return { batches: [], error: error.message };
-  return { batches: otBatches(listDate, (data ?? []) as OtRow[]).map((b) => ({ sunday: b.sunday, date: b.date, items: inboundOtItems(b.rows) })) };
+  return { batches: otBatches(listDate, ((data ?? []) as (OtRow & { hidden?: boolean })[]).filter((r) => !r.hidden)).map((b) => ({ sunday: b.sunday, date: b.date, items: inboundOtItems(b.rows) })) };
 }
 
 // What OT emails already went out for the day (shown at the top of the page, not only in the OT window).
-export async function otSentLog(tab: "inbounds" | "orders", listDate: string): Promise<OtSentEntry[]> {
+export async function otSentLog(tab: "inbounds" | "orders", listDate: string, book?: Book): Promise<OtSentEntry[]> {
   const { supabase, user } = await supreme();
   if (!user) return [];
-  return readOtLog(supabase, tab, listDate);
+  return readOtLog(supabase, logTab(tab, book), listDate);
 }
 
-export async function otEmailPreview(listDate: string): Promise<{ batches: OtBatchPreview[]; history: OtSentEntry[] }> {
+export async function otEmailPreview(listDate: string, book?: Book): Promise<{ batches: OtBatchPreview[]; history: OtSentEntry[] }> {
   const { supabase, user } = await supreme();
   if (!user) return { batches: [], history: [] };
-  const { batches } = await inboundOtBatches(supabase, listDate);
-  return otPreview(await readOtLog(supabase, "inbounds", listDate), listDate, batches);
+  const { batches } = await inboundOtBatches(supabase, listDate, book);
+  return otPreview(await readOtLog(supabase, logTab("inbounds", book), listDate), listDate, batches);
 }
 
 // Emails the OT-required lines of the day to the same people the repack requests go to - now, or at the time chosen.
 // A second send for the same day goes out as a REVISED OT (the new lines, then the full list).
-export async function sendOtEmail(listDate: string, input: { to: string; message: string; sendAt?: string }): Promise<{ ok: true; sentTo: string[]; emails: number; revised: boolean; scheduledFor?: string } | { error: string }> {
+export async function sendOtEmail(listDate: string, input: { to: string; message: string; sendAt?: string }, book?: Book): Promise<{ ok: true; sentTo: string[]; emails: number; revised: boolean; scheduledFor?: string } | { error: string }> {
   const { supabase, user } = await supreme();
   if (!user) return { error: "Only the Supreme account can use this page." };
-  const { batches, error } = await inboundOtBatches(supabase, listDate);
+  const { batches, error } = await inboundOtBatches(supabase, listDate, book);
   if (error) return { error };
   return sendOtBatches({
-    tab: "inbounds",
+    tab: logTab("inbounds", book),
     listDate,
     input,
     batches,
@@ -496,7 +502,7 @@ export async function sendOtEmail(listDate: string, input: { to: string; message
 // ---- ETA email to the warehouse ------------------------------------------------------------------------
 
 // Emails the chosen lines (just the document and the note) to the warehouse's contacts - now, or at the time chosen.
-export async function sendEtaEmail(listDate: string, input: { ids: string[]; to: string; message: string; sendAt?: string }): Promise<{ ok: true; sentTo: string[]; count: number; scheduledFor?: string } | { error: string }> {
+export async function sendEtaEmail(listDate: string, input: { ids: string[]; to: string; message: string; sendAt?: string }, book?: Book): Promise<{ ok: true; sentTo: string[]; count: number; scheduledFor?: string } | { error: string }> {
   const { supabase, user } = await supreme();
   if (!user) return { error: "Only the Supreme account can use this page." };
   const to = [...new Set(input.to.split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
@@ -506,7 +512,7 @@ export async function sendEtaEmail(listDate: string, input: { ids: string[]; to:
   if (input.ids.length === 0) return { error: "Tick at least one line to send." };
   if (!graphConfigured()) return { error: "Email isn't set up on this server." };
 
-  const { data, error } = await supabase.from("daily_inbound_rows").select("id, document, note, position").eq("list_date", listDate).in("id", input.ids).order("position", { ascending: true });
+  const { data, error } = await supabase.from(inboundTable(book)).select("id, document, note, position").eq("list_date", listDate).in("id", input.ids).order("position", { ascending: true });
   if (error) return { error: error.message };
   const lines = ((data ?? []) as { document: string | null; note: string | null }[]).map((r) => ({ doc: (r.document ?? "").trim(), note: (r.note ?? "").trim() })).filter((l) => l.doc);
   if (lines.length === 0) return { error: "None of the ticked lines has a document number." };
@@ -572,28 +578,28 @@ const orderOtItems = (rows: OtOrder[]): OtItem[] =>
   }));
 const ORDER_OT_TABLE: OtTable = { headers: ["Order", "PO", "Customer / Name", "Ship To", "Truck ID", "ETA", "Door", "Qty", "Pallets", "Status", "Note"], right: [7, 8], bold: 0 };
 
-async function ordersOtBatches(supabase: Awaited<ReturnType<typeof createClient>>, listDate: string): Promise<{ batches: OtBatchItems[]; error?: string }> {
-  const { data, error } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
+async function ordersOtBatches(supabase: Awaited<ReturnType<typeof createClient>>, listDate: string, book?: Book): Promise<{ batches: OtBatchItems[]; error?: string }> {
+  const { data, error } = await supabase.from(orderTable(book)).select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
   if (error) return { batches: [], error: error.message };
-  return { batches: otBatches(listDate, (data ?? []) as OtOrder[]).map((b) => ({ sunday: b.sunday, date: b.date, items: orderOtItems(b.rows) })) };
+  return { batches: otBatches(listDate, ((data ?? []) as (OtOrder & { hidden?: boolean })[]).filter((r) => !r.hidden)).map((b) => ({ sunday: b.sunday, date: b.date, items: orderOtItems(b.rows) })) };
 }
 
-export async function ordersOtEmailPreview(listDate: string): Promise<{ batches: OtBatchPreview[]; history: OtSentEntry[] }> {
+export async function ordersOtEmailPreview(listDate: string, book?: Book): Promise<{ batches: OtBatchPreview[]; history: OtSentEntry[] }> {
   const { supabase, user } = await supreme();
   if (!user) return { batches: [], history: [] };
-  const { batches } = await ordersOtBatches(supabase, listDate);
-  return otPreview(await readOtLog(supabase, "orders", listDate), listDate, batches);
+  const { batches } = await ordersOtBatches(supabase, listDate, book);
+  return otPreview(await readOtLog(supabase, logTab("orders", book), listDate), listDate, batches);
 }
 
 // Emails the OT-required orders of the day to the same people the repack requests go to - now, or at the time chosen.
 // A second send for the same day goes out as a REVISED OT (the new orders, then the full list).
-export async function sendOrdersOtEmail(listDate: string, input: { to: string; message: string; sendAt?: string }): Promise<{ ok: true; sentTo: string[]; emails: number; revised: boolean; scheduledFor?: string } | { error: string }> {
+export async function sendOrdersOtEmail(listDate: string, input: { to: string; message: string; sendAt?: string }, book?: Book): Promise<{ ok: true; sentTo: string[]; emails: number; revised: boolean; scheduledFor?: string } | { error: string }> {
   const { supabase, user } = await supreme();
   if (!user) return { error: "Only the Supreme account can use this page." };
-  const { batches, error } = await ordersOtBatches(supabase, listDate);
+  const { batches, error } = await ordersOtBatches(supabase, listDate, book);
   if (error) return { error };
   return sendOtBatches({
-    tab: "orders",
+    tab: logTab("orders", book),
     listDate,
     input,
     batches,
@@ -657,72 +663,72 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
   return { ok: true, rows: rows.length, kept, skipped };
 }
 
-export async function setOrderMark(id: string, mark: InboundMark): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setOrderMark(id: string, mark: InboundMark, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
   if (!["none", "black", "yellow", "green"].includes(mark)) return { error: "Unknown colour." };
-  const { error } = await supabase.from("daily_order_rows").update({ mark }).eq("id", id);
+  const { error } = await supabase.from(orderTable(book)).update({ mark }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
-export async function setOrderOt(id: string, ot: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setOrderOt(id: string, ot: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_order_rows").update({ ot_required: ot }).eq("id", id);
+  const { error } = await supabase.from(orderTable(book)).update({ ot_required: ot }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
-export async function setOrderTomorrow(id: string, on: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setOrderTomorrow(id: string, on: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_order_rows").update({ for_tomorrow: on }).eq("id", id);
+  const { error } = await supabase.from(orderTable(book)).update({ for_tomorrow: on }).eq("id", id);
   return error ? { error: /for_tomorrow/.test(error.message) ? "Run migration 227 first (For tomorrow)." : error.message } : { ok: true };
 }
 
 // Puts the chosen orders on one truck (they share a number), or - with group false - takes them off their truck.
-export async function setOrderTruck(listDate: string, ids: string[], group: boolean): Promise<{ ok: true; truck: number | null } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setOrderTruck(listDate: string, ids: string[], group: boolean, book?: Book): Promise<{ ok: true; truck: number | null } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
   if (ids.length === 0 || (group && ids.length < 2)) return { error: "Tick at least two orders that ship on the same truck." };
   let truck: number | null = null;
   if (group) {
-    const { data, error: maxError } = await supabase.from("daily_order_rows").select("truck_group").eq("list_date", listDate).not("truck_group", "is", null).order("truck_group", { ascending: false }).limit(1);
+    const { data, error: maxError } = await supabase.from(orderTable(book)).select("truck_group").eq("list_date", listDate).not("truck_group", "is", null).order("truck_group", { ascending: false }).limit(1);
     if (maxError) return { error: /truck_group/.test(maxError.message) ? "Run migration 238 first (same-truck orders)." : maxError.message };
     truck = ((data?.[0] as { truck_group?: number } | undefined)?.truck_group ?? 0) + 1;
   }
-  const { error } = await supabase.from("daily_order_rows").update({ truck_group: truck }).in("id", ids);
+  const { error } = await supabase.from(orderTable(book)).update({ truck_group: truck }).in("id", ids);
   if (error) return { error: /truck_group/.test(error.message) ? "Run migration 238 first (same-truck orders)." : error.message };
   return { ok: true, truck };
 }
 
 // The truck for this order is on site (stamped with the time), or - with on false - not.
-export async function setOrderOnSite(id: string, on: boolean): Promise<{ ok: true; at: string | null } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setOrderOnSite(id: string, on: boolean, book?: Book): Promise<{ ok: true; at: string | null } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
   const at = on ? new Date().toISOString() : null;
-  const { error } = await supabase.from("daily_order_rows").update({ on_site: on, on_site_at: at }).eq("id", id);
+  const { error } = await supabase.from(orderTable(book)).update({ on_site: on, on_site_at: at }).eq("id", id);
   return error ? { error: /on_site/.test(error.message) ? "Run migration 229 first (truck on site)." : error.message } : { ok: true, at };
 }
 
 // Marks an order as shipped (it moves to the Shipped list at the bottom), or puts it back.
-export async function setOrderShipped(id: string, shipped: boolean): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setOrderShipped(id: string, shipped: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_order_rows").update({ shipped }).eq("id", id);
+  const { error } = await supabase.from(orderTable(book)).update({ shipped }).eq("id", id);
   return error ? { error: /shipped/.test(error.message) ? "Run migration 233 first (order shipped)." : error.message } : { ok: true };
 }
 
-export async function setOrderNote(id: string, note: string): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function setOrderNote(id: string, note: string, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_order_rows").update({ note: note.trim() || null }).eq("id", id);
+  const { error } = await supabase.from(orderTable(book)).update({ note: note.trim() || null }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
-export async function deleteOrderRow(id: string): Promise<{ ok: true } | { error: string }> {
-  const { supabase, user } = await staff();
+export async function deleteOrderRow(id: string, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from("daily_order_rows").delete().eq("id", id);
+  const { error } = book === "erp" ? await supabase.from(orderTable(book)).update({ hidden: true }).eq("id", id) : await supabase.from(orderTable(book)).delete().eq("id", id);
   if (error) return { error: error.message };
   revalidatePath("/warehouse/in-out-list");
   return { ok: true };

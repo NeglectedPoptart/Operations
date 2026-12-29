@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { todayISO } from "@/lib/dates";
+import { personName } from "@/lib/displayName";
+import type { BagPlan, OrderCharge, OrderNote } from "@/lib/orderCharges";
 import type { SrItem } from "@/lib/types";
 
 function revalidateAll() {
@@ -127,58 +129,151 @@ export async function savePurchaseOrder(input: {
   return { ok: true };
 }
 
-// Editing a sales order from the Inventory grid -------------------------------------
+// Entering and editing a sales order -------------------------------------
 
-export async function saveSalesOrder(input: {
-  id: string;
+export interface SalesOrderInput {
+  id: string | null;
   orderNumber: string;
-  customerId: string | null;
+  customerName: string; // from Database > Customers
   customerPo: string;
   shipDate: string | null;
-  notes: string;
-  lines: { id: string | null; itemId: string; qty: number; price: number | null }[];
-  removed: string[];
-}): Promise<{ ok: true } | { error: string }> {
+  warehouseId: string | null;
+  shipTo: string;
+  buyer: string;
+  payTerms: string;
+  delivered: boolean;
+  deliveryType: "appt" | "fcfs" | null;
+  deliveryDate: string | null;
+  deliveryTime: string;
+  freightVendor: string;
+  freightCost: number | null;
+  temp: "gps" | "nongps" | null;
+  bags: BagPlan | null;
+  notes: OrderNote[];
+  charges: OrderCharge[];
+  removed: string[]; // saved line ids taken off the order
+  // A new line with lots takes exactly those; otherwise the oldest lots fill it.
+  lines: { id: string | null; itemId: string; price: number | null; qty: number; lots: { lotId: string; qty: number }[] }[];
+}
+
+export async function saveOrder(input: SalesOrderInput): Promise<{ ok: true; id: string } | { error: string }> {
   const supabase = await createClient();
-  const { data: current, error: readError } = await supabase.from("sr_so_lines").select("id, position, item_id, qty_ordered, qty_shipped").eq("so_id", input.id);
+  const orderNumber = input.orderNumber.trim();
+  const SETUP = "Run migration 240 first (charges, notes and documents on orders).";
+
+  const { data: customer } = await supabase.from("customers").select("id, name, terms").eq("name", input.customerName).maybeSingle();
+  if (!customer) return { error: "Pick the customer from the list." };
+  // The rest of ERP knows customers through its own table: keep a matching row there.
+  const { data: known } = await supabase.from("sr_customers").select("id").ilike("name", customer.name.replace(/[%_\\]/g, "\\$&")).limit(1);
+  let customerId = known?.[0]?.id as string | undefined;
+  if (!customerId) {
+    const { data, error } = await supabase.from("sr_customers").insert({ name: customer.name, terms: customer.terms }).select("id").single();
+    if (error) return { error: error.message };
+    customerId = data.id as string;
+  }
+
+  const { data: current, error: readError } = input.id ? await supabase.from("sr_so_lines").select("id, item_id, qty_ordered, qty_shipped").eq("so_id", input.id) : { data: [], error: null };
   if (readError) return { error: readError.message };
   const before = new Map((current ?? []).map((l) => [l.id as string, l]));
   if (input.lines.some((l) => l.id && l.qty < Number(before.get(l.id)?.qty_shipped ?? 0))) return { error: "A line can't go below what already shipped." };
   if (input.removed.some((id) => Number(before.get(id)?.qty_shipped ?? 0) > 0)) return { error: "A line with product shipped can't be removed." };
 
-  const { error: soError } = await supabase
-    .from("sr_sales_orders")
-    .update({ order_number: input.orderNumber.trim(), customer_id: input.customerId, customer_po: input.customerPo.trim() || null, ship_date: input.shipDate, notes: input.notes.trim() || null })
-    .eq("id", input.id);
-  if (soError) return { error: /duplicate|unique/i.test(soError.message) ? `Order "${input.orderNumber.trim()}" already exists.` : soError.message };
+  // Picked lots are checked before anything is saved.
+  const picked = input.lines.flatMap((l) => (l.id ? [] : l.lots));
+  if (picked.length > 0) {
+    const ids = picked.map((l) => l.lotId);
+    const [{ data: lots }, { data: alloc }, { data: open }] = await Promise.all([
+      supabase.from("sr_inventory_lots").select("id, qty_on_hand").in("id", ids),
+      supabase.from("sr_so_line_lots").select("lot_id, qty, sr_so_lines(so_id)").in("lot_id", ids),
+      supabase.from("sr_sales_orders").select("id").eq("status", "open"),
+    ]);
+    const openIds = new Set((open ?? []).map((o) => o.id as string));
+    const free = new Map((lots ?? []).map((l) => [l.id as string, Number(l.qty_on_hand ?? 0)]));
+    for (const a of (alloc ?? []) as unknown as { lot_id: string; qty: number; sr_so_lines: { so_id: string } | null }[])
+      if (a.sr_so_lines && openIds.has(a.sr_so_lines.so_id)) free.set(a.lot_id, (free.get(a.lot_id) ?? 0) - Number(a.qty));
+    for (const l of picked) {
+      if (l.qty > (free.get(l.lotId) ?? 0)) return { error: "One of the lots doesn't have that many cases left - lower its quantity." };
+      free.set(l.lotId, (free.get(l.lotId) ?? 0) - l.qty);
+    }
+  }
+
+  const header = {
+    order_number: orderNumber,
+    customer_id: customerId,
+    db_customer_id: customer.id as string,
+    customer_po: input.customerPo.trim() || null,
+    ship_date: input.shipDate,
+    warehouse_id: input.warehouseId,
+    ship_to: input.shipTo.trim() || null,
+    buyer: input.buyer.trim() || null,
+    pay_terms: input.payTerms.trim() || null,
+    sales_terms: input.delivered ? "delivered" : "fob",
+    delivery_type: input.deliveryType,
+    delivery_date: input.deliveryDate,
+    delivery_time: input.deliveryTime.trim() || null,
+    freight_vendor: input.freightVendor || null,
+    freight_cost: input.freightCost,
+    temp_recorder: input.temp,
+    bags: input.bags,
+    order_notes: input.notes,
+    notes: input.notes.map((n) => n.text.trim()).filter(Boolean).join("\n") || null,
+  };
+  let soId = input.id;
+  if (soId) {
+    const { error } = await supabase.from("sr_sales_orders").update(header).eq("id", soId);
+    if (error) return { error: /duplicate|unique/i.test(error.message) ? `Order "${orderNumber}" already exists.` : /column/i.test(error.message) ? SETUP : error.message };
+  } else {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    const salesperson = user ? await personName(supabase, user) : null;
+    const { data, error } = await supabase.from("sr_sales_orders").insert({ ...header, salesperson, order_date: todayISO() }).select("id").single();
+    if (error) return { error: /duplicate|unique/i.test(error.message) ? `Order "${orderNumber}" already exists.` : /column/i.test(error.message) ? SETUP : error.message };
+    soId = data.id as string;
+  }
 
   if (input.removed.length > 0) {
     // Their lot assignments go with them.
     const { error } = await supabase.from("sr_so_lines").delete().in("id", input.removed);
     if (error) return { error: error.message };
   }
-
-  let position = Math.max(0, ...(current ?? []).map((l) => Number(l.position ?? 0)));
-  for (const l of input.lines) {
+  for (const [n, l] of input.lines.entries()) {
     const old = l.id ? before.get(l.id) : undefined;
-    const values = { item_id: l.itemId, qty_ordered: l.qty, unit_price: l.price };
+    const values = { position: n + 1, item_id: l.itemId, qty_ordered: l.qty, unit_price: l.price };
     let lineId = l.id;
     if (lineId) {
       const { error } = await supabase.from("sr_so_lines").update(values).eq("id", lineId);
       if (error) return { error: error.message };
     } else {
-      const { data, error } = await supabase.from("sr_so_lines").insert({ so_id: input.id, position: ++position, ...values }).select("id").single();
+      const { data, error } = await supabase.from("sr_so_lines").insert({ so_id: soId, ...values }).select("id").single();
       if (error) return { error: error.message };
       lineId = data.id as string;
     }
-    // Lots are re-picked only when the product or the cases changed.
-    if (!old || old.item_id !== l.itemId || Number(old.qty_ordered ?? 0) !== l.qty) {
+    if (!old && l.lots.length > 0) {
+      const { error } = await supabase.from("sr_so_line_lots").insert(l.lots.map((x) => ({ so_line_id: lineId, lot_id: x.lotId, qty: x.qty })));
+      if (error) return { error: error.message };
+    } else if (!old || old.item_id !== l.itemId || Number(old.qty_ordered ?? 0) !== l.qty) {
+      // Lots are re-picked only when the product or the cases changed.
       const problem = await assignLots(supabase, lineId!, l.itemId, l.qty - Number(old?.qty_shipped ?? 0));
       if (problem) return { error: problem };
     }
   }
+
+  // The new charges go in before the old ones come out, so a failed save can't lose them.
+  const { data: oldCharges, error: chargeReadError } = await supabase.from("sr_so_charges").select("id").eq("so_id", soId);
+  if (chargeReadError) return { error: SETUP };
+  if (input.charges.length > 0) {
+    const { error } = await supabase.from("sr_so_charges").insert(
+      input.charges.map((c, n) => ({ so_id: soId, position: n + 1, charge_type_id: c.charge_type_id, name: c.name, method: c.method, qty: c.qty, price: c.price, vendor: c.vendor, cost: c.cost, auto_key: c.auto_key, applies_to: c.applies_to })),
+    );
+    if (error) return { error: error.message };
+  }
+  if ((oldCharges ?? []).length > 0) {
+    const { error } = await supabase.from("sr_so_charges").delete().in("id", oldCharges!.map((c) => c.id as string));
+    if (error) return { error: error.message };
+  }
   revalidateAll();
-  return { ok: true };
+  return { ok: true, id: soId };
 }
 
 // Gives a line its lots: the ones it already had first (as picked), then the oldest, skipping what other open orders hold.
@@ -312,99 +407,3 @@ export async function enterPurchaseOrder(input: PurchaseOrderInput): Promise<{ o
   return { ok: true };
 }
 
-// Enter Sales Order (from Inventory) -----------------------------------------------
-
-export interface SalesOrderInput {
-  orderNumber: string;
-  customerId: string | null;
-  customerPo: string;
-  shipDate: string | null;
-  notes: string;
-  lines: {
-    itemId: string;
-    price: number | null;
-    // The cases ordered when no specific lots are ticked - the oldest lots fill it.
-    qty: number;
-    // The specific lots (and cases from each) ticked on Inventory; the line's quantity is their total.
-    lots: { lotId: string; qty: number }[];
-  }[];
-}
-
-export async function createSalesOrderFromInventory(input: SalesOrderInput): Promise<{ ok: true; id: string } | { error: string }> {
-  const supabase = await createClient();
-  const orderNumber = input.orderNumber.trim();
-  if (!orderNumber) return { error: "Enter the order number." };
-  if (input.lines.length === 0) return { error: "Add at least one line." };
-
-  const { data: lotRows, error: lotsError } = await supabase
-    .from("sr_inventory_lots")
-    .select("id, item_id, qty_on_hand")
-    .gt("qty_on_hand", 0)
-    .eq("status", "available")
-    .order("received_date", { ascending: true });
-  if (lotsError) return { error: lotsError.message };
-  const lots = (lotRows ?? []) as { id: string; item_id: string | null; qty_on_hand: number | null }[];
-
-  // Cases already promised to other open orders - a lot only has what is left.
-  const taken = new Map<string, number>();
-  const { data: openOrders } = await supabase.from("sr_sales_orders").select("id").eq("status", "open");
-  const openIds = (openOrders ?? []).map((o) => o.id as string);
-  if (openIds.length > 0) {
-    const { data: openLines } = await supabase.from("sr_so_lines").select("id").in("so_id", openIds);
-    const lineIds = (openLines ?? []).map((l) => l.id as string);
-    if (lineIds.length > 0) {
-      const { data: alloc } = await supabase.from("sr_so_line_lots").select("lot_id, qty").in("so_line_id", lineIds);
-      for (const a of alloc ?? []) taken.set(a.lot_id as string, (taken.get(a.lot_id as string) ?? 0) + Number(a.qty));
-    }
-  }
-  const free = new Map(lots.map((l) => [l.id, (l.qty_on_hand ?? 0) - (taken.get(l.id) ?? 0)]));
-
-  // Work out every line's lot assignments before anything is saved.
-  const planned: { itemId: string; price: number | null; qty: number; assign: { lotId: string; qty: number }[] }[] = [];
-  for (const line of input.lines) {
-    const assign: { lotId: string; qty: number }[] = [];
-    let qty = line.qty;
-    if (line.lots.length > 0) {
-      for (const l of line.lots) {
-        if (!(l.qty > 0)) continue;
-        if (l.qty > (free.get(l.lotId) ?? 0)) return { error: "One of the lots doesn't have that many cases left - lower its quantity." };
-        free.set(l.lotId, (free.get(l.lotId) ?? 0) - l.qty);
-        assign.push(l);
-      }
-      qty = assign.reduce((s, l) => s + l.qty, 0);
-    } else {
-      let left = qty;
-      for (const lot of lots.filter((l) => l.item_id === line.itemId)) {
-        if (left <= 0) break;
-        const take = Math.min(left, free.get(lot.id) ?? 0);
-        if (take <= 0) continue;
-        free.set(lot.id, (free.get(lot.id) ?? 0) - take);
-        assign.push({ lotId: lot.id, qty: take });
-        left -= take;
-      }
-    }
-    if (!(qty > 0)) return { error: "Every line needs a quantity." };
-    planned.push({ itemId: line.itemId, price: line.price, qty, assign });
-  }
-
-  const { data: so, error: soError } = await supabase
-    .from("sr_sales_orders")
-    .insert({ order_number: orderNumber, customer_id: input.customerId, customer_po: input.customerPo.trim() || null, order_date: todayISO(), ship_date: input.shipDate || null, notes: input.notes.trim() || null })
-    .select()
-    .single();
-  if (soError) {
-    if (/customer_po/.test(soError.message)) return { error: "Run migration 211 first (customer PO and lots on orders)." };
-    return { error: /duplicate|unique/i.test(soError.message) ? `Order "${orderNumber}" already exists.` : soError.message };
-  }
-  for (let n = 0; n < planned.length; n++) {
-    const p = planned[n];
-    const { data: line, error } = await supabase.from("sr_so_lines").insert({ so_id: so.id, position: n + 1, item_id: p.itemId, qty_ordered: p.qty, unit_price: p.price }).select().single();
-    if (error) return { error: error.message };
-    if (p.assign.length > 0) {
-      const { error: allocError } = await supabase.from("sr_so_line_lots").insert(p.assign.map((a) => ({ so_line_id: line.id, lot_id: a.lotId, qty: a.qty })));
-      if (allocError) return { error: allocError.message };
-    }
-  }
-  revalidateAll();
-  return { ok: true, id: so.id as string };
-}

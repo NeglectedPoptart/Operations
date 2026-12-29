@@ -6,7 +6,6 @@ import { DEFAULT_WAREHOUSE, warehouseName } from "@/lib/warehouse";
 import type { SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrSoLineLot, SrVendor, SrCustomer } from "@/lib/types";
 import BreakdownModal, { type Source } from "./BreakdownModal";
 import EditPoModal from "./EditPoModal";
-import EditSoModal from "./EditSoModal";
 import type { OrderDraftLine } from "./SalesOrderModal";
 
 // The Inventory screen, laid out like the iSolve inventory grid: one block per commodity with a row per Comm - Variety /
@@ -71,8 +70,8 @@ type Totals = Pick<Row, "onFloor" | "inT" | "oldAge" | "order" | "avl" | "byDay"
 
 // What is ticked on the grid: a whole line (any lots - the oldest fill it) or specific lots.
 export interface Picked {
-  whole: boolean;
-  lots: string[];
+  cases: string;
+  lots: Record<string, string>;
 }
 
 const n = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -97,6 +96,8 @@ export default function InventoryGrid({
   inboundLines,
   onItemSave,
   onCreateOrder,
+  onOpenOrder,
+  addLabel = "Create Order",
   vendors,
   customers,
   onChanged,
@@ -115,15 +116,17 @@ export default function InventoryGrid({
   inboundLines: SrInboundLine[];
   onItemSave: (id: string, patch: Partial<SrItem>) => void;
   onCreateOrder: (lines: OrderDraftLine[]) => void;
+  onOpenOrder?: (soId: string) => void;
+  addLabel?: string;
 }) {
   const [warehouse, setWarehouse] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
+  // Cases typed against a line, or against one of its lots, build the running list.
   const [picked, setPicked] = useState<Record<string, Picked>>({});
   const [price, setPrice] = useState<Record<string, string>>({});
 
   // The breakdown behind a clicked number, and the PO opened from it.
   const [breakdown, setBreakdown] = useState<{ keys: string[]; column: "floorFrom" | "inFrom" | "orderFrom"; title: string } | null>(null);
-  const [editSo, setEditSo] = useState<string | null>(null);
   const [editPo, setEditPo] = useState<{ id: string; whse: string } | null>(null);
 
   const today = todayISO();
@@ -301,7 +304,9 @@ export default function InventoryGrid({
   const dayLabel = (iso: string) => `InT ${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
   const blueIfAny = (v: number) => <span className={v > 0 ? "font-semibold text-amber-700" : ""}>{fmt(v)}</span>;
 
-  const pickedCount = Object.values(picked).filter((p) => p.whole || p.lots.length > 0).length;
+  const lotTotal = (p: Picked | undefined) => Object.values(p?.lots ?? {}).reduce((s, v) => s + (Number(v) || 0), 0);
+  const onList = (key: string) => Number(picked[key]?.cases) > 0 || lotTotal(picked[key]) > 0 || Number(price[key]) > 0;
+  const pickedCount = rows.filter((r) => r.itemId && onList(r.key)).length;
 
   // On floor / In.T numbers open what is behind them.
   const clickable = (value: number, list: Row[], column: "floorFrom" | "inFrom" | "orderFrom", name: string) =>
@@ -326,39 +331,22 @@ export default function InventoryGrid({
     });
   }
 
-  function toggleLine(r: Row) {
-    setPicked((prev) => {
-      const cur = prev[r.key];
-      const next = { ...prev };
-      // Ticking the line takes it as a whole; unticking clears it and any lots ticked under it.
-      if (cur?.whole || (cur && cur.lots.length > 0)) delete next[r.key];
-      else next[r.key] = { whole: true, lots: [] };
-      return next;
-    });
-  }
-
-  function toggleLot(r: Row, lotId: string) {
-    setPicked((prev) => {
-      const cur = prev[r.key] ?? { whole: false, lots: [] };
-      const lotsNow = cur.lots.includes(lotId) ? cur.lots.filter((id) => id !== lotId) : [...cur.lots, lotId];
-      const next = { ...prev };
-      if (lotsNow.length === 0) delete next[r.key];
-      else next[r.key] = { whole: false, lots: lotsNow };
-      return next;
-    });
-  }
+  const digits = (v: string) => v.replace(/[^0-9]/g, "");
+  const setCases = (r: Row, value: string) => setPicked((prev) => ({ ...prev, [r.key]: { lots: {}, cases: digits(value) } }));
+  const setLotCases = (r: Row, lotId: string, value: string) => setPicked((prev) => ({ ...prev, [r.key]: { cases: "", lots: { ...(prev[r.key]?.lots ?? {}), [lotId]: digits(value) } } }));
 
   function createOrder() {
     const lines: OrderDraftLine[] = [];
     for (const r of rows) {
       const p = picked[r.key];
-      if (!p || !r.itemId) continue;
-      const chosen = p.whole ? [] : r.lots.filter((l) => p.lots.includes(l.id));
-      lines.push({ itemId: r.itemId, description: rowDescription(r), price: price[r.key] ?? "", qty: "", lots: chosen.map((l) => ({ lotId: l.id, lotNumber: l.lotNumber, received: l.received, free: Math.max(0, l.qty - l.promised), qty: String(Math.max(0, l.qty - l.promised)) })) });
+      if (!r.itemId || !onList(r.key)) continue;
+      const chosen = r.lots.filter((l) => Number(p?.lots[l.id]) > 0);
+      lines.push({ itemId: r.itemId, description: rowDescription(r), price: price[r.key] ?? "", qty: p?.cases ?? "", lots: chosen.map((l) => ({ lotId: l.id, lotNumber: l.lotNumber, received: l.received, free: Math.max(0, l.qty - l.promised), qty: p!.lots[l.id] })) });
     }
     if (lines.length === 0) return;
     onCreateOrder(lines);
     setPicked({});
+    setPrice({});
   }
 
   return (
@@ -379,12 +367,12 @@ export default function InventoryGrid({
         {pickedCount > 0 && (
           <div className="flex items-center gap-2 rounded-md border border-green-600 bg-green-50 px-3 py-1.5 text-sm text-black dark:bg-green-900/30 dark:text-white">
             <span>
-              <b>{pickedCount}</b> line{pickedCount === 1 ? "" : "s"} selected
+              <b>{pickedCount}</b> line{pickedCount === 1 ? "" : "s"} on the list
             </span>
             <button onClick={createOrder} className="rounded-md bg-green-600 px-3 py-1 text-sm font-medium text-white hover:bg-green-700">
-              Create Order
+              {addLabel}
             </button>
-            <button onClick={() => setPicked({})} className="text-xs font-medium text-black/60 hover:underline dark:text-white/60">
+            <button onClick={() => { setPicked({}); setPrice({}); }} className="text-xs font-medium text-black/60 hover:underline dark:text-white/60">
               Clear
             </button>
           </div>
@@ -408,8 +396,8 @@ export default function InventoryGrid({
               ))}
               <th className={`${num} border-b border-[#9a9a9a] dark:border-white/30 text-[15px]`}>Available</th>
               <th className="w-2 border-b border-r border-[#9a9a9a] dark:border-white/30 bg-[#ececec] dark:bg-[#323a44] p-0" />
+              <th className={`${num} border-b border-[#9a9a9a] dark:border-white/30`} title="Type cases to add the line to the list">Cases</th>
               <th className={`${num} border-b border-[#9a9a9a] dark:border-white/30`}>Price</th>
-              <th className={`${cell} border-b border-[#9a9a9a] dark:border-white/30`} title="Tick to add to a new order" />
               <th className="w-2 border-b border-r border-[#9a9a9a] dark:border-white/30 bg-[#ececec] dark:bg-[#323a44] p-0" />
               {days.map((d) => (
                 <th key={d} className={`${num} border-b border-[#9a9a9a] dark:border-white/30`}>
@@ -433,7 +421,7 @@ export default function InventoryGrid({
                   const isOpen = open.has(r.key);
                   return (
                     <Fragment key={r.key}>
-                      <tr className={p ? "bg-green-100" : "bg-white"}>
+                      <tr className={onList(r.key) ? "bg-green-100" : "bg-white"}>
                         <td className={cell}>{i === 0 ? r.whse : ""}</td>
                         <td className={cell}>
                           {foldable ? (
@@ -475,6 +463,11 @@ export default function InventoryGrid({
                         <td className={`${num} text-[16px] font-bold leading-[20px] ${r.avl < 0 ? "text-red-600" : ""}`}>{fmt(r.avl)}</td>
                         <td className={gap} style={{ background: bar }} />
                         <td className={`${cell} p-0`}>
+                          {r.itemId && (
+                            <input inputMode="numeric" value={lotTotal(p) || (p?.cases ?? "")} readOnly={lotTotal(p) > 0} onChange={(e) => setCases(r, e.target.value)} placeholder="0" aria-label="Cases to order" className="w-16 bg-transparent px-1.5 text-right text-[12px] font-bold outline-none placeholder:text-black/40" />
+                          )}
+                        </td>
+                        <td className={`${cell} p-0`}>
                           <input
                             inputMode="decimal"
                             value={price[r.key] ?? ""}
@@ -482,11 +475,6 @@ export default function InventoryGrid({
                             placeholder="0.00"
                             className="w-16 bg-transparent px-1.5 text-right text-[12px] outline-none placeholder:text-black/40"
                           />
-                        </td>
-                        <td className={`${cell} text-center`}>
-                          {r.itemId && (
-                            <input type="checkbox" checked={!!p} onChange={() => toggleLine(r)} title="Add to a new order" className="h-3.5 w-3.5 accent-green-600" />
-                          )}
                         </td>
                         <td className={gap} style={{ background: bar }} />
                         {r.byDay.map((v, d) => (
@@ -501,7 +489,7 @@ export default function InventoryGrid({
                           const age = daysSince(l.received);
                           const old = age !== null && age > OLD_AGE_DAYS;
                           return (
-                            <tr key={l.id} className={`text-[11px] ${p?.lots.includes(l.id) ? "bg-green-100" : "bg-[#f7f7f7]"}`}>
+                            <tr key={l.id} className={`text-[11px] ${Number(p?.lots[l.id]) > 0 ? "bg-green-100" : "bg-[#f7f7f7]"}`}>
                               <td className={cell} />
                               <td className={`${cell} pl-6 font-medium`}>Lot {l.lotNumber || "-"}</td>
                               <td className={cell} colSpan={5}>
@@ -515,10 +503,10 @@ export default function InventoryGrid({
                               <td className={num}>{l.promised > 0 ? fmt(l.promised) : ""}</td>
                               <td className={`${num} font-semibold`}>{fmt(l.qty - l.promised)}</td>
                               <td className={gap} style={{ background: bar }} />
-                              <td className={cell} />
-                              <td className={`${cell} text-center`}>
-                                {r.itemId && <input type="checkbox" checked={!!p?.lots.includes(l.id)} onChange={() => toggleLot(r, l.id)} title="Put this lot on the order" className="h-3.5 w-3.5 accent-green-600" />}
+                              <td className={`${cell} p-0`}>
+                                {r.itemId && <input inputMode="numeric" value={p?.lots[l.id] ?? ""} onChange={(e) => setLotCases(r, l.id, e.target.value)} placeholder="0" aria-label={`Cases from lot ${l.lotNumber}`} className="w-16 bg-transparent px-1.5 text-right text-[12px] outline-none placeholder:text-black/40" />}
                               </td>
+                              <td className={cell} />
                               <td className={gap} style={{ background: bar }} />
                               <td className={cell} colSpan={DAYS_AHEAD} />
                             </tr>
@@ -567,14 +555,10 @@ export default function InventoryGrid({
           sources={rows.filter((r) => breakdown.keys.includes(r.key)).flatMap((r) => r[breakdown.column])}
           orders={breakdown.column === "orderFrom"}
           onOpenPo={(id, whse) => setEditPo({ id, whse })}
-          onOpenOrder={setEditSo}
+          onOpenOrder={(id) => onOpenOrder?.(id)}
           onClose={() => setBreakdown(null)}
         />
       )}
-      {editSo &&
-        salesOrders
-          .filter((s) => s.id === editSo)
-          .map((s) => <EditSoModal key={s.id} order={s} lines={soLines.filter((l) => l.so_id === s.id)} items={items} customers={customers} onClose={() => setEditSo(null)} onChanged={onChanged} />)}
       {editPo &&
         purchaseOrders
           .filter((p) => p.id === editPo.id)

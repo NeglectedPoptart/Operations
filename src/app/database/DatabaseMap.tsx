@@ -15,7 +15,7 @@ export interface MapStats {
   emailGroups: number | null;
 }
 
-type NodeKey = "carriers" | "lanes" | "produce" | "growers" | "customers" | "vendors" | "warehouses" | "employees" | "emailGroups";
+type NodeKey = "carriers" | "lanes" | "produce" | "growers" | "customers" | "vendors" | "warehouses" | "employees" | "emailGroups" | "charges";
 
 interface NodeDef {
   key: NodeKey;
@@ -32,7 +32,8 @@ const TABLES: Omit<NodeDef, "x" | "y">[] = [
   { key: "lanes", label: "Lanes", feeds: "Freight Rates · Rate requests to carriers · Carrier rate portal", href: "/database/lanes" },
   { key: "produce", label: "Produce", feeds: "Orders · Inventory · Mexico arrivals · QC · Sales sheets", href: "/database/produce" },
   { key: "growers", label: "Growers", feeds: "Mexico arrivals · QC · Accounting" },
-  { key: "warehouses", label: "Warehouses", feeds: "Inventory · Logistics · Shipping" },
+  { key: "warehouses", label: "Warehouses", feeds: "Inventory · Logistics · Shipping", href: "/database/warehouses" },
+  { key: "charges", label: "Charges", feeds: "Sales orders · Confirmations · Invoicing", href: "/database/charges" },
   { key: "vendors", label: "Vendors", feeds: "Buyers · Accounting · Inbounds", href: "/database/vendors" },
   { key: "customers", label: "Customers", feeds: "Customer ETA emails · Logistics list · Orders · Accounting", href: "/database/customers" },
   { key: "emailGroups", label: "Email Groups", feeds: "Old Age emails", href: "/database/email-groups" },
@@ -51,7 +52,7 @@ export default function DatabaseMap({ stats, open }: { stats: MapStats; open: Re
   const [active, setActive] = useState<NodeKey>("carriers");
   const nodes = NODES.map((d) => {
     const live = Boolean(d.href) && Boolean(open[d.key]);
-    const count: Record<string, string> = { carriers: `${n(stats.carriers)} live`, lanes: `${n(stats.lanes)} live`, produce: `${n(stats.commodities)} items live`, employees: `${n(stats.employees)} people`, customers: `${n(stats.customers)} live`, vendors: `${n(stats.vendors)} live`, emailGroups: `${n(stats.emailGroups)} groups` };
+    const count: Record<string, string> = { carriers: `${n(stats.carriers)} live`, lanes: `${n(stats.lanes)} live`, produce: `${n(stats.commodities)} items live`, employees: `${n(stats.employees)} people`, customers: `${n(stats.customers)} live`, vendors: `${n(stats.vendors)} live`, charges: "live", warehouses: "live", emailGroups: `${n(stats.emailGroups)} groups` };
     const sub = d.href ? (live ? (count[d.key] ?? "live") : "restricted") : "planned";
     return { ...d, live, sub };
   });
@@ -67,6 +68,10 @@ export default function DatabaseMap({ stats, open }: { stats: MapStats; open: Re
             ? `${n(stats.customers)} customers - ETA email addresses, contacts, and which are HBW (sister company)`
           : current.key === "vendors"
             ? `${n(stats.vendors)} vendors - who Purchase Orders and Inbounds pick from`
+          : current.key === "charges"
+            ? "Flat rate and net to price charges, and what they have added up to"
+          : current.key === "warehouses"
+            ? "Addresses and hours that print on documents, and what each warehouse charges us"
           : current.key === "emailGroups"
             ? `${n(stats.emailGroups)} groups - who HOPS emails, by name`
           : current.key === "employees"

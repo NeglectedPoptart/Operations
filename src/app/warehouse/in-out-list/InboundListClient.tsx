@@ -71,7 +71,7 @@ const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
-export default function InboundListClient({ canSend, listDate, initialRows, savedDates, otEmails }: { canSend: boolean; listDate: string; initialRows: InboundListRow[]; savedDates: string[]; otEmails: string }) {
+export default function InboundListClient({ book, canSend, listDate, initialRows, savedDates, otEmails }: { book?: "erp"; canSend: boolean; listDate: string; initialRows: InboundListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [busy, setBusy] = useState(false);
@@ -88,7 +88,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   const [otHistory, setOtHistory] = useState<OtSentEntry[]>([]);
   useEffect(() => {
     let live = true;
-    void otSentLog("inbounds", listDate).then((h) => live && setOtHistory(h));
+    void otSentLog("inbounds", listDate, book).then((h) => live && setOtHistory(h));
     return () => {
       live = false;
     };
@@ -121,7 +121,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   async function sendEta() {
     setEtaBusy(true);
     setEtaError(null);
-    const res = await sendEtaEmail(listDate, { ids: [...etaPicked], to: etaTo, message: etaMessage, sendAt: etaSendAt });
+    const res = await sendEtaEmail(listDate, { ids: [...etaPicked], to: etaTo, message: etaMessage, sendAt: etaSendAt }, book);
     setEtaBusy(false);
     if ("error" in res) {
       setEtaError(res.error);
@@ -138,7 +138,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   async function openOt() {
     setOtError(null);
     setOtBusy(true);
-    const p = await otEmailPreview(listDate);
+    const p = await otEmailPreview(listDate, book);
     setOtBatches(p.batches);
     setOtHistory(p.history);
     setOtBusy(false);
@@ -148,7 +148,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   async function sendOt() {
     setOtBusy(true);
     setOtError(null);
-    const res = await sendOtEmail(listDate, { to: otTo, message: otMessage, sendAt: otSendAt });
+    const res = await sendOtEmail(listDate, { to: otTo, message: otMessage, sendAt: otSendAt }, book);
     setOtBusy(false);
     if ("error" in res) {
       setOtError(res.error);
@@ -156,7 +156,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
     }
     setOtOpen(false);
     setOtMessage("");
-    void otSentLog("inbounds", listDate).then(setOtHistory);
+    void otSentLog("inbounds", listDate, book).then(setOtHistory);
     const what = res.emails > 1 ? `${res.emails} OT emails (regular + Sunday)` : res.revised ? "Revised OT email" : "OT email";
     setMsg(res.scheduledFor ? `${what} scheduled for ${res.scheduledFor}.` : `${what} sent to ${res.sentTo.join(", ")}.`);
   }
@@ -168,7 +168,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
 
   async function truck(group: boolean) {
     const ids = [...picked];
-    const res = await setInboundTruck(listDate, ids, group);
+    const res = await setInboundTruck(listDate, ids, group, book);
     if ("error" in res) {
       setError(res.error);
       return;
@@ -178,7 +178,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
     setMsg(group ? `Lines put on truck ${res.truck}.` : "Lines taken off their truck.");
   }
 
-  const go = (d: string) => router.push(`/warehouse/in-out-list?date=${d}`);
+  const go = (d: string) => router.push(book === "erp" ? `/shipping-receiving/in-out-list?tab=inbounds&date=${d}` : `/warehouse/in-out-list?date=${d}`);
   const older = savedDates.filter((d) => d < listDate).sort().at(-1);
   const newer = savedDates.filter((d) => d > listDate).sort()[0];
 
@@ -209,6 +209,8 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
 
   // Ctrl+V anywhere on the page.
   useEffect(() => {
+    // The ERP lists are filled from what is entered on ERP, not from a screenshot.
+    if (book === "erp") return;
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
@@ -226,7 +228,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   async function mark(id: string, m: InboundMark) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, mark: m } : r)));
-    const res = await setInboundMark(id, m);
+    const res = await setInboundMark(id, m, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -236,7 +238,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   async function toggleOt(id: string, on: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, ot_required: on } : r)));
-    const res = await setInboundOt(id, on);
+    const res = await setInboundOt(id, on, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -246,7 +248,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   async function toggleTomorrow(id: string, on: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, for_tomorrow: on } : r)));
-    const res = await setInboundTomorrow(id, on);
+    const res = await setInboundTomorrow(id, on, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -256,7 +258,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   async function toggleDirect(id: string, direct: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, direct_override: direct } : r)));
-    const res = await setInboundDirect(id, direct);
+    const res = await setInboundDirect(id, direct, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -266,7 +268,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   async function toggleMexico(id: string, mexico: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, mexico_override: mexico } : r)));
-    const res = await setInboundMexico(id, mexico);
+    const res = await setInboundMexico(id, mexico, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -276,7 +278,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   async function setNeed(id: string, need: boolean | null) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, need_today: need } : r)));
-    const res = await setInboundNeed(id, need);
+    const res = await setInboundNeed(id, need, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -286,7 +288,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
   async function toggleShipped(id: string, shipped: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, direct_shipped: shipped } : r)));
-    const res = await setInboundShipped(id, shipped);
+    const res = await setInboundShipped(id, shipped, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -297,7 +299,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
     const r = rows.find((x) => x.id === id);
     const name = [r?.document, r?.truck_ref].filter(Boolean).join(" / ");
     if (!window.confirm(`Delete this line${name ? ` (${name})` : ""}?`)) return;
-    const res = await deleteInboundRow(id);
+    const res = await deleteInboundRow(id, book);
     if ("error" in res) setError(res.error);
     else setRows((p) => p.filter((x) => x.id !== id));
   }
@@ -306,7 +308,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, note: text.trim() || null } : r)));
-    const res = await setInboundNote(id, text);
+    const res = await setInboundNote(id, text, book);
     if ("error" in res) setError(res.error);
   }
 
@@ -473,7 +475,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">In/Out List</h1>
-          <p className="text-sm text-black/60 dark:text-white/60">The day&apos;s inbound grid (Mexico and local), copied from a screenshot. Click a line to colour it, and add notes.</p>
+          <p className="text-sm text-black/60 dark:text-white/60">{book === "erp" ? "The day's purchase orders and inbounds from ERP. Click the circles to colour a line, flag OT, and add notes." : "The day's inbound grid (Mexico and local), copied from a screenshot. Click a line to colour it, and add notes."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <button disabled={!older} onClick={() => older && go(older)} className="rounded border border-black/20 px-2 py-1 disabled:opacity-30">
@@ -491,10 +493,14 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
 
       <div className="rounded-lg border-2 border-dashed border-black/20 p-4 text-center text-sm dark:border-white/20">
         <div className="font-medium">{dayLabel(listDate)}</div>
-        <label className="mt-1 block cursor-pointer text-black/60 hover:underline dark:text-white/60">
-          {busy ? "Reading the screenshot..." : rows.length ? "Paste (Ctrl+V) a new screenshot to replace this day's list - colours and notes on lines that are still there are kept" : "Paste (Ctrl+V) the screenshot here, or click to choose one"}
-          <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => void load(e.target.files?.[0])} />
-        </label>
+        {book === "erp" ? (
+          <div className="mt-1 text-black/60 dark:text-white/60">Filled from what is entered on ERP &gt; Inventory - colours, OT and notes are kept here.</div>
+        ) : (
+          <label className="mt-1 block cursor-pointer text-black/60 hover:underline dark:text-white/60">
+            {busy ? "Reading the screenshot..." : rows.length ? "Paste (Ctrl+V) a new screenshot to replace this day's list - colours and notes on lines that are still there are kept" : "Paste (Ctrl+V) the screenshot here, or click to choose one"}
+            <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => void load(e.target.files?.[0])} />
+          </label>
+        )}
         {msg && <div className="mt-1 text-green-700">{msg}</div>}
         {error && <div className="mt-1 text-red-600">{error}</div>}
       </div>
@@ -682,7 +688,7 @@ export default function InboundListClient({ canSend, listDate, initialRows, save
               </span>
             )}
             <span className="text-black/50 dark:text-white/50">{rows.length} lines - click the circles to highlight a line</span>
-            {canSend && <button
+            {canSend && book !== "erp" && <button
               onClick={async () => {
                 if (!confirm(`Remove the whole list for ${dayLabel(listDate)}?`)) return;
                 const r = await clearInboundDay(listDate);

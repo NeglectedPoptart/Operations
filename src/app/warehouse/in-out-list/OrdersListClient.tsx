@@ -99,7 +99,7 @@ function printHtml(html: string) {
   }, 100);
 }
 
-export default function OrdersListClient({ ready, canSend, listDate, initialRows, savedDates, otEmails }: { ready: ReadyKeys; canSend: boolean; listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
+export default function OrdersListClient({ book, ready, canSend, listDate, initialRows, savedDates, otEmails }: { book?: "erp"; ready: ReadyKeys; canSend: boolean; listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [busy, setBusy] = useState(false);
@@ -132,7 +132,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   const [otHistory, setOtHistory] = useState<OtSentEntry[]>([]);
   useEffect(() => {
     let live = true;
-    void otSentLog("orders", listDate).then((h) => live && setOtHistory(h));
+    void otSentLog("orders", listDate, book).then((h) => live && setOtHistory(h));
     return () => {
       live = false;
     };
@@ -146,7 +146,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   async function openOt() {
     setOtError(null);
     setOtBusy(true);
-    const p = await ordersOtEmailPreview(listDate);
+    const p = await ordersOtEmailPreview(listDate, book);
     setOtBatches(p.batches);
     setOtHistory(p.history);
     setOtBusy(false);
@@ -156,7 +156,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   async function sendOt() {
     setOtBusy(true);
     setOtError(null);
-    const res = await sendOrdersOtEmail(listDate, { to: otTo, message: otMessage, sendAt: otSendAt });
+    const res = await sendOrdersOtEmail(listDate, { to: otTo, message: otMessage, sendAt: otSendAt }, book);
     setOtBusy(false);
     if ("error" in res) {
       setOtError(res.error);
@@ -164,12 +164,12 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
     }
     setOtOpen(false);
     setOtMessage("");
-    void otSentLog("orders", listDate).then(setOtHistory);
+    void otSentLog("orders", listDate, book).then(setOtHistory);
     const what = res.emails > 1 ? `${res.emails} OT emails (regular + Sunday)` : res.revised ? "Revised OT email" : "OT email";
     setMsg(res.scheduledFor ? `${what} scheduled for ${res.scheduledFor}.` : `${what} sent to ${res.sentTo.join(", ")}.`);
   }
 
-  const go = (d: string) => router.push(`/warehouse/in-out-list?tab=orders&date=${d}`);
+  const go = (d: string) => router.push(book === "erp" ? `/shipping-receiving/in-out-list?date=${d}` : `/warehouse/in-out-list?tab=orders&date=${d}`);
   const older = savedDates.filter((d) => d < listDate).sort().at(-1);
   const newer = savedDates.filter((d) => d > listDate).sort()[0];
 
@@ -200,6 +200,8 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
 
   // Ctrl+V anywhere on the page.
   useEffect(() => {
+    // The ERP lists are filled from what is entered on ERP, not from a screenshot.
+    if (book === "erp") return;
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
@@ -217,7 +219,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   async function mark(id: string, m: InboundMark) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, mark: m } : r)));
-    const res = await setOrderMark(id, m);
+    const res = await setOrderMark(id, m, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -227,7 +229,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   async function toggleOt(id: string, on: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, ot_required: on } : r)));
-    const res = await setOrderOt(id, on);
+    const res = await setOrderOt(id, on, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -237,7 +239,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   async function toggleTomorrow(id: string, on: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, for_tomorrow: on } : r)));
-    const res = await setOrderTomorrow(id, on);
+    const res = await setOrderTomorrow(id, on, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -247,7 +249,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   async function toggleOnSite(id: string, on: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, on_site: on, on_site_at: on ? new Date().toISOString() : null } : r)));
-    const res = await setOrderOnSite(id, on);
+    const res = await setOrderOnSite(id, on, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -257,7 +259,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   async function toggleShipped(id: string, shipped: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, shipped } : r)));
-    const res = await setOrderShipped(id, shipped);
+    const res = await setOrderShipped(id, shipped, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -268,7 +270,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
     const r = rows.find((x) => x.id === id);
     const name = [r?.order_no, r?.customer].filter(Boolean).join(" / ");
     if (!window.confirm(`Delete this line${name ? ` (${name})` : ""}?`)) return;
-    const res = await deleteOrderRow(id);
+    const res = await deleteOrderRow(id, book);
     if ("error" in res) setError(res.error);
     else setRows((p) => p.filter((x) => x.id !== id));
   }
@@ -277,7 +279,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, note: text.trim() || null } : r)));
-    const res = await setOrderNote(id, text);
+    const res = await setOrderNote(id, text, book);
     if ("error" in res) setError(res.error);
   }
 
@@ -344,7 +346,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
 
   async function truck(group: boolean) {
     const ids = [...picked];
-    const res = await setOrderTruck(listDate, ids, group);
+    const res = await setOrderTruck(listDate, ids, group, book);
     if ("error" in res) {
       setError(res.error);
       return;
@@ -477,7 +479,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <p className="text-sm text-black/60 dark:text-white/60">The day&apos;s orders grid, copied from a screenshot. Click a line to colour it, flag OT, and add notes.</p>
+        <p className="text-sm text-black/60 dark:text-white/60">{book === "erp" ? "The day's sales orders from ERP. Click the circles to colour a line, flag OT, and add notes." : "The day's orders grid, copied from a screenshot. Click a line to colour it, flag OT, and add notes."}</p>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <button disabled={!older} onClick={() => older && go(older)} className="rounded border border-black/20 px-2 py-1 disabled:opacity-30">
             ← Prev day
@@ -494,10 +496,14 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
 
       <div className="rounded-lg border-2 border-dashed border-black/20 p-4 text-center text-sm dark:border-white/20">
         <div className="font-medium">{dayLabel(listDate)}</div>
-        <label className="mt-1 block cursor-pointer text-black/60 hover:underline dark:text-white/60">
-          {busy ? "Reading the screenshot..." : rows.length ? "Paste (Ctrl+V) a new screenshot to replace this day's orders - colours, OT and notes on orders that are still there are kept" : "Paste (Ctrl+V) the orders screenshot here, or click to choose one"}
-          <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => void load(e.target.files?.[0])} />
-        </label>
+        {book === "erp" ? (
+          <div className="mt-1 text-black/60 dark:text-white/60">Filled from what is entered on ERP &gt; Inventory - colours, OT and notes are kept here.</div>
+        ) : (
+          <label className="mt-1 block cursor-pointer text-black/60 hover:underline dark:text-white/60">
+            {busy ? "Reading the screenshot..." : rows.length ? "Paste (Ctrl+V) a new screenshot to replace this day's orders - colours, OT and notes on orders that are still there are kept" : "Paste (Ctrl+V) the orders screenshot here, or click to choose one"}
+            <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => void load(e.target.files?.[0])} />
+          </label>
+        )}
         {msg && <div className="mt-1 text-green-700">{msg}</div>}
         {error && <div className="mt-1 text-red-600">{error}</div>}
       </div>
@@ -622,7 +628,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
               Print report
             </button>
             <span className="text-black/50 dark:text-white/50">{rows.length} orders - click the circles to highlight a line</span>
-            {canSend && <button
+            {canSend && book !== "erp" && <button
               onClick={async () => {
                 if (!confirm(`Remove the whole orders list for ${dayLabel(listDate)}?`)) return;
                 const r = await clearOrdersDay(listDate);

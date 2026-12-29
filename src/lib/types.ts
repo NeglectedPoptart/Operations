@@ -1574,6 +1574,23 @@ export interface SrSalesOrder {
   notes: string | null;
   // migration 211
   customer_po?: string | null;
+  // migration 240
+  db_customer_id?: string | null;
+  warehouse_id?: string | null;
+  salesperson?: string | null;
+  buyer?: string | null;
+  pay_terms?: string | null;
+  ship_to?: string | null;
+  sales_terms?: "fob" | "delivered";
+  delivery_type?: string | null;
+  delivery_date?: string | null;
+  delivery_time?: string | null;
+  freight_vendor?: string | null;
+  freight_cost?: number | null;
+  temp_recorder?: string | null;
+  bags?: import("./orderCharges").BagPlan | null;
+  order_notes?: import("./orderCharges").OrderNote[] | null;
+  shipping?: Record<string, string> | null;
   created_at: string;
   updated_at: string;
 }
@@ -1996,6 +2013,10 @@ export interface Customer {
   email: string | null;
   terms: string | null;
   notes: string | null;
+  // Printed on order documents (migration 240).
+  bill_address?: string | null;
+  ship_address?: string | null;
+  buyer?: string | null;
   is_hbw: boolean;
   // For an HBW customer: the customers HBW sells to - the "Delivering to" drop-down on its drops (migration 215).
   hbw_customers: string[];

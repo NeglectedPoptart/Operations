@@ -1,31 +1,49 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { SrCustomer, SrItem } from "@/lib/types";
-import { createSalesOrderFromInventory } from "./actions";
+import Link from "next/link";
+import { useState, type ReactNode } from "react";
+import { useConfirm } from "@/components/ConfirmProvider";
+import SearchSelect from "@/components/SearchSelect";
+import { autoCharges, autoNotes, flatTotal, fobPrice, palletsFor, productTotal, round2, type BagPlan, type ChargeType, type MoneyLine, type OrderCharge, type OrderNote, type Warehouse, type WarehousePrice } from "@/lib/orderCharges";
+import type { Customer, SrItem, SrSalesOrder, SrSoLine } from "@/lib/types";
+import { deleteSalesOrder } from "../order-entry/actions";
+import { saveOrder } from "./actions";
+import ChargesWindow from "./ChargesWindow";
 
-// One line of a new sales order. A line with lots listed takes exactly those lots (and the cases entered from each);
-// a line with none takes the cases entered from the oldest lots.
+// One line of a sales order. A new line with lots listed takes exactly those lots; with none it takes the oldest.
 export interface OrderDraftLine {
+  id?: string | null; // set when the line is already saved
   itemId: string;
   description: string;
   price: string;
   qty: string;
   lots: { lotId: string; lotNumber: string; received: string | null; free: number; qty: string }[];
+  shipped?: number;
+}
+
+export interface OrderData {
+  customers: Customer[];
+  chargeTypes: ChargeType[];
+  warehouses: Warehouse[];
+  warehousePrices: WarehousePrice[];
+  vendorNames: string[];
 }
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
 const label = "block space-y-0.5 text-[11px] font-medium text-black/60";
+const lc = (v: string) => v.trim().toLowerCase();
+const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+const num = (v: string) => (v.trim() === "" || !Number.isFinite(Number(v)) ? 0 : Number(v));
 
-const itemDescription = (i: SrItem) =>
+export const itemDescription = (i: SrItem) =>
   [[i.commodity?.trim() || i.name, i.variety?.trim()].filter(Boolean).join(" - "), i.pack_style, [i.label, i.size, i.grade].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
 
 // The next order number: one more than the highest number in use, keeping the prefix (SO-1001 -> SO-1002).
 function nextOrderNumber(existing: string[]): string {
   let best = 1000;
   let prefix = "SO-";
-  for (const num of existing) {
-    const m = num.match(/^(.*?)(\d+)$/);
+  for (const n of existing) {
+    const m = n.match(/^(.*?)(\d+)$/);
     if (m && Number(m[2]) >= best) {
       best = Number(m[2]);
       prefix = m[1];
@@ -34,86 +52,179 @@ function nextOrderNumber(existing: string[]): string {
   return `${prefix}${best + 1}`;
 }
 
+const NOTE_BOXES = [
+  { key: "cs", label: "CS", title: "Confirmation of sale" },
+  { key: "lc", label: "LC", title: "Loading chart (the shed)" },
+  { key: "bol", label: "BOL", title: "Bill of lading (the driver)" },
+  { key: "fs", label: "FS", title: "Freight sheet / rate con (the carrier)" },
+] as const;
+const emptyNote = (): OrderNote => ({ text: "", cs: false, lc: false, bol: false, fs: false });
+
 export default function SalesOrderModal({
+  order,
+  savedCharges = [],
   initialLines,
   items,
-  customers,
+  data,
   orderNumbers,
+  renderPicker,
   onClose,
-  onCreated,
+  onSaved,
 }: {
+  order?: SrSalesOrder;
+  savedCharges?: OrderCharge[];
   initialLines: OrderDraftLine[];
   items: SrItem[];
-  customers: SrCustomer[];
+  data: OrderData;
   orderNumbers: string[];
+  renderPicker: (onPick: (lines: OrderDraftLine[]) => void, onClose: () => void) => ReactNode;
   onClose: () => void;
-  onCreated: () => void;
+  onSaved: () => void;
 }) {
+  const confirm = useConfirm();
+  const { customers, chargeTypes, warehouses, warehousePrices, vendorNames } = data;
+  const defaultHouse = warehouses.find((w) => w.is_default) ?? warehouses[0];
   const [lines, setLines] = useState(initialLines);
-  const [orderNumber, setOrderNumber] = useState(() => nextOrderNumber(orderNumbers));
-  const [customerId, setCustomerId] = useState("");
-  const [customerPo, setCustomerPo] = useState("");
-  const [shipDate, setShipDate] = useState("");
-  const [notes, setNotes] = useState("");
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [orderNumber, setOrderNumber] = useState(() => order?.order_number ?? nextOrderNumber(orderNumbers));
+  const [customerName, setCustomerName] = useState(customers.find((c) => c.id === order?.db_customer_id)?.name ?? "");
+  const [customerPo, setCustomerPo] = useState(order?.customer_po ?? "");
+  const [shipDate, setShipDate] = useState(order?.ship_date ?? "");
+  const [warehouseId, setWarehouseId] = useState(order?.warehouse_id ?? defaultHouse?.id ?? "");
+  const [shipTo, setShipTo] = useState(order?.ship_to ?? "");
+  const [buyer, setBuyer] = useState(order?.buyer ?? "");
+  const [payTerms, setPayTerms] = useState(order?.pay_terms ?? "");
+  const [delivered, setDelivered] = useState(order?.sales_terms === "delivered");
+  const [deliveryType, setDeliveryType] = useState<"appt" | "fcfs">(order?.delivery_type === "fcfs" ? "fcfs" : "appt");
+  const [deliveryDate, setDeliveryDate] = useState(order?.delivery_date ?? "");
+  const [deliveryTime, setDeliveryTime] = useState(order?.delivery_time ?? "");
+  const [freightVendor, setFreightVendor] = useState(order?.freight_vendor ?? "");
+  const [freightCost, setFreightCost] = useState(order?.freight_cost != null ? String(order.freight_cost) : "");
+  const [temp, setTemp] = useState<"gps" | "nongps" | null>(order?.temp_recorder === "gps" || order?.temp_recorder === "nongps" ? order.temp_recorder : null);
+  const [bags, setBags] = useState<BagPlan | null>(order?.bags ?? null);
+  const [manual, setManual] = useState<OrderCharge[]>(() => savedCharges.filter((c) => !c.auto_key));
+  const [notes, setNotes] = useState<OrderNote[]>(() => {
+    const kept = (order?.order_notes ?? []).filter((n) => !n.auto);
+    if (kept.length > 0) return kept;
+    // A note written before notes had check boxes stays internal.
+    return order?.notes && !(order.order_notes ?? []).length ? [{ ...emptyNote(), text: order.notes }] : [emptyNote()];
+  });
+  const [chargesOpen, setChargesOpen] = useState(false);
+  const [picking, setPicking] = useState(lines.length === 0 && !order);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [openLine, setOpenLine] = useState<Set<number>>(new Set(initialLines.map((_, i) => i).filter((i) => initialLines[i].lots.length > 0)));
+  const [focusNote, setFocusNote] = useState<number | null>(null);
 
-  const sortedItems = useMemo(() => items.filter((i) => i.active).sort((a, b) => itemDescription(a).localeCompare(itemDescription(b))), [items]);
-  const num = (v: string) => (v.trim() === "" || !Number.isFinite(Number(v)) ? 0 : Number(v));
+  const itemOf = (id: string) => items.find((i) => i.id === id);
   const lineQty = (l: OrderDraftLine) => (l.lots.length > 0 ? l.lots.reduce((s, x) => s + num(x.qty), 0) : num(l.qty));
+  const moneyLines: MoneyLine[] = lines.map((l, i) => {
+    const item = itemOf(l.itemId);
+    return { position: i + 1, product: l.description, cases: lineQty(l), price: l.price.trim() === "" ? null : num(l.price), perPallet: item?.qty_per_pallet ?? null };
+  });
 
-  function patchLine(i: number, patch: Partial<OrderDraftLine>) {
-    setLines((prev) => prev.map((l, n) => (n === i ? { ...l, ...patch } : l)));
+  // The bag warehouse's own price for bags, when its profile has one.
+  const house = warehouses.find((w) => lc(w.name) === lc(bags?.vendor ?? ""));
+  const types = chargeTypes.map((t) => {
+    const own = t.code === "bags" ? warehousePrices.find((p) => p.warehouse_id === house?.id && p.charge_type_id === t.id) : undefined;
+    return own ? { ...t, cost: Number(own.cost) } : t;
+  });
+  const auto = autoCharges({ delivered, temp, bags, freightVendor, freightCost: num(freightCost) || null, lines: moneyLines, types });
+  const manualNow = delivered ? manual : manual.map((c) => ({ ...c, method: "flat" as const }));
+  const charges = [...auto, ...manualNow];
+  const derivedNotes = autoNotes(temp, bags, moneyLines);
+  const vendors = [...new Set([...warehouses.map((w) => w.name), ...vendorNames])];
+
+  const patchLine = (i: number, p: Partial<OrderDraftLine>) => setLines((prev) => prev.map((l, n) => (n === i ? { ...l, ...p } : l)));
+  const patchNote = (i: number, p: Partial<OrderNote>) => setNotes((prev) => prev.map((x, n) => (n === i ? { ...x, ...p } : x)));
+
+  function pickCustomer(name: string) {
+    setCustomerName(name);
+    const c = customers.find((x) => x.name === name);
+    if (!c) return;
+    setShipTo(c.ship_address ?? c.bill_address ?? "");
+    setBuyer(c.buyer ?? "");
+    setPayTerms(c.terms ?? "");
   }
 
-  function patchLot(i: number, lotId: string, qty: string) {
-    setLines((prev) => prev.map((l, n) => (n === i ? { ...l, lots: l.lots.map((x) => (x.lotId === lotId ? { ...x, qty } : x)) } : l)));
+  function removeLine(i: number) {
+    const l = lines[i];
+    if (l.id) setRemoved((p) => [...p, l.id!]);
+    setLines((prev) => prev.filter((_, n) => n !== i));
+    // Bag lines are remembered by position.
+    setBags((b) => (b ? { ...b, lines: b.lines.filter((p) => p !== i + 1).map((p) => (p > i + 1 ? p - 1 : p)) } : b));
   }
 
-  function addLine(itemId: string) {
-    const item = items.find((i) => i.id === itemId);
-    if (!item) return;
-    setLines((prev) => [...prev, { itemId, description: itemDescription(item), price: "", qty: "", lots: [] }]);
-  }
-
-  async function create() {
+  async function save() {
     setError(null);
-    if (lines.length === 0) return setError("Add at least one line.");
+    if (!orderNumber.trim()) return setError("Enter the order number.");
+    if (!customerName) return setError("Pick the customer.");
+    if (lines.length === 0) return setError("Add at least one item.");
     if (lines.some((l) => !(lineQty(l) > 0))) return setError("Every line needs a quantity.");
+    if (delivered) {
+      if (moneyLines.some((l) => !l.price)) return setError("A delivered order needs a delivered price on every line.");
+      if (!freightVendor) return setError("Pick the delivered vendor (who is hauling it).");
+      if (!deliveryDate) return setError("Enter the delivery day.");
+      if (!deliveryTime.trim()) return setError(deliveryType === "appt" ? "Enter the appointment time." : "Enter the receiving hours.");
+    }
     setBusy(true);
     try {
-      const res = await createSalesOrderFromInventory({
+      const res = await saveOrder({
+        id: order?.id ?? null,
         orderNumber,
-        customerId: customerId || null,
+        customerName,
         customerPo,
         shipDate: shipDate || null,
-        notes,
-        lines: lines.map((l) => ({
-          itemId: l.itemId,
-          price: l.price.trim() === "" ? null : num(l.price),
-          qty: num(l.qty),
-          lots: l.lots.map((x) => ({ lotId: x.lotId, qty: num(x.qty) })).filter((x) => x.qty > 0),
-        })),
+        warehouseId: warehouseId || null,
+        shipTo,
+        buyer,
+        payTerms,
+        delivered,
+        deliveryType: delivered ? deliveryType : null,
+        deliveryDate: delivered ? deliveryDate || null : null,
+        deliveryTime: delivered ? deliveryTime : "",
+        freightVendor: delivered ? freightVendor : "",
+        freightCost: delivered ? num(freightCost) || null : null,
+        temp,
+        bags: bags && bags.lines.length > 0 ? bags : null,
+        notes: [...notes.filter((n) => n.text.trim()), ...derivedNotes],
+        charges,
+        removed,
+        lines: lines.map((l) => ({ id: l.id ?? null, itemId: l.itemId, price: l.price.trim() === "" ? null : num(l.price), qty: lineQty(l), lots: l.lots.map((x) => ({ lotId: x.lotId, qty: num(x.qty) })).filter((x) => x.qty > 0) })),
       });
       if ("error" in res) setError(res.error);
       else {
-        onCreated();
+        onSaved();
         onClose();
       }
     } catch {
-      setError("Couldn't create the order - try again.");
+      setError("Couldn't save the order - try again.");
     } finally {
       setBusy(false);
     }
   }
 
+  async function remove() {
+    if (!order || !(await confirm(`Delete order ${order.order_number} and all its lines?`))) return;
+    setBusy(true);
+    await deleteSalesOrder(order.id);
+    onSaved();
+    onClose();
+  }
+
+  const toggle = (on: boolean) => `rounded-md border px-3 py-1 text-sm font-medium ${on ? "border-green-600 bg-green-600 text-white" : "border-black/20 hover:bg-black/5"}`;
+  const bagPallets = bags ? (bags.pallets ?? palletsFor(moneyLines.filter((l) => bags.lines.includes(l.position)))) : 0;
+  const anyShipped = lines.some((l) => (l.shipped ?? 0) > 0);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-10" onClick={() => !busy && onClose()}>
-      <div className="w-full max-w-4xl space-y-4 rounded-xl bg-white p-5 text-black shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div>
-          <h2 className="text-lg font-bold">New sales order</h2>
-          <p className="text-xs text-black/60">Add the customer, price and details. Lots you ticked on Inventory go on the order exactly as picked.</p>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-8">
+      <div className="w-full max-w-5xl space-y-4 rounded-xl bg-white p-5 text-black shadow-2xl">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="text-lg font-bold">{order ? `Sales order ${order.order_number}` : "New sales order"}</h2>
+          {order && (
+            <Link href={`/shipping-receiving/documents?order=${order.id}`} className="text-sm font-medium text-blue-600 hover:underline">
+              Documents
+            </Link>
+          )}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -121,17 +232,10 @@ export default function SalesOrderModal({
             Order #
             <input value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} className={field} />
           </label>
-          <label className={label}>
+          <div className={label}>
             Customer
-            <select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className={field}>
-              <option value="">--</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            <SearchSelect ariaLabel="Customer" value={customerName} options={customers.map((c) => c.name)} onChange={pickCustomer} placeholder="Type to find" className={field} />
+          </div>
           <label className={label}>
             Customer PO
             <input value={customerPo} onChange={(e) => setCustomerPo(e.target.value)} className={field} />
@@ -140,67 +244,94 @@ export default function SalesOrderModal({
             Ship date
             <input type="date" value={shipDate} onChange={(e) => setShipDate(e.target.value)} className={field} />
           </label>
+          <label className={label}>
+            Ships from
+            <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className={field}>
+              {warehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={label}>
+            Buyer
+            <input value={buyer} onChange={(e) => setBuyer(e.target.value)} className={field} />
+          </label>
+          <label className={label}>
+            Pay terms
+            <input value={payTerms} onChange={(e) => setPayTerms(e.target.value)} className={field} />
+          </label>
+          <label className={`${label} row-span-2`}>
+            Ship to
+            <textarea rows={3} value={shipTo} onChange={(e) => setShipTo(e.target.value)} className={field} />
+          </label>
         </div>
-        <label className={label}>
-          Notes
-          <input value={notes} onChange={(e) => setNotes(e.target.value)} className={field} />
-        </label>
 
-        <div className="rounded-lg border border-black/10">
+        <div className="space-y-2 rounded-lg border border-black/10 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold">Sales terms</span>
+            <button onClick={() => setDelivered(false)} className={toggle(!delivered)}>
+              FOB
+            </button>
+            <button onClick={() => setDelivered(true)} className={toggle(delivered)}>
+              Delivered
+            </button>
+          </div>
+          {delivered && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className={label}>
+                Delivered vendor
+                <SearchSelect ariaLabel="Delivered vendor" value={freightVendor} options={vendorNames} onChange={setFreightVendor} placeholder="Carrier" className={field} />
+              </div>
+              <label className={label}>
+                Freight cost (total)
+                <input inputMode="decimal" value={freightCost} onChange={(e) => setFreightCost(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" className={field} />
+              </label>
+              <div className={label}>
+                Delivery
+                <div className="flex gap-1">
+                  <button onClick={() => setDeliveryType("appt")} className={toggle(deliveryType === "appt")}>
+                    Appt
+                  </button>
+                  <button onClick={() => setDeliveryType("fcfs")} className={toggle(deliveryType === "fcfs")}>
+                    FCFS
+                  </button>
+                </div>
+              </div>
+              <label className={label}>
+                Day
+                <input type="date" value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={field} />
+              </label>
+              <label className={label}>
+                {deliveryType === "appt" ? "Appointment time" : "Receiving hours"}
+                <input value={deliveryTime} onChange={(e) => setDeliveryTime(e.target.value)} placeholder={deliveryType === "appt" ? "e.g. 6:00 AM" : "e.g. 5 AM - 1 PM"} className={field} />
+              </label>
+            </div>
+          )}
+        </div>
+
+        <div className="overflow-x-auto rounded-lg border border-black/10">
           <table className="w-full text-sm">
             <thead className="bg-black/5 text-left text-xs">
               <tr>
                 <th className="px-2 py-2">Item</th>
                 <th className="w-28 px-2 py-2 text-right">Cases</th>
-                <th className="w-28 px-2 py-2 text-right">Price</th>
+                <th className="w-32 px-2 py-2 text-right">{delivered ? "Delivered price" : "FOB price"}</th>
+                {delivered && <th className="w-24 px-2 py-2 text-right">FOB</th>}
+                <th className="w-28 px-2 py-2 text-right">Amount</th>
                 <th className="w-8 px-2 py-2" />
               </tr>
             </thead>
             <tbody>
               {lines.map((l, i) => {
-                const expanded = openLine.has(i);
+                const fob = delivered ? fobPrice(moneyLines[i], charges, moneyLines) : null;
                 return (
-                  <tr key={`${l.itemId}-${i}`} className="border-t border-black/10 align-top">
+                  <tr key={l.id ?? `${l.itemId}-${i}`} className="border-t border-black/10 align-top">
                     <td className="px-2 py-1.5">
-                      <div className="flex items-center gap-1">
-                        {l.lots.length > 0 && (
-                          <button
-                            onClick={() =>
-                              setOpenLine((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(i)) next.delete(i);
-                                else next.add(i);
-                                return next;
-                              })
-                            }
-                            aria-expanded={expanded}
-                            aria-label={expanded ? "Hide lots" : "Show lots"}
-                            className="text-black/60"
-                          >
-                            <svg viewBox="0 0 24 24" className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M9 6l6 6-6 6" />
-                            </svg>
-                          </button>
-                        )}
-                        <span className="font-medium">{l.description}</span>
-                        {l.lots.length > 0 && <span className="text-xs text-black/50">- {l.lots.length} lot{l.lots.length === 1 ? "" : "s"}</span>}
-                      </div>
-                      {l.lots.length > 0 && expanded && (
-                        <table className="mt-1 w-full text-xs">
-                          <tbody>
-                            {l.lots.map((x) => (
-                              <tr key={x.lotId} className="border-t border-black/5">
-                                <td className="py-1 pl-5">Lot {x.lotNumber || "-"}</td>
-                                <td className="py-1 text-black/60">{x.received ? `Received ${Number(x.received.slice(5, 7))}/${Number(x.received.slice(8, 10))}` : ""}</td>
-                                <td className="py-1 text-right text-black/50">{x.free.toLocaleString("en-US")} left</td>
-                                <td className="w-24 py-1 pl-2">
-                                  <input inputMode="numeric" value={x.qty} onChange={(e) => patchLot(i, x.lotId, e.target.value.replace(/[^0-9.]/g, ""))} className={`${field} text-right`} />
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
+                      <div className="font-medium">{l.description}</div>
+                      {l.lots.length > 0 && <div className="text-xs text-black/50">{l.lots.map((x) => `Lot ${x.lotNumber || "-"}: ${x.qty || 0}`).join(" · ")}</div>}
+                      {(l.shipped ?? 0) > 0 && <div className="text-xs text-black/50">{l.shipped} already shipped</div>}
                     </td>
                     <td className="px-2 py-1.5">
                       {l.lots.length > 0 ? (
@@ -212,49 +343,152 @@ export default function SalesOrderModal({
                     <td className="px-2 py-1.5">
                       <input inputMode="decimal" value={l.price} onChange={(e) => patchLine(i, { price: e.target.value.replace(/[^0-9.]/g, "") })} placeholder="0.00" className={`${field} text-right`} />
                     </td>
-                    <td className="px-2 py-1.5">
-                      <button onClick={() => setLines((prev) => prev.filter((_, n) => n !== i))} className="text-xs font-medium text-red-600 hover:underline" aria-label="Remove line">
-                        ✕
-                      </button>
+                    {delivered && <td className="px-2 py-2.5 text-right font-semibold tabular-nums">{fob === null ? "-" : fob.toFixed(4)}</td>}
+                    <td className="px-2 py-2.5 text-right tabular-nums">{money(round2(lineQty(l) * num(l.price)))}</td>
+                    <td className="px-2 py-2.5">
+                      {!(l.shipped ?? 0) && (
+                        <button onClick={() => removeLine(i)} className="text-xs font-medium text-red-600" aria-label="Remove line">
+                          ✕
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
               })}
               {lines.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="px-3 py-4 text-center text-black/40">
-                    No lines yet - add an item below, or tick lines on Inventory.
+                  <td colSpan={delivered ? 6 : 5} className="px-3 py-4 text-center text-black/40">
+                    No items yet.
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button onClick={() => setPicking(true)} className="rounded-md border border-green-600 px-3 py-1 text-sm font-medium text-green-700 hover:bg-green-50">
+            + Add items
+          </button>
+          <button onClick={() => setChargesOpen(true)} className="rounded-md border border-black/20 px-3 py-1 text-sm font-medium hover:bg-black/5">
+            Charges{charges.length ? ` (${charges.length})` : ""}
+          </button>
+          <label className="flex items-center gap-1.5 text-sm">
+            <input type="checkbox" checked={!!temp} onChange={(e) => setTemp(e.target.checked ? "nongps" : null)} /> Temp recorder
+          </label>
+          {temp && (
+            <span className="flex gap-1">
+              <button onClick={() => setTemp("gps")} className={toggle(temp === "gps")}>
+                GPS
+              </button>
+              <button onClick={() => setTemp("nongps")} className={toggle(temp === "nongps")}>
+                Non GPS
+              </button>
+            </span>
+          )}
+          <label className="flex items-center gap-1.5 text-sm">
+            <input type="checkbox" checked={!!bags} onChange={(e) => setBags(e.target.checked ? { lines: [], pallets: null, vendor: defaultHouse?.name ?? null } : null)} /> Bags
+          </label>
+          <span className="ml-auto text-sm">
+            {flatTotal(charges) > 0 && <span className="mr-3">Flat charges {money(flatTotal(charges))}</span>}
+            <b>Order total {money(round2(productTotal(moneyLines) + flatTotal(charges)))}</b>
+          </span>
+        </div>
 
-        <select
-          value=""
-          onChange={(e) => e.target.value && addLine(e.target.value)}
-          className={`${field} max-w-md`}
-          aria-label="Add an item"
-        >
-          <option value="">+ Add an item...</option>
-          {sortedItems.map((i) => (
-            <option key={i.id} value={i.id}>
-              {itemDescription(i)}
-            </option>
+        {bags && (
+          <div className="space-y-2 rounded-lg border border-black/10 p-3 text-sm">
+            <div className="text-xs font-semibold">Bag which products?</div>
+            {lines.map((l, i) => (
+              <label key={i} className="flex items-center gap-2">
+                <input type="checkbox" checked={bags.lines.includes(i + 1)} onChange={(e) => setBags({ ...bags, pallets: null, lines: e.target.checked ? [...bags.lines, i + 1] : bags.lines.filter((p) => p !== i + 1) })} />
+                {lineQty(l)} cs {l.description}
+              </label>
+            ))}
+            <div className="flex flex-wrap items-end gap-3">
+              <label className={label}>
+                Pallets
+                <input inputMode="numeric" value={bags.pallets ?? (bagPallets || "")} onChange={(e) => setBags({ ...bags, pallets: e.target.value === "" ? null : num(e.target.value) })} className={`${field} !w-24`} />
+              </label>
+              <div className={`${label} w-56`}>
+                Bagged by
+                <SearchSelect ariaLabel="Bagged by" value={bags.vendor ?? ""} options={vendors} onChange={(v) => setBags({ ...bags, vendor: v || null })} placeholder="Type a vendor" className={field} />
+              </div>
+              {bags.lines.length > 0 && bagPallets === 0 && <span className="text-xs text-amber-700">These items have no Qty per pallet - type the pallets.</span>}
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-1">
+          <div className="flex items-end justify-between">
+            <span className="text-xs font-semibold">Notes (nothing ticked = internal only)</span>
+            <span className="flex text-[11px] font-semibold text-black/60">
+              {NOTE_BOXES.map((b) => (
+                <span key={b.key} title={b.title} className="w-9 text-center">
+                  {b.label}
+                </span>
+              ))}
+              <span className="w-6" />
+            </span>
+          </div>
+          {[...notes, ...derivedNotes].map((n, i) => (
+            <div key={i} className="flex items-center">
+              <input
+                value={n.text}
+                readOnly={n.auto}
+                autoFocus={focusNote === i}
+                onChange={(e) => patchNote(i, { text: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || n.auto) return;
+                  e.preventDefault();
+                  setNotes((prev) => [...prev.slice(0, i + 1), emptyNote(), ...prev.slice(i + 1)]);
+                  setFocusNote(i + 1);
+                }}
+                placeholder="Type a note, Enter for a new line"
+                className={`${field} ${n.auto ? "!bg-black/5" : ""}`}
+              />
+              {NOTE_BOXES.map((b) => (
+                <span key={b.key} className="w-9 shrink-0 text-center">
+                  <input type="checkbox" aria-label={b.title} title={b.title} checked={n[b.key]} disabled={n.auto} onChange={(e) => patchNote(i, { [b.key]: e.target.checked })} />
+                </span>
+              ))}
+              <span className="w-6 shrink-0 text-center">
+                {!n.auto && notes.length > 1 && (
+                  <button onClick={() => setNotes((prev) => prev.filter((_, x) => x !== i))} className="text-xs text-red-600" aria-label="Remove note">
+                    ✕
+                  </button>
+                )}
+              </span>
+            </div>
           ))}
-        </select>
+          <button onClick={() => { setNotes((p) => [...p, emptyNote()]); setFocusNote(notes.length); }} className="text-xs font-medium text-green-700 hover:underline">
+            + Add note line
+          </button>
+        </div>
 
         {error && <p className="text-sm text-red-600">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <button onClick={onClose} disabled={busy} className="rounded-md border border-black/20 px-3 py-1.5 text-sm hover:bg-black/5">
+        <div className="flex items-center gap-2">
+          {order && !anyShipped && (
+            <button onClick={() => void remove()} disabled={busy} className="mr-auto text-sm font-medium text-red-600 hover:underline">
+              Delete order
+            </button>
+          )}
+          <button onClick={onClose} disabled={busy} className="ml-auto rounded-md border border-black/20 px-3 py-1.5 text-sm hover:bg-black/5">
             Cancel
           </button>
-          <button onClick={create} disabled={busy} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60">
-            {busy ? "Creating..." : "Create Order"}
+          <button onClick={() => void save()} disabled={busy} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60">
+            {busy ? "Saving..." : order ? "Save changes" : "Create Order"}
           </button>
         </div>
       </div>
+
+      {chargesOpen && <ChargesWindow auto={auto} manual={manualNow} lines={moneyLines} types={types} warehouses={warehouses} prices={warehousePrices} vendors={vendors} delivered={delivered} onManual={setManual} onClose={() => setChargesOpen(false)} />}
+      {picking &&
+        renderPicker(
+          (picked) => {
+            setLines((prev) => [...prev, ...picked]);
+            setPicking(false);
+          },
+          () => setPicking(false),
+        )}
     </div>
   );
 }

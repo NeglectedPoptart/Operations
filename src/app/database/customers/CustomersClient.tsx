@@ -129,7 +129,7 @@ function CustomerRow({
   onDelete: () => void;
   busy: boolean;
 }) {
-  const field = (k: "name" | "to_emails" | "cc_emails" | "contact_name" | "phone" | "email" | "terms", text: string, placeholder?: string, wide?: boolean) => (
+  const field = (k: "name" | "to_emails" | "cc_emails" | "contact_name" | "phone" | "email" | "terms" | "buyer", text: string, placeholder?: string, wide?: boolean) => (
     <div className={wide ? "sm:col-span-2" : ""}>
       <label className={label}>{text}</label>
       <input key={`${c.id}-${k}-${c[k] ?? ""}`} defaultValue={c[k] ?? ""} placeholder={placeholder} onBlur={(e) => e.target.value.trim() !== (c[k] ?? "").trim() && onPatch({ [k]: e.target.value })} className={input} />
@@ -152,7 +152,19 @@ function CustomerRow({
             {field("contact_name", "Contact")}
             {field("phone", "Phone")}
             {field("email", "Contact email")}
-            {field("terms", "Terms")}
+            {field("terms", "Pay terms", "e.g. 21 Days From Shipping Date")}
+            {field("buyer", "Buyer")}
+            {(
+              [
+                ["bill_address", "Sold To address (prints on documents)"],
+                ["ship_address", "Ship To address"],
+              ] as const
+            ).map(([k, text]) => (
+              <div key={k}>
+                <label className={label}>{text}</label>
+                <textarea key={`${c.id}-${k}-${c[k] ?? ""}`} defaultValue={c[k] ?? ""} rows={3} onBlur={(e) => e.target.value.trim() !== (c[k] ?? "").trim() && onPatch({ [k]: e.target.value })} className={input} />
+              </div>
+            ))}
             <div className="sm:col-span-2">
               <label className={label}>Notes</label>
               <textarea key={`${c.id}-notes-${c.notes ?? ""}`} defaultValue={c.notes ?? ""} rows={2} onBlur={(e) => e.target.value.trim() !== (c.notes ?? "").trim() && onPatch({ notes: e.target.value })} className={input} />

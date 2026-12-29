@@ -38,6 +38,8 @@ export default async function DatabasePage() {
     customers: canOpen("/database/customers"),
     emailGroups: Boolean(admin),
     vendors: canOpen("/shipping-receiving/inventory"),
+    charges: canOpen("/database/charges"),
+    warehouses: canOpen("/database/warehouses"),
   };
 
   return <DatabaseMap stats={stats} open={open} />;
