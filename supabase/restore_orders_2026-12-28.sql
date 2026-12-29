@@ -1,15 +1,26 @@
--- Puts back the 12/28 orders list (lines, marks and notes) that a failed screenshot paste removed.
--- Taken from Change History. It only adds lines that are missing, so running it twice does nothing extra.
-with gone as (
-  select changes, at from change_log
+-- Puts back the 12/28 orders list (lines, marks and notes) removed by the failed paste at 6:14 PM on 12/28.
+-- Taken from Change History. Safe to run twice.
+create temp table gone on commit drop as
+  select changes from change_log
   where table_name = 'daily_order_rows' and action = 'DELETE' and changes ->> 'list_date' = '2026-12-28'
-), wipe as (
-  -- the last time several lines came out at once
-  select at from gone group by at having count(*) > 1 order by at desc limit 1
-)
+    and at >= '2026-12-28 18:14:00-06' and at < '2026-12-28 18:15:00-06';
+
+-- If you already pasted again, give those lines their notes and marks back.
+update daily_order_rows r set
+  note = coalesce(r.note, g.changes ->> 'note'),
+  mark = case when r.mark = 'none' then coalesce(g.changes ->> 'mark', 'none') else r.mark end,
+  ot_required = r.ot_required or coalesce((g.changes ->> 'ot_required')::boolean, false),
+  for_tomorrow = r.for_tomorrow or coalesce((g.changes ->> 'for_tomorrow')::boolean, false),
+  shipped = r.shipped or coalesce((g.changes ->> 'shipped')::boolean, false),
+  on_site = r.on_site or coalesce((g.changes ->> 'on_site')::boolean, false),
+  on_site_at = coalesce(r.on_site_at, (g.changes ->> 'on_site_at')::timestamptz)
+from gone g
+where r.list_date = '2026-12-28' and r.order_no is not distinct from (g.changes ->> 'order_no');
+
+-- Put back the lines that are missing.
 insert into daily_order_rows
 select (jsonb_populate_record(null::daily_order_rows, g.changes || jsonb_build_object('created_at', now(), 'updated_at', now()))).*
-from gone g join wipe w on w.at = g.at
+from gone g
 where not exists (
   select 1 from daily_order_rows r where r.list_date = '2026-12-28' and r.order_no is not distinct from (g.changes ->> 'order_no')
 );
