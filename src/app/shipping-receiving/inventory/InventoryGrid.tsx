@@ -300,7 +300,7 @@ export default function InventoryGrid({
       <button
         onClick={() => setBreakdown({ keys: list.map((r) => r.key), column, title: `${column === "inFrom" ? "In transit" : "On floor"} - ${name}` })}
         title="Click to see the POs"
-        className="w-full text-right text-blue-700 underline decoration-dotted underline-offset-2 hover:bg-blue-50"
+        className="w-full text-right text-blue-700 underline decoration-dotted underline-offset-2 hover:bg-blue-50 dark:text-sky-400 dark:hover:bg-blue-900 dark:hover:text-white"
       >
         {fmt(value)}
       </button>

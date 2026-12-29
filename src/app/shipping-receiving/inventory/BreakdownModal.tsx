@@ -19,7 +19,7 @@ export interface Source {
 const short = (iso: string | null) => (iso ? `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}/${iso.slice(0, 4)}` : "");
 
 export default function BreakdownModal({ title, sources, onOpenPo, onClose }: { title: string; sources: Source[]; onOpenPo: (poId: string, whse: string) => void; onClose: () => void }) {
-  const cell = "border-r border-b border-[#cfcfcf] px-2 py-0.5";
+  const cell = "border-r border-b border-[#cfcfcf] px-2 py-1 dark:border-white/20";
   const total = sources.reduce((s, x) => s + x.qty, 0);
   const sorted = [...sources].sort((a, b) => a.document.localeCompare(b.document, undefined, { numeric: true }) || a.product.localeCompare(b.product));
 
@@ -33,9 +33,9 @@ export default function BreakdownModal({ title, sources, onOpenPo, onClose }: { 
             Close
           </button>
         </div>
-        <div className="max-h-[65vh] overflow-auto rounded border border-[#9a9a9a]">
-          <table className="w-full border-collapse whitespace-nowrap text-[12px]">
-            <thead className="sticky top-0 bg-[#ececec] text-left">
+        <div className="max-h-[65vh] overflow-auto rounded border border-[#9a9a9a] dark:border-white/30">
+          <table className="w-full border-collapse whitespace-nowrap text-[13px]">
+            <thead className="sticky top-0 bg-[#ececec] text-left dark:bg-[#3a424c] dark:text-white">
               <tr>
                 {["Type", "Document", "Name", "Product", "Whse", "Date", "Received", "Qty"].map((h) => (
                   <th key={h} className={`${cell} ${h === "Qty" ? "text-right" : ""}`}>
@@ -50,7 +50,7 @@ export default function BreakdownModal({ title, sources, onOpenPo, onClose }: { 
                   key={i}
                   onDoubleClick={() => s.poId && onOpenPo(s.poId, s.whse)}
                   title={s.poId ? "Double-click to open this PO" : undefined}
-                  className={s.poId ? "cursor-pointer select-none hover:bg-blue-50" : ""}
+                  className={`dark:text-white ${s.poId ? "cursor-pointer select-none hover:bg-blue-50 dark:hover:bg-blue-900" : ""}`}
                 >
                   <td className={cell}>{s.type}</td>
                   <td className={`${cell} font-semibold`}>
@@ -70,7 +70,7 @@ export default function BreakdownModal({ title, sources, onOpenPo, onClose }: { 
                   <td className={`${cell} text-right tabular-nums`}>{s.qty.toLocaleString("en-US")}</td>
                 </tr>
               ))}
-              <tr className="bg-[#dcdcdc] font-bold">
+              <tr className="bg-[#dcdcdc] font-bold dark:bg-[#3a424c] dark:text-white">
                 <td className={cell} colSpan={7}>
                   Total
                 </td>
