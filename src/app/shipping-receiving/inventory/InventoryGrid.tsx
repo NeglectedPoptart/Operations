@@ -15,7 +15,7 @@ import type { OrderDraftLine } from "./SalesOrderModal";
 //   In.T       on its way (expected inbounds, open POs)
 //   Old Age    on floor, received more than OLD_AGE_DAYS ago
 //   Order      open sales-order cases not yet shipped
-//   Avl        On floor - Order
+//   Avl        On floor + In.T - Order
 // A row with more than one lot folds out to its lots (lot #, date received, cases left). Tick a line - or a lot - to add it
 // to the running list, then Create Order.
 
@@ -252,7 +252,7 @@ export default function InventoryGrid({
     }
 
     for (const r of rowMap.values()) {
-      r.avl = r.onFloor - r.order;
+      r.avl = r.onFloor + r.inT - r.order;
       r.lots.sort((a, b) => (a.received ?? "").localeCompare(b.received ?? ""));
     }
     const warehouseNames = [...new Set([...rowMap.values()].map((r) => r.whse))].sort((a, b) => a.localeCompare(b));
