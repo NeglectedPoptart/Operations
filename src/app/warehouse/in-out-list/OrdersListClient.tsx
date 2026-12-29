@@ -5,10 +5,11 @@ import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import { isReadyOrder, type ReadyKeys } from "@/lib/readyOrders";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderOnSite, setOrderOt, setOrderShipped, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
+import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface OrderListRow {
+  truck_group?: number | null;
   id: string;
   list_date: string;
   position: number;
@@ -107,6 +108,8 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   // On-screen filter: show only these colours (none picked = everything).
   const [filter, setFilter] = useState<InboundMark[]>([]);
   const [printOpen, setPrintOpen] = useState(false);
+  // Orders ticked to be put on one truck
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const [printDays, setPrintDays] = useState<string[]>(["today", "tomorrow"]);
   const [printMarks, setPrintMarks] = useState<InboundMark[]>(["yellow", "green", "black", "none"]);
   // Orders whose notes area is open underneath.
@@ -118,7 +121,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
       return n;
     });
 
-  useEffect(() => setRows(initialRows), [initialRows]);
+  useEffect(() => { setRows(initialRows); setPicked(new Set()); }, [initialRows]);
 
   // The OT email window
   const [otOpen, setOtOpen] = useState(false);
@@ -286,9 +289,19 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   // Green means Ready and the order stays where it is.
   // Every table reads smallest order number to largest.
   const sorted = [...rows].sort((x, y) => (x.order_no ?? "").replace(/\*/g, "").localeCompare((y.order_no ?? "").replace(/\*/g, ""), undefined, { numeric: true }));
-  const shippedRows = sorted.filter((r) => r.shipped);
-  const todayRows = sorted.filter((r) => !r.shipped && !r.for_tomorrow);
-  const tomorrowRows = sorted.filter((r) => !r.shipped && r.for_tomorrow);
+  // Orders linked to one truck sit together, where the truck's first order falls.
+  const grouped: OrderListRow[] = [];
+  const placed = new Set<number>();
+  for (const r of sorted) {
+    if (!r.truck_group) grouped.push(r);
+    else if (!placed.has(r.truck_group)) {
+      placed.add(r.truck_group);
+      grouped.push(...sorted.filter((x) => x.truck_group === r.truck_group));
+    }
+  }
+  const shippedRows = grouped.filter((r) => r.shipped);
+  const todayRows = grouped.filter((r) => !r.shipped && !r.for_tomorrow);
+  const tomorrowRows = grouped.filter((r) => !r.shipped && r.for_tomorrow);
 
   const filtered = (list: OrderListRow[]) => (filter.length === 0 ? list : list.filter((r) => filter.includes(shownMark(r))));
   const flip = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
@@ -305,7 +318,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
           .map((r) => {
             const m = PRINT_MARKS.find((x) => x.mark === shownMark(r))!;
             const note = [r.ot_required ? "OT REQUIRED" : "", r.note ?? ""].filter(Boolean).join("\n");
-            return `<tr style="background:${m.bg};color:${m.color}">${PRINT_COLUMNS.map((k) => `<td>${escHtml(r[k])}</td>`).join("")}<td class="note">${escHtml(note)}</td></tr>`;
+            return `<tr style="background:${m.bg};color:${m.color}">${PRINT_COLUMNS.map((k) => `<td>${escHtml(r[k])}${k === "order_no" && r.truck_group ? ` <b>T${r.truck_group}</b>` : ""}</td>`).join("")}<td class="note">${escHtml(note)}</td></tr>`;
           })
           .join("");
         return `<h2>${d.label} (${list.length})</h2>` + (list.length === 0 ? "<p>No orders.</p>" : `<table><thead><tr>${PRINT_HEADS.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`);
@@ -328,6 +341,17 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   const isDirect = (r: OrderListRow) => (r.wh ?? "").replace(/\*/g, "").trim().padStart(2, "0") === "02";
   const warehouseRows = todayRows.filter((r) => !isDirect(r));
   const directRows = todayRows.filter(isDirect);
+
+  async function truck(group: boolean) {
+    const ids = [...picked];
+    const res = await setOrderTruck(listDate, ids, group);
+    if ("error" in res) {
+      setError(res.error);
+      return;
+    }
+    setRows((p) => p.map((r) => (picked.has(r.id) ? { ...r, truck_group: res.truck } : r)));
+    setPicked(new Set());
+  }
 
   const renderTable = (list: OrderListRow[]) => (
   <div className="overflow-x-auto rounded-lg border border-black/15 dark:border-white/15">
@@ -357,6 +381,17 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
             >
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
                 <span className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    title="Tick orders that ship on the same truck"
+                    aria-label={`Tick order ${r.order_no ?? ""} to link it to a truck`}
+                    checked={picked.has(r.id)}
+                    onChange={() => setPicked((p) => { const n = new Set(p); if (!n.delete(r.id)) n.add(r.id); return n; })}
+                    className="h-3.5 w-3.5"
+                  />
+                  <span className="w-6 text-center">
+                    {r.truck_group ? <span className="rounded bg-blue-600 px-1 text-[10px] font-bold text-white" title="Same truck as the other orders with this number">T{r.truck_group}</span> : null}
+                  </span>
                   {MARKS.map((x) => (
                     <button
                       key={x.mark}
@@ -564,6 +599,20 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
                 {m.label} ({count(m.mark)})
               </button>
             ))}
+            {picked.size > 0 && (
+              <span className="flex items-center gap-1.5 rounded-md border border-blue-500 bg-blue-50 px-2 py-0.5 text-blue-900">
+                {picked.size} ticked
+                <button onClick={() => void truck(true)} disabled={picked.size < 2} className="rounded bg-blue-600 px-2 py-0.5 font-semibold text-white disabled:opacity-40">
+                  Same truck
+                </button>
+                <button onClick={() => void truck(false)} className="rounded border border-blue-600 px-2 py-0.5 font-semibold">
+                  Separate trucks
+                </button>
+                <button onClick={() => setPicked(new Set())} className="underline">
+                  clear
+                </button>
+              </span>
+            )}
             {filter.length > 0 && (
               <button onClick={() => setFilter([])} className="font-semibold text-blue-600 hover:underline">
                 Show all

@@ -293,6 +293,7 @@ interface OtItem {
   line: string; // the one-line text
   cells: string[];
   loads?: number;
+  truck?: number | null; // orders linked to one truck share this
 }
 interface OtTable {
   headers: string[];
@@ -538,6 +539,7 @@ ${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
 // ---- OT email for the Orders tab --------------------------------------------------------------------------
 
 interface OtOrder {
+  truck_group?: number | null;
   for_tomorrow?: boolean;
   wh: string | null;
   order_no: string | null;
@@ -559,11 +561,14 @@ const orderLine = (o: OtOrder) =>
 
 const orderOtItems = (rows: OtOrder[]): OtItem[] =>
   // Notes can run over several lines on the page; in the email they sit on one.
-  rows.map((r) => ({ ...r, note: r.note?.replace(/\s*\n\s*/g, "; ") ?? null })).map((o) => ({
+  [...rows]
+    .sort((a, b) => (a.truck_group ?? 1e9) - (b.truck_group ?? 1e9))
+    .map((r) => ({ ...r, note: r.note?.replace(/\s*\n\s*/g, "; ") ?? null })).map((o) => ({
+    truck: o.truck_group ?? null,
     key: (o.order_no ?? o.po ?? o.name ?? "").trim(),
     short: `Order ${o.order_no ?? o.po ?? ""}`.trim(),
-    line: orderLine(o),
-    cells: [o.order_no ?? "", o.po ?? "", o.name || o.customer || "", o.ship_to ?? "", o.truck_id ?? "", o.eta ?? "", o.door ?? "", o.qty ?? "", o.pallets ?? "", o.status ?? "", o.note ?? ""],
+    line: orderLine(o) + (o.truck_group ? ` - Same truck T${o.truck_group}` : ""),
+    cells: [`${o.order_no ?? ""}${o.truck_group ? ` (truck T${o.truck_group})` : ""}`, o.po ?? "", o.name || o.customer || "", o.ship_to ?? "", o.truck_id ?? "", o.eta ?? "", o.door ?? "", o.qty ?? "", o.pallets ?? "", o.status ?? "", o.note ?? ""],
   }));
 const ORDER_OT_TABLE: OtTable = { headers: ["Order", "PO", "Customer / Name", "Ship To", "Truck ID", "ETA", "Door", "Qty", "Pallets", "Status", "Note"], right: [7, 8], bold: 0 };
 
@@ -595,7 +600,10 @@ export async function sendOrdersOtEmail(listDate: string, input: { to: string; m
     table: ORDER_OT_TABLE,
     noun: "order",
     none: "No orders are marked OT required for this day.",
-    intro: (b, n) => `${b.sunday ? "Sunday overtime" : "Overtime"} will be required to load ${n} order${n === 1 ? "" : "s"} on ${dayName(b.date)}. Please plan the crew for ${n === 1 ? "it" : "them"}.`,
+    intro: (b, n) => {
+      const trucks = b.items.filter((i) => !i.truck).length + new Set(b.items.filter((i) => i.truck).map((i) => i.truck)).size;
+      return `${b.sunday ? "Sunday overtime" : "Overtime"} will be required to load ${n} order${n === 1 ? "" : "s"}${trucks !== n ? ` on ${trucks} truck${trucks === 1 ? "" : "s"}` : ""} on ${dayName(b.date)}. Please plan the crew for ${n === 1 ? "it" : "them"}.`;
+    },
   });
 }
 
@@ -617,11 +625,12 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
 
   const { data: old, error: oldError } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_order_rows/.test(oldError.message) ? ORDERS_SETUP : oldError.message };
-  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; tomorrow: boolean; onSite: string | null; shipped: boolean }[]>();
+  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; tomorrow: boolean; onSite: string | null; shipped: boolean; truck: number | null }[]>();
   for (const o of (old ?? []) as { wh: string | null; order_no: string | null; mark: string; note: string | null; ot_required: boolean; for_tomorrow?: boolean; on_site?: boolean; on_site_at?: string | null; shipped?: boolean }[]) {
-    if (o.mark === "none" && !o.note && !o.ot_required && !o.for_tomorrow && !o.on_site && !o.shipped) continue;
+    const truck = (o as { truck_group?: number | null }).truck_group ?? null;
+    if (o.mark === "none" && !o.note && !o.ot_required && !o.for_tomorrow && !o.on_site && !o.shipped && !truck) continue;
     const k = orderKey(o);
-    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, tomorrow: !!o.for_tomorrow, onSite: o.on_site ? (o.on_site_at ?? "") : null, shipped: !!o.shipped }]);
+    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, tomorrow: !!o.for_tomorrow, onSite: o.on_site ? (o.on_site_at ?? "") : null, shipped: !!o.shipped, truck }]);
   }
 
   const by = await personName(supabase, user);
@@ -629,7 +638,7 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
   const rows = read.rows.map((cells, position) => {
     const carry = carried.get(orderKey(cells))?.shift();
     if (carry) kept++;
-    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, shipped: carry?.shipped ?? false, for_tomorrow: carry?.tomorrow ?? false, on_site: carry?.onSite != null, on_site_at: carry?.onSite || null };
+    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, truck_group: carry?.truck ?? null, shipped: carry?.shipped ?? false, for_tomorrow: carry?.tomorrow ?? false, on_site: carry?.onSite != null, on_site_at: carry?.onSite || null };
     for (const c of DAILY_ORDER_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
     return row;
   });
@@ -668,6 +677,22 @@ export async function setOrderTomorrow(id: string, on: boolean): Promise<{ ok: t
   if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from("daily_order_rows").update({ for_tomorrow: on }).eq("id", id);
   return error ? { error: /for_tomorrow/.test(error.message) ? "Run migration 227 first (For tomorrow)." : error.message } : { ok: true };
+}
+
+// Puts the chosen orders on one truck (they share a number), or - with group false - takes them off their truck.
+export async function setOrderTruck(listDate: string, ids: string[], group: boolean): Promise<{ ok: true; truck: number | null } | { error: string }> {
+  const { supabase, user } = await staff();
+  if (!user) return { error: "You don't have access to this page." };
+  if (ids.length === 0 || (group && ids.length < 2)) return { error: "Tick at least two orders that ship on the same truck." };
+  let truck: number | null = null;
+  if (group) {
+    const { data, error: maxError } = await supabase.from("daily_order_rows").select("truck_group").eq("list_date", listDate).not("truck_group", "is", null).order("truck_group", { ascending: false }).limit(1);
+    if (maxError) return { error: /truck_group/.test(maxError.message) ? "Run migration 238 first (same-truck orders)." : maxError.message };
+    truck = ((data?.[0] as { truck_group?: number } | undefined)?.truck_group ?? 0) + 1;
+  }
+  const { error } = await supabase.from("daily_order_rows").update({ truck_group: truck }).in("id", ids);
+  if (error) return { error: /truck_group/.test(error.message) ? "Run migration 238 first (same-truck orders)." : error.message };
+  return { ok: true, truck };
 }
 
 // The truck for this order is on site (stamped with the time), or - with on false - not.
