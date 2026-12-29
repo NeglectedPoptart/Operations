@@ -11,7 +11,7 @@ export interface MapStats {
   cartons: number | null;
   labels: number | null;
   employees: number | null;
-  customers: number | null;
+  customers: number | null; vendors: number | null;
   emailGroups: number | null;
 }
 
@@ -33,7 +33,7 @@ const TABLES: Omit<NodeDef, "x" | "y">[] = [
   { key: "produce", label: "Produce", feeds: "Orders · Inventory · Mexico arrivals · QC · Sales sheets", href: "/database/produce" },
   { key: "growers", label: "Growers", feeds: "Mexico arrivals · QC · Accounting" },
   { key: "warehouses", label: "Warehouses", feeds: "Inventory · Logistics · Shipping" },
-  { key: "vendors", label: "Vendors", feeds: "Buyers · Accounting · Inbounds" },
+  { key: "vendors", label: "Vendors", feeds: "Buyers · Accounting · Inbounds", href: "/database/vendors" },
   { key: "customers", label: "Customers", feeds: "Customer ETA emails · Logistics list · Orders · Accounting", href: "/database/customers" },
   { key: "emailGroups", label: "Email Groups", feeds: "Old Age emails", href: "/database/email-groups" },
   { key: "employees", label: "Employees", feeds: "Org chart · Performance reviews · Schedules · Email signatures", href: "/database/employee-files" },
@@ -51,7 +51,7 @@ export default function DatabaseMap({ stats, open }: { stats: MapStats; open: Re
   const [active, setActive] = useState<NodeKey>("carriers");
   const nodes = NODES.map((d) => {
     const live = Boolean(d.href) && Boolean(open[d.key]);
-    const count: Record<string, string> = { carriers: `${n(stats.carriers)} live`, lanes: `${n(stats.lanes)} live`, produce: `${n(stats.commodities)} items live`, employees: `${n(stats.employees)} people`, customers: `${n(stats.customers)} live`, emailGroups: `${n(stats.emailGroups)} groups` };
+    const count: Record<string, string> = { carriers: `${n(stats.carriers)} live`, lanes: `${n(stats.lanes)} live`, produce: `${n(stats.commodities)} items live`, employees: `${n(stats.employees)} people`, customers: `${n(stats.customers)} live`, vendors: `${n(stats.vendors)} live`, emailGroups: `${n(stats.emailGroups)} groups` };
     const sub = d.href ? (live ? (count[d.key] ?? "live") : "restricted") : "planned";
     return { ...d, live, sub };
   });
@@ -65,6 +65,8 @@ export default function DatabaseMap({ stats, open }: { stats: MapStats; open: Re
           ? `${n(stats.commodities)} commodities, varieties and sizes - ${n(stats.cartons)} carton types - ${n(stats.labels)} product labels`
           : current.key === "customers"
             ? `${n(stats.customers)} customers - ETA email addresses, contacts, and which are HBW (sister company)`
+          : current.key === "vendors"
+            ? `${n(stats.vendors)} vendors - who Purchase Orders and Inbounds pick from`
           : current.key === "emailGroups"
             ? `${n(stats.emailGroups)} groups - who HOPS emails, by name`
           : current.key === "employees"
