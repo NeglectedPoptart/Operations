@@ -3,9 +3,10 @@
 import { Fragment, useMemo, useState } from "react";
 import { addDays, daysSince, todayISO } from "@/lib/dates";
 import { DEFAULT_WAREHOUSE, warehouseName } from "@/lib/warehouse";
-import type { SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrSoLineLot, SrVendor } from "@/lib/types";
+import type { SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrSoLineLot, SrVendor, SrCustomer } from "@/lib/types";
 import BreakdownModal, { type Source } from "./BreakdownModal";
 import EditPoModal from "./EditPoModal";
+import EditSoModal from "./EditSoModal";
 import type { OrderDraftLine } from "./SalesOrderModal";
 
 // The Inventory screen, laid out like the iSolve inventory grid: one block per commodity with a row per Comm - Variety /
@@ -60,9 +61,10 @@ export interface Row {
   avl: number;
   byDay: number[];
   lots: GridLot[];
-  // The POs / inbounds behind On floor and In.T.
+  // The POs / inbounds behind On floor and In.T, and the sales orders behind Order.
   floorFrom: Source[];
   inFrom: Source[];
+  orderFrom: Source[];
 }
 
 type Totals = Pick<Row, "onFloor" | "inT" | "oldAge" | "order" | "avl" | "byDay">;
@@ -96,9 +98,11 @@ export default function InventoryGrid({
   onItemSave,
   onCreateOrder,
   vendors,
+  customers,
   onChanged,
 }: {
   vendors: SrVendor[];
+  customers: SrCustomer[];
   onChanged: () => void;
   lots: SrInventoryLot[];
   items: SrItem[];
@@ -118,7 +122,8 @@ export default function InventoryGrid({
   const [price, setPrice] = useState<Record<string, string>>({});
 
   // The breakdown behind a clicked number, and the PO opened from it.
-  const [breakdown, setBreakdown] = useState<{ keys: string[]; column: "floorFrom" | "inFrom"; title: string } | null>(null);
+  const [breakdown, setBreakdown] = useState<{ keys: string[]; column: "floorFrom" | "inFrom" | "orderFrom"; title: string } | null>(null);
+  const [editSo, setEditSo] = useState<string | null>(null);
   const [editPo, setEditPo] = useState<{ id: string; whse: string } | null>(null);
 
   const today = todayISO();
@@ -159,6 +164,7 @@ export default function InventoryGrid({
           lots: [],
           floorFrom: [],
           inFrom: [],
+          orderFrom: [],
           ...blank(DAYS_AHEAD),
         };
         rowMap.set(key, row);
@@ -239,7 +245,10 @@ export default function InventoryGrid({
     for (const line of soLines) {
       const so = soById.get(line.so_id);
       if (!so || so.status !== "open") continue;
-      ensure(primaryWhse(line.item_id ?? "none"), line.item_id).order += Math.max(0, n(line.qty_ordered) - n(line.qty_shipped));
+      const due = Math.max(0, n(line.qty_ordered) - n(line.qty_shipped));
+      const row = ensure(primaryWhse(line.item_id ?? "none"), line.item_id);
+      row.order += due;
+      if (due > 0) row.orderFrom.push({ poId: null, inboundId: null, soId: so.id, type: "Order", document: so.order_number, name: customers.find((c) => c.id === so.customer_id)?.name ?? "", customerPo: so.customer_po ?? "", date: so.ship_date, received: null, product: rowDescription(row), whse: row.whse, qty: due });
     }
 
     for (const r of rowMap.values()) {
@@ -248,7 +257,7 @@ export default function InventoryGrid({
     }
     const warehouseNames = [...new Set([...rowMap.values()].map((r) => r.whse))].sort((a, b) => a.localeCompare(b));
     return { rows: [...rowMap.values()], warehouses: warehouseNames };
-  }, [lots, items, purchaseOrders, poLines, salesOrders, soLines, lineLots, inbounds, inboundLines, vendors, today, days]);
+  }, [lots, items, purchaseOrders, poLines, salesOrders, soLines, lineLots, inbounds, inboundLines, vendors, customers, today, days]);
 
   const groups = useMemo(() => {
     const filtered = rows.filter((r) => (!warehouse || r.whse === warehouse) && (r.onFloor !== 0 || r.inT !== 0 || r.order !== 0));
@@ -295,11 +304,11 @@ export default function InventoryGrid({
   const pickedCount = Object.values(picked).filter((p) => p.whole || p.lots.length > 0).length;
 
   // On floor / In.T numbers open what is behind them.
-  const clickable = (value: number, list: Row[], column: "floorFrom" | "inFrom", name: string) =>
+  const clickable = (value: number, list: Row[], column: "floorFrom" | "inFrom" | "orderFrom", name: string) =>
     value > 0 ? (
       <button
-        onClick={() => setBreakdown({ keys: list.map((r) => r.key), column, title: `${column === "inFrom" ? "In transit" : "On floor"} - ${name}` })}
-        title="Click to see the POs"
+        onClick={() => setBreakdown({ keys: list.map((r) => r.key), column, title: `${column === "inFrom" ? "In transit" : column === "orderFrom" ? "Orders" : "On floor"} - ${name}` })}
+        title={column === "orderFrom" ? "Click to see the orders" : "Click to see the POs"}
         className="w-full text-right text-blue-700 underline decoration-dotted underline-offset-2 hover:bg-blue-50 dark:text-sky-400 dark:hover:bg-blue-900 dark:hover:text-white"
       >
         {fmt(value)}
@@ -462,7 +471,7 @@ export default function InventoryGrid({
                         <td className={num}>{clickable(r.onFloor, [r], "floorFrom", rowDescription(r))}</td>
                         <td className={num}>{clickable(r.inT, [r], "inFrom", rowDescription(r))}</td>
                         <td className={num}>{blueIfAny(r.oldAge)}</td>
-                        <td className={num}>{fmt(r.order)}</td>
+                        <td className={num}>{clickable(r.order, [r], "orderFrom", rowDescription(r))}</td>
                         <td className={`${num} text-[16px] font-bold leading-[20px] ${r.avl < 0 ? "text-red-600" : ""}`}>{fmt(r.avl)}</td>
                         <td className={gap} style={{ background: bar }} />
                         <td className={`${cell} p-0`}>
@@ -525,7 +534,7 @@ export default function InventoryGrid({
                   <td className={num}>{clickable(g.total.onFloor, g.rows, "floorFrom", g.rows[0].comm)}</td>
                   <td className={num}>{clickable(g.total.inT, g.rows, "inFrom", g.rows[0].comm)}</td>
                   <td className={num}>{blueIfAny(g.total.oldAge)}</td>
-                  <td className={num}>{fmt(g.total.order)}</td>
+                  <td className={num}>{clickable(g.total.order, g.rows, "orderFrom", g.rows[0].comm)}</td>
                   <td className={`${num} bg-[#90ee90] text-[16px] leading-[20px] dark:bg-green-900/50 ${g.total.avl < 0 ? "text-red-600" : ""}`}>{fmt(g.total.avl)}</td>
                   <td className={gap} />
                   <td className={cell} colSpan={2} />
@@ -556,10 +565,16 @@ export default function InventoryGrid({
         <BreakdownModal
           title={breakdown.title}
           sources={rows.filter((r) => breakdown.keys.includes(r.key)).flatMap((r) => r[breakdown.column])}
+          orders={breakdown.column === "orderFrom"}
           onOpenPo={(id, whse) => setEditPo({ id, whse })}
+          onOpenOrder={setEditSo}
           onClose={() => setBreakdown(null)}
         />
       )}
+      {editSo &&
+        salesOrders
+          .filter((s) => s.id === editSo)
+          .map((s) => <EditSoModal key={s.id} order={s} lines={soLines.filter((l) => l.so_id === s.id)} items={items} customers={customers} onClose={() => setEditSo(null)} onChanged={onChanged} />)}
       {editPo &&
         purchaseOrders
           .filter((p) => p.id === editPo.id)

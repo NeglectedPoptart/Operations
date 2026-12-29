@@ -76,6 +76,7 @@ export default function InventoryClient({
         onItemSave={handleItemSave}
         onCreateOrder={setOrderLines}
         vendors={initialVendors}
+        customers={customers}
         onChanged={() => router.refresh()}
       />
 
