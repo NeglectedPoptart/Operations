@@ -75,6 +75,8 @@ export default function InventoryClient({
         inboundLines={inboundLines}
         onItemSave={handleItemSave}
         onCreateOrder={setOrderLines}
+        vendors={initialVendors}
+        onChanged={() => router.refresh()}
       />
 
       {poOpen && <PurchaseOrderModal vendors={initialVendors} produce={produce} items={items} onClose={() => setPoOpen(false)} onCreated={() => router.refresh()} />}

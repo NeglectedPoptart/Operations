@@ -79,6 +79,54 @@ async function findOrCreateItem(supabase: Awaited<ReturnType<typeof createClient
   return data as SrItem;
 }
 
+// Editing a purchase order from the Inventory grid ----------------------------------
+
+export async function savePurchaseOrder(input: {
+  id: string;
+  poNumber: string;
+  vendorId: string | null;
+  orderDate: string | null;
+  notes: string;
+  lines: { id: string | null; itemId: string; qty: number; unitCost: number | null }[];
+  removed: string[];
+}): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  const { data: current, error: readError } = await supabase.from("sr_po_lines").select("id, position, qty_received").eq("po_id", input.id);
+  if (readError) return { error: readError.message };
+  const received = new Map((current ?? []).map((l) => [l.id as string, Number(l.qty_received ?? 0)]));
+  if (input.lines.some((l) => l.id && l.qty < (received.get(l.id) ?? 0))) return { error: "A line can't go below what is already received." };
+  if (input.removed.some((id) => (received.get(id) ?? 0) > 0)) return { error: "A line with product received can't be removed." };
+
+  const { error: poError } = await supabase
+    .from("sr_purchase_orders")
+    .update({ po_number: input.poNumber.trim(), vendor_id: input.vendorId, order_date: input.orderDate, notes: input.notes.trim() || null })
+    .eq("id", input.id);
+  if (poError) return { error: poError.message };
+
+  let position = Math.max(0, ...(current ?? []).map((l) => Number(l.position ?? 0)));
+  for (const l of input.lines) {
+    const values = { item_id: l.itemId, qty_ordered: l.qty, unit_cost: l.unitCost };
+    const { error } = l.id
+      ? await supabase.from("sr_po_lines").update(values).eq("id", l.id)
+      : await supabase.from("sr_po_lines").insert({ po_id: input.id, position: ++position, ...values });
+    if (error) return { error: error.message };
+  }
+  if (input.removed.length > 0) {
+    const { error } = await supabase.from("sr_po_lines").delete().in("id", input.removed);
+    if (error) return { error: error.message };
+  }
+
+  // Changing quantities can open a received PO again, or finish a partial one.
+  const { data: after } = await supabase.from("sr_po_lines").select("qty_ordered, qty_received").eq("po_id", input.id);
+  const ordered = (after ?? []).reduce((s, l) => s + Number(l.qty_ordered ?? 0), 0);
+  const got = (after ?? []).reduce((s, l) => s + Number(l.qty_received ?? 0), 0);
+  const status = ordered > 0 && got >= ordered ? "received" : got > 0 ? "partial" : "open";
+  const { error: statusError } = await supabase.from("sr_purchase_orders").update({ status }).eq("id", input.id).neq("status", "cancelled");
+  if (statusError) return { error: statusError.message };
+  revalidateAll();
+  return { ok: true };
+}
+
 // Vendors -------------------------------------------------------------------------
 
 export async function createVendor(name: string) {
