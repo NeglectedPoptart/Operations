@@ -68,16 +68,20 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
   const rows = read.rows.map((cells, position) => {
     const carry = carried.get(keyOf(cells))?.shift();
     if (carry) kept++;
-    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ...(carry?.ot ? { ot_required: true } : {}), ...(carry?.truck ? { truck_group: carry.truck } : {}), ...(carry?.tomorrow ? { for_tomorrow: true } : {}), ...(carry?.direct != null ? { direct_override: carry.direct } : {}), ...(carry?.mexico != null ? { mexico_override: carry.mexico } : {}), ...(carry?.need != null ? { need_today: carry.need } : {}), ...(carry?.shipped ? { direct_shipped: true } : {}) };
+    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, truck_group: carry?.truck ?? null, for_tomorrow: carry?.tomorrow ?? false, direct_override: carry?.direct ?? null, mexico_override: carry?.mexico ?? null, need_today: carry?.need ?? null, direct_shipped: carry?.shipped ?? false };
     for (const c of DAILY_INBOUND_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
     return row;
   });
 
-  const { error: delError } = await supabase.from("daily_inbound_rows").delete().eq("list_date", listDate);
-  if (delError) return { error: delError.message };
-  for (let i = 0; i < rows.length; i += 200) {
-    const { error } = await supabase.from("daily_inbound_rows").insert(rows.slice(i, i + 200));
+  // The new list goes in first (all of it or none) and only then do the old lines come out, so a failed save loses nothing.
+  if (rows.length > 0) {
+    const { error } = await supabase.from("daily_inbound_rows").insert(rows);
     if (error) return { error: error.message };
+  }
+  const oldIds = ((old ?? []) as unknown as { id: string }[]).map((o) => o.id);
+  if (oldIds.length > 0) {
+    const { error: delError } = await supabase.from("daily_inbound_rows").delete().in("id", oldIds);
+    if (delError) return { error: delError.message };
   }
   revalidatePath("/warehouse/in-out-list");
   return { ok: true, rows: rows.length, kept, skipped };
@@ -625,16 +629,20 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
   const rows = read.rows.map((cells, position) => {
     const carry = carried.get(orderKey(cells))?.shift();
     if (carry) kept++;
-    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, ...(carry?.shipped ? { shipped: true } : {}), ...(carry?.tomorrow ? { for_tomorrow: true } : {}), ...(carry?.onSite != null ? { on_site: true, on_site_at: carry.onSite || null } : {}) };
+    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, shipped: carry?.shipped ?? false, for_tomorrow: carry?.tomorrow ?? false, on_site: carry?.onSite != null, on_site_at: carry?.onSite || null };
     for (const c of DAILY_ORDER_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
     return row;
   });
 
-  const { error: delError } = await supabase.from("daily_order_rows").delete().eq("list_date", listDate);
-  if (delError) return { error: delError.message };
-  for (let i = 0; i < rows.length; i += 200) {
-    const { error } = await supabase.from("daily_order_rows").insert(rows.slice(i, i + 200));
+  // The new list goes in first (all of it or none) and only then do the old lines come out, so a failed save loses nothing.
+  if (rows.length > 0) {
+    const { error } = await supabase.from("daily_order_rows").insert(rows);
     if (error) return { error: error.message };
+  }
+  const oldIds = ((old ?? []) as unknown as { id: string }[]).map((o) => o.id);
+  if (oldIds.length > 0) {
+    const { error: delError } = await supabase.from("daily_order_rows").delete().in("id", oldIds);
+    if (delError) return { error: delError.message };
   }
   revalidatePath("/warehouse/in-out-list");
   return { ok: true, rows: rows.length, kept, skipped };
