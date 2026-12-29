@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
@@ -70,6 +70,14 @@ export default function OrdersListClient({ canSend, listDate, initialRows, saved
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Orders whose notes area is open underneath.
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
+  const toggleOpen = (id: string) =>
+    setOpenIds((p) => {
+      const n = new Set(p);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
 
   useEffect(() => setRows(initialRows), [initialRows]);
 
@@ -256,7 +264,14 @@ export default function OrdersListClient({ canSend, listDate, initialRows, saved
         {list.map((r) => {
           const m = MARKS.find((x) => x.mark === r.mark);
           return (
-            <tr key={r.id} className={`border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}>
+            <Fragment key={r.id}>
+            <tr
+              onClick={(e) => {
+                if (!(e.target as HTMLElement).closest("button,input,textarea")) toggleOpen(r.id);
+              }}
+              title={openIds.has(r.id) ? "Click to close the notes" : "Click for more room for notes"}
+              className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
+            >
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
                 <span className="flex items-center gap-1">
                   {MARKS.map((x) => (
@@ -304,11 +319,36 @@ export default function OrdersListClient({ canSend, listDate, initialRows, saved
               ))}
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-center gap-1">
-<input defaultValue={r.note ?? ""} onBlur={(e) => void note(r.id, e.target.value)} placeholder="note" className="w-full min-w-[20rem] rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black" />
+{(r.note ?? "").includes("\n") ? (
+  // A one-line box would flatten several lines, so show the first and open the area underneath to edit.
+  <button onClick={() => toggleOpen(r.id)} className="w-full min-w-[20rem] truncate rounded border border-black/20 bg-white px-1.5 py-0.5 text-left text-xs text-black">
+    {(r.note ?? "").split("\n")[0]} <span className="font-semibold text-blue-700">+{(r.note ?? "").split("\n").length - 1} more</span>
+  </button>
+) : (
+  <input key={r.note ?? ""} defaultValue={r.note ?? ""} onBlur={(e) => void note(r.id, e.target.value)} placeholder="note" className="w-full min-w-[20rem] rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black" />
+)}
 <button onClick={() => void remove(r.id)} title="Delete this line" aria-label="Delete this line" className="shrink-0 px-1 text-base leading-none text-black/40 hover:text-red-600 dark:text-white/50">×</button>
 </div>
               </td>
             </tr>
+            {openIds.has(r.id) && (
+              <tr className={m ? m.row : ""}>
+                <td colSpan={COLUMNS.length + 2} className="px-3 pb-3 pt-1">
+                  <label className="block max-w-3xl text-xs font-semibold text-black/60 dark:text-white/60">
+                    Notes for order {r.order_no}
+                    <textarea
+                      key={r.note ?? ""}
+                      defaultValue={r.note ?? ""}
+                      onBlur={(e) => void note(r.id, e.target.value)}
+                      rows={Math.max(4, (r.note ?? "").split("\n").length + 1)}
+                      placeholder="One note per line"
+                      className="mt-1 block w-full rounded border border-black/20 bg-white px-2 py-1 text-sm font-normal text-black"
+                    />
+                  </label>
+                </td>
+              </tr>
+            )}
+            </Fragment>
           );
         })}
       </tbody>

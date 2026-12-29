@@ -554,7 +554,8 @@ const orderLine = (o: OtOrder) =>
   [o.order_no && `Order ${o.order_no}`, o.po && `PO ${o.po}`, o.name || o.customer, o.ship_to && `ship to ${o.ship_to}`, o.truck_id && `Truck ${o.truck_id}`, o.eta && `ETA ${o.eta}`, o.door && `Door ${o.door}`, o.qty && `${o.qty} cases`, o.pallets && `${o.pallets} pallets`, o.note && `Note: ${o.note}`].filter(Boolean).join(" - ");
 
 const orderOtItems = (rows: OtOrder[]): OtItem[] =>
-  rows.map((o) => ({
+  // Notes can run over several lines on the page; in the email they sit on one.
+  rows.map((r) => ({ ...r, note: r.note?.replace(/\s*\n\s*/g, "; ") ?? null })).map((o) => ({
     key: (o.order_no ?? o.po ?? o.name ?? "").trim(),
     short: `Order ${o.order_no ?? o.po ?? ""}`.trim(),
     line: orderLine(o),
