@@ -271,7 +271,8 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
   async function remove(id: string) {
     const r = rows.find((x) => x.id === id);
     const name = [r?.order_no, r?.customer].filter(Boolean).join(" / ");
-    if (!window.confirm(`Delete this line${name ? ` (${name})` : ""}?`)) return;
+    const ask = book === "erp" ? `Delete order ${name} from the system? It comes off Inventory too and can't be undone.` : `Delete this line${name ? ` (${name})` : ""}?`;
+    if (!window.confirm(ask)) return;
     const res = await deleteOrderRow(id, book);
     if ("error" in res) setError(res.error);
     else setRows((p) => p.filter((x) => x.id !== id));

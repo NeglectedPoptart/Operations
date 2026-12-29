@@ -9,6 +9,7 @@ import { graphConfigured } from "@/lib/agents/graph";
 import { sendOrSchedule } from "@/lib/scheduledEmail";
 import { REPACK_EMAILS_KEY } from "@/lib/repackRequests";
 import { isSupremeUser } from "@/lib/roles";
+import { deleteErpDocument } from "./erpDelete";
 import { createClient } from "@/lib/supabase/server";
 
 export type InboundMark = "none" | "black" | "yellow" | "green";
@@ -175,7 +176,13 @@ export async function setInboundNote(id: string, note: string, book?: Book): Pro
 export async function deleteInboundRow(id: string, book?: Book): Promise<{ ok: true } | { error: string }> {
   const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = book === "erp" ? await supabase.from(inboundTable(book)).update({ hidden: true }).eq("id", id) : await supabase.from(inboundTable(book)).delete().eq("id", id);
+  if (book === "erp") {
+    const res = await deleteErpDocument(supabase, "erp_inbound_rows", id);
+    if ("error" in res) return res;
+    revalidatePath("/shipping-receiving", "layout");
+    return res;
+  }
+  const { error } = await supabase.from(inboundTable(book)).delete().eq("id", id);
   if (error) return { error: error.message };
   revalidatePath("/warehouse/in-out-list");
   return { ok: true };
@@ -728,7 +735,13 @@ export async function setOrderNote(id: string, note: string, book?: Book): Promi
 export async function deleteOrderRow(id: string, book?: Book): Promise<{ ok: true } | { error: string }> {
   const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = book === "erp" ? await supabase.from(orderTable(book)).update({ hidden: true }).eq("id", id) : await supabase.from(orderTable(book)).delete().eq("id", id);
+  if (book === "erp") {
+    const res = await deleteErpDocument(supabase, "erp_order_rows", id);
+    if ("error" in res) return res;
+    revalidatePath("/shipping-receiving", "layout");
+    return res;
+  }
+  const { error } = await supabase.from(orderTable(book)).delete().eq("id", id);
   if (error) return { error: error.message };
   revalidatePath("/warehouse/in-out-list");
   return { ok: true };

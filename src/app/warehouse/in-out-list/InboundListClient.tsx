@@ -300,7 +300,8 @@ export default function InboundListClient({ book, canSend, listDate, initialRows
   async function remove(id: string) {
     const r = rows.find((x) => x.id === id);
     const name = [r?.document, r?.truck_ref].filter(Boolean).join(" / ");
-    if (!window.confirm(`Delete this line${name ? ` (${name})` : ""}?`)) return;
+    const ask = book === "erp" ? `Delete PO ${name} from the system? It comes off Inventory too and can't be undone.` : `Delete this line${name ? ` (${name})` : ""}?`;
+    if (!window.confirm(ask)) return;
     const res = await deleteInboundRow(id, book);
     if ("error" in res) setError(res.error);
     else setRows((p) => p.filter((x) => x.id !== id));
