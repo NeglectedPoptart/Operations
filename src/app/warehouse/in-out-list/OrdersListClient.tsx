@@ -284,9 +284,11 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   const count = (m: InboundMark) => rows.filter((r) => shownMark(r) === m).length;
   // An order marked Shipped (the Shipped button) leaves whatever table it was in and goes to one Shipped list at the bottom.
   // Green means Ready and the order stays where it is.
-  const shippedRows = rows.filter((r) => r.shipped);
-  const todayRows = rows.filter((r) => !r.shipped && !r.for_tomorrow);
-  const tomorrowRows = rows.filter((r) => !r.shipped && r.for_tomorrow);
+  // Every table reads smallest order number to largest.
+  const sorted = [...rows].sort((x, y) => (x.order_no ?? "").replace(/\*/g, "").localeCompare((y.order_no ?? "").replace(/\*/g, ""), undefined, { numeric: true }));
+  const shippedRows = sorted.filter((r) => r.shipped);
+  const todayRows = sorted.filter((r) => !r.shipped && !r.for_tomorrow);
+  const tomorrowRows = sorted.filter((r) => !r.shipped && r.for_tomorrow);
 
   const filtered = (list: OrderListRow[]) => (filter.length === 0 ? list : list.filter((r) => filter.includes(shownMark(r))));
   const flip = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
