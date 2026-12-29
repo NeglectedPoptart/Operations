@@ -2,6 +2,7 @@
 // Each list day keeps its own rows (erp_order_rows / erp_inbound_rows) so marks and notes stay put while the figures follow the source.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { todayISO } from "@/lib/dates";
 import { DEFAULT_WAREHOUSE, warehouseName } from "@/lib/warehouse";
 import type { SrCustomer, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrVendor } from "@/lib/types";
 
@@ -9,6 +10,7 @@ interface SourceRow {
   list_date: string;
   source_key: string;
   values: Record<string, string | boolean | null>;
+  done: boolean; // shipped, or fully received
 }
 
 const short = (iso: string | null | undefined) => (iso ? `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}/${iso.slice(0, 4)}` : null);
@@ -73,6 +75,7 @@ async function orderSources(supabase: SupabaseClient): Promise<SourceRow[]> {
       {
         list_date: date,
         source_key: `so:${o.id}`,
+        done: shipped,
         values: {
           wh: whCode(whOf(mine[0]?.item_id)),
           order_no: o.order_number,
@@ -80,7 +83,8 @@ async function orderSources(supabase: SupabaseClient): Promise<SourceRow[]> {
           customer: c?.name ?? null,
           name: c?.name ?? null,
           terms: c?.terms ?? null,
-          orig_ship: short(o.ship_date),
+          // The day it was due, so an order carried onto today is recognisable.
+          orig_ship: short(date),
           status: shipped ? "Shipped" : "Open",
           ...totals(mine.map((l) => ({ item_id: l.item_id, qty: Number(l.qty_ordered ?? 0) })), itemMap),
           // Shipped on ERP moves it to the Shipped list; the button on the list can still mark one by hand.
@@ -112,11 +116,13 @@ async function inboundSources(supabase: SupabaseClient): Promise<SourceRow[]> {
       {
         list_date: po.order_date,
         source_key: `po:${po.id}`,
+        done: received,
         values: {
           whse: whCode(whOf(mine[0]?.item_id)),
           type: "PO",
           document: po.po_number,
           sender: name(po.vendor_id),
+          eta: short(po.order_date),
           name: name(po.vendor_id),
           status: received ? "Received" : "Open",
           ...totals(mine.map((l) => ({ item_id: l.item_id, qty: Number(l.qty_ordered ?? 0) })), itemMap),
@@ -127,32 +133,61 @@ async function inboundSources(supabase: SupabaseClient): Promise<SourceRow[]> {
   return fromPos;
 }
 
+// What was typed on an earlier list comes along when a line is carried onto today.
+const CARRIED = { orders: ["mark", "note", "hidden"], inbounds: ["mark", "note", "hidden", "direct_override", "mexico_override"] };
+
+// Marked finished by hand on the list itself (Shipped, or Arrived on an inbound).
+function finishedByHand(tab: "orders" | "inbounds", row: Record<string, unknown>) {
+  if (tab === "orders") return !!row.shipped;
+  const direct = (row.direct_override as boolean | null) ?? !/^0*1$/.test(String(row.whse ?? "01").trim());
+  return direct ? !!row.direct_shipped : row.mark === "green";
+}
+
 // Brings one day's rows in line with what is on ERP, and returns every day that has something on it (for the arrows).
+// Today's list also holds everything from earlier days that hasn't shipped or been received.
 export async function syncErpList(supabase: SupabaseClient, tab: "orders" | "inbounds", listDate: string): Promise<string[]> {
   const table = tab === "orders" ? "erp_order_rows" : "erp_inbound_rows";
   const sources = tab === "orders" ? await orderSources(supabase) : await inboundSources(supabase);
-  const today = sources.filter((s) => s.list_date === listDate).sort((a, b) => a.source_key.localeCompare(b.source_key));
+  const isToday = listDate === todayISO();
 
   const { data, error } = await supabase.from(table).select("*").eq("list_date", listDate);
   if (error) throw new Error(error.message);
   const have = new Map(((data ?? []) as Record<string, unknown>[]).map((r) => [r.source_key as string, r]));
 
+  // A line already on this day's list stays on it, even once it's finished or the day has passed.
+  const wanted = sources
+    .filter((s) => s.list_date === listDate || (s.list_date < listDate && (have.has(s.source_key) || (isToday && !s.done))))
+    .sort((a, b) => a.source_key.localeCompare(b.source_key));
+
+  // The latest earlier row of each line being carried over.
+  const carrying = wanted.filter((s) => s.list_date < listDate && !have.has(s.source_key)).map((s) => s.source_key);
+  const earlier = new Map<string, Record<string, unknown>>();
+  for (let i = 0; i < carrying.length; i += 100) {
+    const { data: past, error: pastError } = await supabase.from(table).select("*").in("source_key", carrying.slice(i, i + 100)).lt("list_date", listDate).order("list_date", { ascending: false });
+    if (pastError) throw new Error(pastError.message);
+    for (const r of (past ?? []) as Record<string, unknown>[]) if (!earlier.has(r.source_key as string)) earlier.set(r.source_key as string, r);
+  }
+
   let position = Math.max(-1, ...[...have.values()].map((r) => Number(r.position ?? 0)));
-  const fresh = today.filter((s) => !have.has(s.source_key)).map((s) => ({ list_date: listDate, source_key: s.source_key, position: ++position, ...s.values }));
-  for (const row of fresh) {
+  for (const s of wanted) {
+    if (have.has(s.source_key)) continue;
+    const past = earlier.get(s.source_key);
+    if (past && finishedByHand(tab, past)) continue;
+    const kept = past ? Object.fromEntries(CARRIED[tab].map((k) => [k, past[k]])) : {};
+    const row = { list_date: listDate, source_key: s.source_key, position: ++position, ...s.values, ...kept };
     const { error: addError } = await supabase.from(table).upsert(row, { onConflict: "list_date,source_key", ignoreDuplicates: true });
     if (addError) throw new Error(addError.message);
   }
 
-  for (const s of today) {
+  for (const s of wanted) {
     const old = have.get(s.source_key);
     if (!old || Object.entries(s.values).every(([k, v]) => (old[k] ?? null) === v)) continue;
     const { error: changeError } = await supabase.from(table).update(s.values).eq("id", old.id as string);
     if (changeError) throw new Error(changeError.message);
   }
 
-  // Deleted on ERP, or moved to another day.
-  const keep = new Set(today.map((s) => s.source_key));
+  // Deleted on ERP, or moved to a later day.
+  const keep = new Set(wanted.map((s) => s.source_key));
   const gone = [...have.values()].filter((r) => !keep.has(r.source_key as string)).map((r) => r.id as string);
   if (gone.length > 0) {
     const { error: removeError } = await supabase.from(table).delete().in("id", gone);
