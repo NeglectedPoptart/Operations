@@ -3,6 +3,7 @@
 import { Fragment, useState } from "react";
 import SearchSelect from "@/components/SearchSelect";
 import HoursAsk from "./HoursAsk";
+import type { MxCommodity } from "@/lib/types";
 import { palletsFor, poCost, round2, type ChargeType, type MoneyLine, type PoCharge, type Warehouse, type WarehousePrice } from "@/lib/orderCharges";
 
 // What the purchase order windows need for warehouses, charges and numbering.
@@ -13,6 +14,8 @@ export interface PoData {
   vendorNames: string[];
   poNumbers: string[];
   poCharges: (PoCharge & { po_id: string })[];
+  produce: MxCommodity[];
+  labels: string[];
 }
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";

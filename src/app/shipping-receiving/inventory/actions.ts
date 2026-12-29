@@ -91,7 +91,8 @@ export async function savePurchaseOrder(input: {
   vendorId: string | null;
   orderDate: string | null;
   notes: string;
-  lines: { id: string | null; itemId: string; qty: number; unitCost: number | null }[];
+  // itemId when the product wasn't touched; otherwise spec says what it is now.
+  lines: { id: string | null; itemId: string | null; spec: ItemSpec | null; qty: number; unitCost: number | null }[];
   removed: string[];
   warehouse: string;
   charges: PoCharge[];
@@ -110,8 +111,28 @@ export async function savePurchaseOrder(input: {
   if (poError) return { error: poError.message };
 
   let position = Math.max(0, ...(current ?? []).map((l) => Number(l.position ?? 0)));
+  let known: SrItem[] = [];
+  if (input.lines.some((l) => l.spec)) {
+    try {
+      await addToProduce(input.lines.flatMap((l) => (l.spec ? [{ commodity: l.spec.commodity, variety: l.spec.variety.trim() || null }] : [])));
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : "Couldn't save the product." };
+    }
+    const { data, error } = await supabase.from("sr_items").select("*");
+    if (error) return { error: error.message };
+    known = (data ?? []) as SrItem[];
+  }
   for (const l of input.lines) {
-    const values = { item_id: l.itemId, qty_ordered: l.qty, unit_cost: l.unitCost };
+    let itemId = l.itemId;
+    if (l.spec) {
+      try {
+        itemId = (await findOrCreateItem(supabase, l.spec, known)).id;
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : "Couldn't save the product." };
+      }
+    }
+    if (!itemId) return { error: "Every line needs a product." };
+    const values = { item_id: itemId, qty_ordered: l.qty, unit_cost: l.unitCost };
     const { error } = l.id
       ? await supabase.from("sr_po_lines").update(values).eq("id", l.id)
       : await supabase.from("sr_po_lines").insert({ po_id: input.id, position: ++position, ...values });

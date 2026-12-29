@@ -99,6 +99,8 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
         vendorNames: [...new Set([...(brokerRes.data ?? []), ...(vendors ?? [])].map((v) => v.name as string))].sort((a, b) => a.localeCompare(b)),
         poNumbers: (purchaseOrders ?? []).map((p) => p.po_number as string),
         poCharges: (poChargeRes.data ?? []) as (PoCharge & { po_id: string })[],
+        produce: (catalog ?? []) as MxCommodity[],
+        labels: (labelRows ?? []).map((l) => l.value as string),
       }}
       openSo={so ?? null}
       openPo={po ?? null}
