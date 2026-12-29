@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 
 // One purchase order / inbound behind a number on the Inventory grid.
 export interface Source {
@@ -57,13 +56,7 @@ export default function BreakdownModal({ title, sources, orders = false, onOpenP
                 >
                   <td className={cell}>{s.type}</td>
                   <td className={`${cell} font-semibold`}>
-                    {s.inboundId && !s.poId ? (
-                      <Link href="/shipping-receiving/inbounds" className="text-blue-700 hover:underline" title="Open ERP > Inbounds">
-                        {s.document}
-                      </Link>
-                    ) : (
-                      s.document
-                    )}
+                    {s.document}
                   </td>
                   <td className={cell}>{s.name}</td>
                   <td className={cell}>{s.product}</td>

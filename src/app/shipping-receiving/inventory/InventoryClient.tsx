@@ -6,6 +6,8 @@ import type { MxCommodity, SrCustomer, SrInbound, SrInboundLine, SrInventoryLot,
 import { updateItem } from "./actions";
 import InventoryGrid from "./InventoryGrid";
 import PurchaseOrderModal from "./PurchaseOrderModal";
+import { DEFAULT_WAREHOUSE } from "@/lib/warehouse";
+import EditPoModal from "./EditPoModal";
 import SalesOrderModal, { type OrderData, type OrderDraftLine, itemDescription } from "./SalesOrderModal";
 import type { OrderCharge } from "@/lib/orderCharges";
 
@@ -26,7 +28,11 @@ export default function InventoryClient({
   labels,
   orderData,
   soCharges,
+  openSo,
+  openPo,
 }: {
+  openSo: string | null;
+  openPo: string | null;
   orderData: OrderData;
   soCharges: (OrderCharge & { so_id: string })[];
   labels: string[];
@@ -52,7 +58,11 @@ export default function InventoryClient({
   const [orderLines, setOrderLines] = useState<OrderDraftLine[] | null>(null);
 
   // A saved order opened from the Order column.
-  const [editOrderId, setEditOrderId] = useState<string | null>(null);
+  const [editOrderId, setEditOrderId] = useState<string | null>(openSo);
+  const [editPoId, setEditPoId] = useState<string | null>(openPo);
+  const linkedPo = purchaseOrders.find((p) => p.id === editPoId);
+  // Closing a document opened from another page goes back to that page.
+  const closeOrder = () => (openSo ? router.back() : setEditOrderId(null));
   const found = salesOrders.find((s) => s.id === editOrderId);
   // An order entered before documents existed is matched to Database > Customers by name.
   const oldName = customers.find((c) => c.id === found?.customer_id)?.name.trim().toLowerCase();
@@ -130,6 +140,18 @@ export default function InventoryClient({
       {orderLines && (
         <SalesOrderModal initialLines={orderLines} items={items} data={orderData} orderNumbers={salesOrders.map((s) => s.order_number)} renderPicker={picker} onClose={() => setOrderLines(null)} onSaved={() => router.refresh()} />
       )}
+      {linkedPo && (
+        <EditPoModal
+          key={linkedPo.id}
+          po={linkedPo}
+          lines={poLines.filter((l) => l.po_id === linkedPo.id)}
+          items={initialItems}
+          vendors={initialVendors}
+          warehouse={DEFAULT_WAREHOUSE}
+          onClose={() => router.back()}
+          onChanged={() => router.refresh()}
+        />
+      )}
       {editOrder && (
         <SalesOrderModal
           key={editOrder.id}
@@ -146,7 +168,7 @@ export default function InventoryClient({
           data={orderData}
           orderNumbers={salesOrders.map((s) => s.order_number)}
           renderPicker={picker}
-          onClose={() => setEditOrderId(null)}
+          onClose={closeOrder}
           onSaved={() => router.refresh()}
         />
       )}

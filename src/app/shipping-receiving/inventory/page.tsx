@@ -19,7 +19,9 @@ import InventoryClient from "./InventoryClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function InventoryPage() {
+export default async function InventoryPage({ searchParams }: { searchParams: Promise<{ so?: string; po?: string }> }) {
+  // Set when an order or PO number is clicked on Inbounds/Outbounds.
+  const { so, po } = await searchParams;
   const supabase = await createClient();
 
   const [
@@ -86,6 +88,8 @@ export default async function InventoryPage() {
         warehousePrices: (priceRes.data ?? []) as WarehousePrice[],
         vendorNames: [...new Set([...(brokerRes.data ?? []), ...(vendors ?? [])].map((v) => v.name as string))].sort((a, b) => a.localeCompare(b)),
       }}
+      openSo={so ?? null}
+      openPo={po ?? null}
       soCharges={(chargeRes.data ?? []) as (OrderCharge & { so_id: string })[]}
       customers={(customers ?? []) as SrCustomer[]}
       lineLots={(lineLots ?? []) as SrSoLineLot[]}

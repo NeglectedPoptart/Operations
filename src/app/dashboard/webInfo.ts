@@ -87,7 +87,6 @@ export const PAGE_INFO: Record<string, string> = {
   "/mexico/carton-inventory": "Carton inventory.",
   "/mexico/ap-summary": "Mexico payables summary.",
   "/shipping-receiving/inventory": "ERP inventory.",
-  "/shipping-receiving/inbounds": "Enter and receive inbounds.",
   "/shipping-receiving/in-out-list": "Orders and inbounds lists filled from ERP entries.",
   "/shipping-receiving/order-entry": "Enter customer orders.",
   "/shipping-receiving/po-entry": "Enter purchase orders.",

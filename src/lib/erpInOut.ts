@@ -1,9 +1,9 @@
-// ERP > Inbounds/Outbounds: the lines come from the sales orders, purchase orders and inbounds entered on ERP, not from screenshots.
+// ERP > Inbounds/Outbounds: the lines come from the sales orders and purchase orders entered on ERP, not from screenshots.
 // Each list day keeps its own rows (erp_order_rows / erp_inbound_rows) so marks and notes stay put while the figures follow the source.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEFAULT_WAREHOUSE, warehouseName } from "@/lib/warehouse";
-import type { SrCustomer, SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrVendor } from "@/lib/types";
+import type { SrCustomer, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrVendor } from "@/lib/types";
 
 interface SourceRow {
   list_date: string;
@@ -92,11 +92,9 @@ async function orderSources(supabase: SupabaseClient): Promise<SourceRow[]> {
 }
 
 async function inboundSources(supabase: SupabaseClient): Promise<SourceRow[]> {
-  const [pos, poLines, inbounds, inboundLines, vendors, items, lots] = await Promise.all([
+  const [pos, poLines, vendors, items, lots] = await Promise.all([
     read<SrPurchaseOrder>(supabase, "sr_purchase_orders"),
     read<SrPoLine>(supabase, "sr_po_lines"),
-    read<SrInbound>(supabase, "sr_inbounds"),
-    read<SrInboundLine>(supabase, "sr_inbound_lines"),
     read<SrVendor>(supabase, "sr_vendors"),
     read<SrItem>(supabase, "sr_items"),
     read<SrInventoryLot>(supabase, "sr_inventory_lots"),
@@ -126,28 +124,7 @@ async function inboundSources(supabase: SupabaseClient): Promise<SourceRow[]> {
       },
     ];
   });
-  const fromInbounds: SourceRow[] = inbounds.flatMap((i) => {
-    const date = i.expected_date ?? i.received_date;
-    if (!date || String(i.status) === "cancelled") return [];
-    const mine = inboundLines.filter((l) => l.inbound_id === i.id);
-    return [
-      {
-        list_date: date,
-        source_key: `in:${i.id}`,
-        values: {
-          whse: whCode(i.warehouse ? warehouseName(i.warehouse) : whOf(mine[0]?.item_id)),
-          type: "Inbound",
-          document: i.reference || "Inbound",
-          sender: name(i.vendor_id),
-          name: name(i.vendor_id),
-          rec_date: short(i.received_date),
-          status: i.received_date ? "Received" : "Open",
-          ...totals(mine.map((l) => ({ item_id: l.item_id, qty: Number(l.qty_expected ?? l.qty_received ?? 0) })), itemMap),
-        },
-      },
-    ];
-  });
-  return [...fromPos, ...fromInbounds];
+  return fromPos;
 }
 
 // Brings one day's rows in line with what is on ERP, and returns every day that has something on it (for the arrows).

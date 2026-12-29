@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
@@ -15,6 +16,7 @@ export interface InboundListRow {
   whse: string | null;
   type: string | null;
   document: string | null;
+  source_key?: string | null; // ERP lists only: the document the line came from
   truck_ref: string | null;
   sender: string | null;
   name: string | null;
@@ -444,7 +446,13 @@ export default function InboundListClient({ book, canSend, listDate, initialRows
                         </td>
                         {COLUMNS.map((c, ci) => (
                           <td key={c.key} className={`${c.key === "name" || c.key === "from_place" ? "" : "whitespace-nowrap"} px-1.5 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""} ${r.ot_required ? `font-bold ${OT_EDGE}` : ""}`}>
-                            {(r[c.key] as string | null) ?? ""}
+                            {book === "erp" && c.key === "document" && r.source_key?.startsWith("po:") ? (
+                              <Link href={`/shipping-receiving/inventory?po=${r.source_key.slice(3)}`} onClick={(e) => e.stopPropagation()} className="font-semibold underline" title="Open and edit this PO">
+                                {r.document}
+                              </Link>
+                            ) : (
+                              ((r[c.key] as string | null) ?? "")
+                            )}
                           </td>
                         ))}
                         <td className={`px-2 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>

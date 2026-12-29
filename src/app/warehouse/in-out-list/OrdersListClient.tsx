@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Fragment, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
@@ -15,6 +16,7 @@ export interface OrderListRow {
   position: number;
   wh: string | null;
   order_no: string | null;
+  source_key?: string | null; // ERP lists only: the document the line came from
   inst: string | null;
   po: string | null;
   customer: string | null;
@@ -434,7 +436,13 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
               </td>
               {COLUMNS.map((c) => (
                 <td key={c.key} className={`${c.wrap ? "" : "whitespace-nowrap"} ${c.key === "name" ? "min-w-[18rem] text-sm font-semibold" : ""} px-1.5 py-1 ${c.right ? "text-right" : ""} ${r.mark === "black" ? "line-through decoration-2" : ""} ${r.ot_required ? `font-bold ${OT_EDGE}` : ""}`}>
-                  {(r[c.key] as string | null) ?? ""}
+                  {book === "erp" && c.key === "order_no" && r.source_key?.startsWith("so:") ? (
+                    <Link href={`/shipping-receiving/inventory?so=${r.source_key.slice(3)}`} onClick={(e) => e.stopPropagation()} className="font-semibold underline" title="Open and edit this order">
+                      {r.order_no}
+                    </Link>
+                  ) : (
+                    ((r[c.key] as string | null) ?? "")
+                  )}
                 </td>
               ))}
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
