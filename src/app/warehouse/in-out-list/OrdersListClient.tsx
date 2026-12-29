@@ -322,6 +322,11 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
     setPrintOpen(false);
   }
 
+  // Warehouse 02 orders load direct and get their own table under the rest of the day's orders.
+  const isDirect = (r: OrderListRow) => (r.wh ?? "").replace(/\*/g, "").trim().padStart(2, "0") === "02";
+  const warehouseRows = todayRows.filter((r) => !isDirect(r));
+  const directRows = todayRows.filter(isDirect);
+
   const renderTable = (list: OrderListRow[]) => (
   <div className="overflow-x-auto rounded-lg border border-black/15 dark:border-white/15">
     <table className="w-full border-collapse text-[13px]">
@@ -612,7 +617,15 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
               </div>
             </div>
           )}
-          {renderTable(todayRows)}
+          {renderTable(warehouseRows)}
+          {directRows.length > 0 && (
+            <div className="space-y-1.5 pt-2">
+              <h2 className="flex items-baseline gap-2 text-lg font-bold">
+                Loading direct <span className="text-sm font-normal text-black/50 dark:text-white/50">({directRows.length})</span>
+              </h2>
+              {renderTable(directRows)}
+            </div>
+          )}
           {tomorrowRows.length > 0 && (
             <div className="space-y-1.5 pt-2">
               <h2 className="flex items-baseline gap-2 text-lg font-bold">
