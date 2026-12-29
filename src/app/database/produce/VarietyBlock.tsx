@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import type { MxCommodity } from "@/lib/types";
+import DuplicateAsk from "./DuplicateAsk";
 
 // One variety of a commodity (e.g. Bell Peppers / 11lb) and its sizes
 // (JBO, XLG, ...). Each size is its own selectable product in Arrivals, shown
@@ -74,6 +75,7 @@ export default function VarietyBlock({
   onAddSizes,
   onRenameSize,
   onDeleteProduct,
+  onDuplicate,
 }: {
   groupName: string;
   variety: string;
@@ -84,7 +86,9 @@ export default function VarietyBlock({
   onAddSizes: (variety: string, sizes: string[]) => Promise<void>;
   onRenameSize: (product: MxCommodity, size: string) => void;
   onDeleteProduct: (product: MxCommodity) => void;
+  onDuplicate: (variety: string, newName: string) => Promise<string | null>;
 }) {
+  const [copying, setCopying] = useState(false);
   const confirm = useConfirm();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -142,6 +146,9 @@ export default function VarietyBlock({
           className={`${field} font-medium`}
           title="Variety - click to rename"
         />
+        <button onClick={() => setCopying(true)} className="shrink-0 px-1 text-xs font-medium text-green-700 hover:underline dark:text-green-400" title="Duplicate this variety and its sizes">
+          Copy
+        </button>
         <button
           onClick={async () => {
             if (await confirm(`Remove "${groupName} ${variety}" and all ${sized.length} of its sizes? Existing arrivals keep their value, but it will not be selectable anymore.`)) onDeleteVariety(variety);
@@ -152,6 +159,8 @@ export default function VarietyBlock({
           ✕
         </button>
       </div>
+
+      {copying && <DuplicateAsk label="Name of the new variety" from={`${variety} copy`} onCreate={(name) => onDuplicate(variety, name)} onClose={() => setCopying(false)} />}
 
       {!open && (
         <p className="pl-6 text-xs text-black/50 dark:text-white/50">

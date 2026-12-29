@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { combinedCommodityName } from "@/lib/produceName";
 import { createClient } from "@/lib/supabase/server";
 
 function revalidateAll() {
@@ -66,10 +67,6 @@ export async function deleteLabel(id: string) {
 }
 
 // Commodities ----------------------------------------------------------------------
-
-function combinedCommodityName(commodityGroup: string, variety: string | null, size?: string | null): string {
-  return [commodityGroup.trim(), (variety ?? "").trim(), (size ?? "").trim()].filter(Boolean).join(" ");
-}
 
 export async function createCommodity(
   commodityGroup: string,

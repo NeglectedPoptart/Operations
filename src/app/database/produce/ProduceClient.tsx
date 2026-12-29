@@ -13,9 +13,10 @@ import {
   renameCommodityVariety,
 } from "@/app/mexico/growers/actions";
 import type { CartonType, MxCommodity } from "@/lib/types";
-import { addCartonType, deleteCartonType, renameCartonType, type ProductLabel } from "./actions";
+import { addCartonType, deleteCartonType, duplicateProduce, renameCartonType, type ProductLabel } from "./actions";
 import LabelsPanel from "./LabelsPanel";
 import VarietyBlock from "./VarietyBlock";
+import DuplicateAsk from "./DuplicateAsk";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
 
@@ -156,6 +157,7 @@ interface VarietyActions {
   onDeleteVariety: (groupName: string, variety: string) => void;
   onAddSizes: (group: CommodityGroupRows, variety: string, sizes: string[]) => Promise<void>;
   onRenameSize: (product: MxCommodity, size: string) => void;
+  onDuplicate: (groupName: string, variety: string | null, newName: string) => Promise<string | null>;
 }
 
 interface CommodityGroupRows {
@@ -216,6 +218,7 @@ function CommodityTile({
   const confirm = useConfirm();
   const [newVariety, setNewVariety] = useState("");
   const [adding, setAdding] = useState(false);
+  const [copying, setCopying] = useState(false);
   // A tile can be folded away to just its name.
   const [open, setOpen] = useState(true);
   const [low, setLow] = useState(group.tempLow === null ? "" : String(group.tempLow));
@@ -277,7 +280,11 @@ function CommodityTile({
             className={`${field} mt-0.5 font-semibold`}
           />
         </label>
+        <button onClick={() => setCopying(true)} className="mb-0.5 shrink-0 rounded-md border border-green-600 px-2 py-1 text-xs font-medium text-green-700 hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-900/20" title="Make a new commodity with the same varieties, sizes and temperatures">
+          Duplicate
+        </button>
       </div>
+      {copying && <DuplicateAsk label="Name of the new commodity" from={`${group.groupName} copy`} onCreate={(name) => actions.onDuplicate(group.groupName, null, name)} onClose={() => setCopying(false)} />}
       {!open && (
         <p className="pl-8 text-xs text-black/50 dark:text-white/50">
           {varietyNames.length} variet{varietyNames.length === 1 ? "y" : "ies"}
@@ -336,6 +343,7 @@ function CommodityTile({
             onAddSizes={(variety, sizes) => actions.onAddSizes(group, variety, sizes)}
             onRenameSize={actions.onRenameSize}
             onDeleteProduct={(p) => onDelete(p.id)}
+            onDuplicate={(variety, name) => actions.onDuplicate(group.groupName, variety, name)}
           />
         ))}
         <div className="flex items-center gap-1.5">
@@ -543,6 +551,13 @@ export default function ProduceClient({
     });
   }
 
+  async function handleDuplicate(groupName: string, variety: string | null, newName: string) {
+    const res = await duplicateProduce(groupName, variety, newName);
+    if ("error" in res) return res.error;
+    setProducts((prev) => [...prev, ...res.rows]);
+    return null;
+  }
+
   function handleDeleteVariety(groupName: string, variety: string) {
     setProducts((prev) => prev.filter((p) => !((p.commodity_group ?? p.name) === groupName && p.variety === variety)));
     deleteCommodityVariety(groupName, variety).catch(() => {});
@@ -553,6 +568,7 @@ export default function ProduceClient({
     onDeleteVariety: handleDeleteVariety,
     onAddSizes: handleAddSizes,
     onRenameSize: handleRenameSize,
+    onDuplicate: handleDuplicate,
   };
 
   function handleRenameGroup(oldName: string, newName: string) {

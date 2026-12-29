@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { combinedCommodityName } from "@/lib/produceName";
+import type { MxCommodity } from "@/lib/types";
 
 function revalidateAll() {
   revalidatePath("/database/produce");
@@ -102,4 +104,42 @@ export async function pullLabelsFromInspections(): Promise<{ added: ProductLabel
   revalidatePath("/database");
   revalidatePath("/qc/inspections/new");
   return { added: (inserted ?? []) as ProductLabel[] };
+}
+
+// Copies a commodity (every variety and size), or one variety of it, under a new name.
+export async function duplicateProduce(groupName: string, variety: string | null, newName: string): Promise<{ rows: MxCommodity[] } | { error: string }> {
+  const supabase = await createClient();
+  const name = newName.trim().replace(/\s+/g, " ");
+  if (!name) return { error: "Type the new name." };
+  const { data, error } = await supabase.from("mx_commodities").select("*");
+  if (error) return { error: error.message };
+  const all = (data ?? []) as MxCommodity[];
+  const source = all.filter((p) => (p.commodity_group || p.name) === groupName && (variety === null || p.variety === variety));
+  if (source.length === 0) return { error: "Nothing to copy - refresh the page and try again." };
+
+  const taken = variety === null ? all.some((p) => (p.commodity_group || p.name).toLowerCase() === name.toLowerCase()) : all.some((p) => (p.commodity_group || p.name) === groupName && (p.variety ?? "").toLowerCase() === name.toLowerCase());
+  if (taken) return { error: `"${name}" already exists.` };
+
+  const copies = source.map((p) => {
+    const group = variety === null ? name : groupName;
+    const v = variety === null ? p.variety : name;
+    return {
+      commodity_group: group,
+      variety: v,
+      size: p.size,
+      name: combinedCommodityName(group, v, p.size),
+      temp_low: p.temp_low,
+      temp_high: p.temp_high,
+      carton_type_id: (p as MxCommodity & { carton_type_id?: string | null }).carton_type_id ?? null,
+    };
+  });
+  const have = new Set(all.map((p) => p.name.toLowerCase()));
+  const clash = copies.find((c) => have.has(c.name.toLowerCase()));
+  if (clash) return { error: `"${clash.name}" is already on the list - use a different name.` };
+
+  const { data: made, error: insertError } = await supabase.from("mx_commodities").insert(copies).select();
+  if (insertError) return { error: insertError.message };
+  revalidatePath("/database/produce");
+  revalidatePath("/mexico/arrivals");
+  return { rows: (made ?? []) as MxCommodity[] };
 }
