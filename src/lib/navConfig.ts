@@ -181,6 +181,7 @@ export const NAV: NavCategory[] = [
       { href: "/accounting/pay-lists", label: "Pay Lists" },
       { href: "/accounting/logistics-invoicing", label: "Logistics Invoicing" },
       { href: "/accounting/hbw", label: "HBW" },
+      { href: "/accounting/hbw-calculator", label: "HBW Calculator" },
     ],
   },
   {

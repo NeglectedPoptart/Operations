@@ -77,6 +77,7 @@ export const PAGE_INFO: Record<string, string> = {
   "/accounting/pay-lists": "Pay lists.",
   "/accounting/logistics-invoicing": "Carrier invoices and statements.",
   "/accounting/hbw": "HBW accounting.",
+  "/accounting/hbw-calculator": "HBI / HBW 60/40 intercompany price calculator.",
   "/marketing/assets": "Brand assets and packaging.",
   "/marketing/email": "Email campaigns and the audience list.",
   "/meetings/weekly-company-call": "Weekly company call lanes and notes.",
