@@ -520,7 +520,7 @@ export default function SalesOrderModal({
         </div>
       </div>
 
-      {chargesOpen && <ChargesWindow auto={auto} manual={manualNow} lines={moneyLines} types={types} warehouses={warehouses} prices={warehousePrices} vendors={vendors} delivered={delivered} onManual={setManual} onClose={() => setChargesOpen(false)} />}
+      {chargesOpen && <ChargesWindow auto={auto} manual={manualNow} lines={moneyLines} types={types} warehouses={warehouses} prices={warehousePrices} vendors={vendors} delivered={delivered} warehouse={warehouses.find((w) => w.id === warehouseId)?.name ?? ""} onManual={setManual} onClose={() => setChargesOpen(false)} />}
       {truckOpen && truck && (
         <TruckWindow
           truck={{ ...truck, members: truck.members.map((m) => (m.orderId === null ? { ...m, date: deliveryDate, time: deliveryTime } : m)) }}

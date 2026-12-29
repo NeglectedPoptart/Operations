@@ -23,7 +23,7 @@ export interface ChargeForm {
   id: string | null;
   name: string;
   method: "flat" | "net";
-  basis: "each" | "case" | "pallet";
+  basis: "each" | "case" | "pallet" | "hour";
   price: number;
   cost: number;
   needs_vendor: boolean;

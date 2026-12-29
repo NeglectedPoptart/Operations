@@ -2,6 +2,7 @@
 
 import { Fragment, useState } from "react";
 import SearchSelect from "@/components/SearchSelect";
+import HoursAsk from "./HoursAsk";
 import { palletsFor, poCost, round2, type ChargeType, type MoneyLine, type PoCharge, type Warehouse, type WarehousePrice } from "@/lib/orderCharges";
 
 // What the purchase order windows need for warehouses, charges and numbering.
@@ -32,13 +33,18 @@ export default function PoCharges({ data, warehouse, lines, auto, charges, onCha
     return price ? Number(price.cost) : null;
   };
 
-  function add(typeId: string) {
+  // A by-the-hour charge waits here for the hours.
+  const [hourly, setHourly] = useState<ChargeType | null>(null);
+
+  function add(typeId: string, hours?: number) {
     const t = data.chargeTypes.find((x) => x.id === typeId);
     if (!t) return;
+    if (t.basis === "hour" && !hours) return setHourly(t);
+    setHourly(null);
     // Restacks and pallets are done at the warehouse the product is going to; freight is whoever hauls it.
     const vendor = t.code === "localfreight" ? null : warehouse || null;
     const rate = (vendor && rateAt(vendor, t.id)) || Number(t.cost) || 0;
-    onChange([...charges, { charge_type_id: t.id, name: t.name, vendor, qty: t.basis === "pallet" ? palletsFor(lines) || 1 : 1, rate, auto_key: null }]);
+    onChange([...charges, { charge_type_id: t.id, name: t.name, vendor, qty: hours ?? (t.basis === "pallet" ? palletsFor(lines) || 1 : 1), rate, auto_key: null }]);
   }
 
   return (
@@ -110,6 +116,7 @@ export default function PoCharges({ data, warehouse, lines, auto, charges, onCha
           )}
         </tbody>
       </table>
+      {hourly && <HoursAsk name={hourly.name} onPick={(h) => add(hourly.id, h)} onCancel={() => setHourly(null)} />}
       <select value="" onChange={(e) => e.target.value && add(e.target.value)} className={`${field} !w-64`} aria-label="Add a charge">
         <option value="">+ Add a charge...</option>
         {data.chargeTypes

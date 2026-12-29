@@ -150,6 +150,7 @@ export default function ChargesClient({ initial, report }: { initial: ChargeType
                   <option value="each">per order / each</option>
                   <option value="pallet">per pallet</option>
                   <option value="case">per case</option>
+                  <option value="hour">per hour (asks how many)</option>
                 </select>
               </label>
               <label className="block text-xs">

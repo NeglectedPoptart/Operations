@@ -2,6 +2,7 @@
 
 import { Fragment, useState } from "react";
 import SearchSelect from "@/components/SearchSelect";
+import HoursAsk from "./HoursAsk";
 import { netShares, palletsFor, round2, type ChargeType, type MoneyLine, type OrderCharge, type Warehouse, type WarehousePrice } from "@/lib/orderCharges";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
@@ -19,6 +20,7 @@ export default function ChargesWindow({
   prices,
   vendors,
   delivered,
+  warehouse,
   onManual,
   onClose,
 }: {
@@ -30,6 +32,7 @@ export default function ChargesWindow({
   prices: WarehousePrice[];
   vendors: string[];
   delivered: boolean;
+  warehouse: string; // where the order ships from
   onManual: (next: OrderCharge[]) => void;
   onClose: () => void;
 }) {
@@ -44,11 +47,19 @@ export default function ChargesWindow({
     return price ? Number(price.cost) : null;
   };
 
-  function add(typeId: string) {
+  // A by-the-hour charge waits here for the hours.
+  const [hourly, setHourly] = useState<ChargeType | null>(null);
+
+  function add(typeId: string, hours?: number) {
     const t = types.find((x) => x.id === typeId);
     if (!t) return;
-    const qty = t.basis === "case" ? lines.reduce((s, l) => s + l.cases, 0) : t.basis === "pallet" ? palletsFor(lines) : 1;
-    onManual([...manual, { charge_type_id: t.id, name: t.name, method: delivered ? t.method : "flat", qty, price: Number(t.price), vendor: null, cost: Number(t.cost), auto_key: null, applies_to: null, split: t.code === "freight" ? "pallets" : "cases" }]);
+    if (t.basis === "hour" && !hours) return setHourly(t);
+    setHourly(null);
+    const qty = hours ?? (t.basis === "case" ? lines.reduce((s, l) => s + l.cases, 0) : t.basis === "pallet" ? palletsFor(lines) : 1);
+    // Hours are worked at the warehouse the order ships from, at the rate on its profile.
+    const vendor = hours ? warehouse || null : null;
+    const cost = (vendor && costAt(vendor, t.id)) || Number(t.cost);
+    onManual([...manual, { charge_type_id: t.id, name: t.name, method: delivered ? t.method : "flat", qty, price: Number(t.price), vendor, cost, auto_key: null, applies_to: null, split: t.code === "freight" ? "pallets" : "cases" }]);
   }
 
   const needsVendor = (c: OrderCharge) => types.find((t) => t.id === c.charge_type_id)?.needs_vendor !== false;
@@ -159,6 +170,7 @@ export default function ChargesWindow({
             </tbody>
           </table>
         </div>
+        {hourly && <HoursAsk name={hourly.name} onPick={(h) => add(hourly.id, h)} onCancel={() => setHourly(null)} />}
         <div className="flex items-center gap-2">
           <select value="" onChange={(e) => e.target.value && add(e.target.value)} className={`${field} !w-64`} aria-label="Add a charge">
             <option value="">+ Add a charge...</option>
