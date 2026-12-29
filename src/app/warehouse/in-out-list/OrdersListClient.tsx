@@ -45,16 +45,12 @@ export interface OrderListRow {
 const COLUMNS: { key: keyof OrderListRow; label: string; right?: boolean; wrap?: boolean }[] = [
   { key: "wh", label: "Wh" },
   { key: "order_no", label: "Order No" },
-  { key: "customer", label: "Customer" },
   { key: "name", label: "Name", wrap: true },
-  { key: "inst", label: "Inst" },
   { key: "po", label: "PO" },
-  { key: "rank", label: "Rank" },
   { key: "slsp", label: "Slsp" },
   { key: "terms", label: "Terms" },
   { key: "orig_ship", label: "Orig. Ship" },
   { key: "ship_to", label: "Ship To", wrap: true },
-  { key: "status", label: "Status" },
   { key: "qty", label: "Qty", right: true },
   { key: "pallets", label: "Pallets*", right: true },
 ];
