@@ -30,6 +30,7 @@ import { StopPodControls } from "./LoadExtras";
 import PickupsEditor, { emptyPickup, type PickupFormState } from "./PickupsEditor";
 import { isHbwName, useCustomers } from "./CustomerFields";
 import StopsEditor, { emptyStop, type StopFormState } from "./StopsEditor";
+import AddDropFromRateCon from "./AddDropFromRateCon";
 import { computeLoadChanges, type LoadChange } from "./loadChanges";
 
 function stopsFromLoad(load: Load | null): StopFormState[] {
@@ -538,6 +539,10 @@ export default function LoadModal({
             cityOptions={cityOptions}
             onAddCityOption={addCityOption}
           />
+
+          {load && load.status !== "complete" && (
+            <AddDropFromRateCon load={load} hubOptions={hubOptions} cityOptions={cityOptions} onAddCityOption={addCityOption} onDone={onClose} />
+          )}
 
           <div className="col-span-2 sm:col-span-4">
             <label className={label}>Notes</label>

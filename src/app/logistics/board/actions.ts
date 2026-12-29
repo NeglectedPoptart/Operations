@@ -231,7 +231,7 @@ async function replaceStops(supabase: SupabaseClient, loadId: string, stops: Sto
 // for freight riding an existing load. The new drops go on the end; delivered marks and PODs on the existing
 // drops are untouched. If the carrier had already signed, the signature is cleared so they sign the updated
 // rate confirmation, and they're emailed.
-export async function addStopsToLoad(loadId: string, stops: StopInput[]): Promise<{ ok: true } | { error: string }> {
+export async function addStopsToLoad(loadId: string, stops: StopInput[], opts?: { rate?: number; quiet?: boolean }): Promise<{ ok: true } | { error: string }> {
   const supabase = await createClient();
   const { data: load, error: loadError } = await supabase.from("loads").select("id, status, broker_id, ratecon_signed_at").eq("id", loadId).maybeSingle();
   if (loadError || !load) return { error: loadError?.message ?? "Load not found." };
@@ -246,7 +246,8 @@ export async function addStopsToLoad(loadId: string, stops: StopInput[]): Promis
   await ensureCustomers(supabase, stops.flatMap((s) => [s.client_name, s.deliver_to]));
 
   if (load.ratecon_signed_at) await supabase.from("loads").update({ ratecon_signed_at: null, ratecon_signed_by: null }).eq("id", loadId);
-  if (load.broker_id) after(() => notifyCarrierOrderAdded(loadId, rows as unknown as Record<string, unknown>[]));
+  if (opts?.rate !== undefined) await supabase.from("loads").update({ rate: opts.rate }).eq("id", loadId);
+  if (load.broker_id && !opts?.quiet) after(() => notifyCarrierOrderAdded(loadId, rows as unknown as Record<string, unknown>[]));
   revalidateAll();
   return { ok: true };
 }
