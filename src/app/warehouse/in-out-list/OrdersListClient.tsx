@@ -65,12 +65,50 @@ const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
+// ---- Print report ----------------------------------------------------------------------------------------
+
+const PRINT_DAYS = [
+  { id: "today", label: "Today" },
+  { id: "tomorrow", label: "Tomorrow" },
+] as const;
+const PRINT_MARKS: { mark: InboundMark; label: string; bg: string; color: string }[] = [
+  { mark: "yellow", label: "Yellow - In progress", bg: "#fef08a", color: "#000" },
+  { mark: "green", label: "Green - Ready", bg: "#bbf7d0", color: "#000" },
+  { mark: "black", label: "Black - Not happening", bg: "#4b5563", color: "#fff" },
+  { mark: "none", label: "No highlight", bg: "#fff", color: "#000" },
+];
+const PRINT_COLUMNS: (keyof OrderListRow)[] = ["wh", "order_no", "name", "po", "terms", "orig_ship", "ship_to", "qty", "pallets"];
+const PRINT_HEADS = ["Wh", "Order No", "Name", "PO", "Terms", "Orig. Ship", "Ship To", "Qty", "Pallets", "Notes"];
+
+const escHtml = (v: unknown) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// Prints through a hidden frame, so no pop-up has to be allowed.
+function printHtml(html: string) {
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+  document.body.appendChild(frame);
+  const win = frame.contentWindow!;
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  setTimeout(() => {
+    win.focus();
+    win.print();
+    setTimeout(() => frame.remove(), 60_000);
+  }, 100);
+}
+
 export default function OrdersListClient({ ready, canSend, listDate, initialRows, savedDates, otEmails }: { ready: ReadyKeys; canSend: boolean; listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // On-screen filter: show only these colours (none picked = everything).
+  const [filter, setFilter] = useState<InboundMark[]>([]);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printDays, setPrintDays] = useState<string[]>(["today", "tomorrow"]);
+  const [printMarks, setPrintMarks] = useState<InboundMark[]>(["yellow", "green", "black", "none"]);
   // Orders whose notes area is open underneath.
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const toggleOpen = (id: string) =>
@@ -250,6 +288,40 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
   const todayRows = rows.filter((r) => !r.shipped && !r.for_tomorrow);
   const tomorrowRows = rows.filter((r) => !r.shipped && r.for_tomorrow);
 
+  const filtered = (list: OrderListRow[]) => (filter.length === 0 ? list : list.filter((r) => filter.includes(shownMark(r))));
+  const flip = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+
+  // The lines each day choice stands for, narrowed to the ticked colours.
+  const printRows = (day: string) => (day === "tomorrow" ? tomorrowRows : todayRows).filter((r) => printMarks.includes(shownMark(r)));
+  const printCount = PRINT_DAYS.filter((d) => printDays.includes(d.id)).reduce((n, d) => n + printRows(d.id).length, 0);
+
+  function printReport() {
+    const sections = PRINT_DAYS.filter((d) => printDays.includes(d.id))
+      .map((d) => {
+        const list = printRows(d.id);
+        const body = list
+          .map((r) => {
+            const m = PRINT_MARKS.find((x) => x.mark === shownMark(r))!;
+            const note = [r.ot_required ? "OT REQUIRED" : "", r.note ?? ""].filter(Boolean).join("\n");
+            return `<tr style="background:${m.bg};color:${m.color}">${PRINT_COLUMNS.map((k) => `<td>${escHtml(r[k])}</td>`).join("")}<td class="note">${escHtml(note)}</td></tr>`;
+          })
+          .join("");
+        return `<h2>${d.label} (${list.length})</h2>` + (list.length === 0 ? "<p>No orders.</p>" : `<table><thead><tr>${PRINT_HEADS.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`);
+      })
+      .join("");
+    const colours = PRINT_MARKS.filter((m) => printMarks.includes(m.mark)).map((m) => m.label).join(", ");
+    printHtml(`<!doctype html><html><head><meta charset="utf-8"><title>Orders ${listDate}</title><style>
+      @page { size: landscape; margin: 10mm; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      body { font: 11px Segoe UI, Arial, sans-serif; color: #000; margin: 0; }
+      h1 { font-size: 16px; margin: 0; } h2 { font-size: 13px; margin: 12px 0 4px; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { border: 1px solid #999; padding: 3px 5px; text-align: left; vertical-align: top; }
+      th { background: #eee; } tr { break-inside: avoid; } .note { white-space: pre-wrap; min-width: 180px; }
+    </style></head><body><h1>Orders - ${dayLabel(listDate)}</h1><div>Showing: ${colours}</div>${sections}</body></html>`);
+    setPrintOpen(false);
+  }
+
   const renderTable = (list: OrderListRow[]) => (
   <div className="overflow-x-auto rounded-lg border border-black/15 dark:border-white/15">
     <table className="w-full border-collapse text-[13px]">
@@ -265,7 +337,7 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
         </tr>
       </thead>
       <tbody>
-        {list.map((r) => {
+        {filtered(list).map((r) => {
           const m = MARKS.find((x) => x.mark === shownMark(r));
           return (
             <Fragment key={r.id}>
@@ -475,11 +547,24 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
               Trucks on site ({rows.filter((r) => r.on_site).length})
             </span>
             {MARKS.map((m) => (
-              <span key={m.mark} className="flex items-center gap-1.5">
+              <button
+                key={m.mark}
+                onClick={() => setFilter((f) => flip(f, m.mark))}
+                title={filter.includes(m.mark) ? "Click to stop filtering on this colour" : "Click to show only this colour"}
+                className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 ${filter.includes(m.mark) ? "border-blue-500 bg-blue-500/20 font-bold" : "border-black/20 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10"}`}
+              >
                 <span className={`inline-block h-3 w-3 rounded-full border border-black/30 ${m.dot}`} />
                 {m.label} ({count(m.mark)})
-              </span>
+              </button>
             ))}
+            {filter.length > 0 && (
+              <button onClick={() => setFilter([])} className="font-semibold text-blue-600 hover:underline">
+                Show all
+              </button>
+            )}
+            <button onClick={() => setPrintOpen(true)} className="rounded-md border border-black/20 px-2.5 py-1 font-semibold hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10">
+              Print report
+            </button>
             <span className="text-black/50 dark:text-white/50">{rows.length} orders - click the circles to highlight a line</span>
             {canSend && <button
               onClick={async () => {
@@ -493,6 +578,40 @@ export default function OrdersListClient({ ready, canSend, listDate, initialRows
               Clear this day
             </button>}
           </div>
+          {printOpen && (
+            <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-16" onClick={() => setPrintOpen(false)}>
+              <div className="w-full max-w-sm space-y-3 rounded-lg bg-white p-4 text-black shadow-xl" onClick={(e) => e.stopPropagation()}>
+                <h3 className="text-base font-bold">Print orders report</h3>
+                <fieldset className="space-y-1 text-sm">
+                  <legend className="text-xs font-semibold text-black/60">Day</legend>
+                  {PRINT_DAYS.map((d) => (
+                    <label key={d.id} className="flex items-center gap-2">
+                      <input type="checkbox" checked={printDays.includes(d.id)} onChange={() => setPrintDays((p) => flip(p, d.id))} />
+                      {d.label} <span className="text-black/50">({(d.id === "tomorrow" ? tomorrowRows : todayRows).length})</span>
+                    </label>
+                  ))}
+                </fieldset>
+                <fieldset className="space-y-1 text-sm">
+                  <legend className="text-xs font-semibold text-black/60">Colour</legend>
+                  {PRINT_MARKS.map((m) => (
+                    <label key={m.mark} className="flex items-center gap-2">
+                      <input type="checkbox" checked={printMarks.includes(m.mark)} onChange={() => setPrintMarks((p) => flip(p, m.mark))} />
+                      {m.label}
+                    </label>
+                  ))}
+                </fieldset>
+                <div className="flex items-center justify-end gap-2">
+                  <span className="mr-auto text-xs text-black/60">{printCount} order{printCount === 1 ? "" : "s"}</span>
+                  <button onClick={() => setPrintOpen(false)} className="rounded-md border border-black/20 px-3 py-1.5 text-sm">
+                    Close
+                  </button>
+                  <button disabled={printCount === 0} onClick={printReport} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+                    Print
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {renderTable(todayRows)}
           {tomorrowRows.length > 0 && (
             <div className="space-y-1.5 pt-2">
