@@ -57,8 +57,8 @@ const COLUMNS: { key: keyof OrderListRow; label: string; right?: boolean; wrap?:
 ];
 
 const MARKS: { mark: InboundMark; label: string; dot: string; row: string }[] = [
-  { mark: "yellow", label: "In progress", dot: "bg-yellow-400", row: "bg-yellow-200 text-black" },
-  { mark: "green", label: "Ready", dot: "bg-green-500", row: "bg-green-200 text-black" },
+  { mark: "yellow", label: "In progress", dot: "bg-yellow-400", row: "bg-yellow-200 text-black dark:text-white" },
+  { mark: "green", label: "Ready", dot: "bg-green-500", row: "bg-green-200 text-black dark:text-white" },
   { mark: "black", label: "Not happening", dot: "bg-black", row: "bg-gray-900 text-white" },
 ];
 const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";

@@ -62,8 +62,8 @@ const COLUMNS: { key: keyof InboundListRow; label: string; right?: boolean }[] =
 ];
 
 const MARKS: { mark: InboundMark; label: string; dot: string; row: string }[] = [
-  { mark: "yellow", label: "Inbound", dot: "bg-yellow-400", row: "bg-yellow-200 text-black" },
-  { mark: "green", label: "Arrived", dot: "bg-green-500", row: "bg-green-200 text-black" },
+  { mark: "yellow", label: "Inbound", dot: "bg-yellow-400", row: "bg-yellow-200 text-black dark:text-white" },
+  { mark: "green", label: "Arrived", dot: "bg-green-500", row: "bg-green-200 text-black dark:text-white" },
   { mark: "black", label: "Not coming", dot: "bg-black", row: "bg-gray-900 text-white" },
 ];
 // The red bold outline around an OT-required line (drawn on every cell so it reads as one box around the row).
