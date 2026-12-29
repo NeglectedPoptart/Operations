@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
+import { isReadyOrder, type ReadyKeys } from "@/lib/readyOrders";
 import SendTimePicker from "@/components/SendTimePicker";
 import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderOnSite, setOrderOt, setOrderShipped, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
@@ -64,7 +65,7 @@ const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
-export default function OrdersListClient({ canSend, listDate, initialRows, savedDates, otEmails }: { canSend: boolean; listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
+export default function OrdersListClient({ ready, canSend, listDate, initialRows, savedDates, otEmails }: { ready: ReadyKeys; canSend: boolean; listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [busy, setBusy] = useState(false);
@@ -239,7 +240,10 @@ export default function OrdersListClient({ canSend, listDate, initialRows, saved
     if ("error" in res) setError(res.error);
   }
 
-  const count = (m: InboundMark) => rows.filter((r) => r.mark === m).length;
+  // Ready on the Logistics List shows as Ready here too, unless the order is marked Not happening.
+  const onReadyLoad = (r: OrderListRow) => r.mark !== "black" && isReadyOrder(ready, r);
+  const shownMark = (r: OrderListRow): InboundMark => (onReadyLoad(r) ? "green" : r.mark);
+  const count = (m: InboundMark) => rows.filter((r) => shownMark(r) === m).length;
   // An order marked Shipped (the Shipped button) leaves whatever table it was in and goes to one Shipped list at the bottom.
   // Green means Ready and the order stays where it is.
   const shippedRows = rows.filter((r) => r.shipped);
@@ -262,14 +266,14 @@ export default function OrdersListClient({ canSend, listDate, initialRows, saved
       </thead>
       <tbody>
         {list.map((r) => {
-          const m = MARKS.find((x) => x.mark === r.mark);
+          const m = MARKS.find((x) => x.mark === shownMark(r));
           return (
             <Fragment key={r.id}>
             <tr
               onClick={(e) => {
                 if (!(e.target as HTMLElement).closest("button,input,textarea")) toggleOpen(r.id);
               }}
-              title={openIds.has(r.id) ? "Click to close the notes" : "Click for more room for notes"}
+              title={`${onReadyLoad(r) ? "Ready on the Logistics List. " : ""}${openIds.has(r.id) ? "Click to close the notes" : "Click for more room for notes"}`}
               className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
             >
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
