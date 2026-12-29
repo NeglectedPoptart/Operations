@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import SearchSelect from "@/components/SearchSelect";
-import { autoCharges, autoNotes, flatTotal, fobPrice, palletsFor, productTotal, round2, type BagPlan, type ChargeType, type MoneyLine, type OrderCharge, type OrderNote, type Warehouse, type WarehousePrice } from "@/lib/orderCharges";
+import { autoCharges, autoNotes, flatTotal, fobPrice, linePallets, palletsFor, productTotal, round2, truckNote, type TruckShare, type BagPlan, type ChargeType, type MoneyLine, type OrderCharge, type OrderNote, type Warehouse, type WarehousePrice } from "@/lib/orderCharges";
 import type { Customer, SrItem, SrSalesOrder, SrSoLine } from "@/lib/types";
 import { deleteSalesOrder } from "../order-entry/actions";
-import { saveOrder } from "./actions";
+import { leaveTruck, saveOrder } from "./actions";
+import TruckWindow, { type TruckOrder, type TruckState } from "./TruckWindow";
 import ChargesWindow from "./ChargesWindow";
 
 // One line of a sales order. A new line with lots listed takes exactly those lots; with none it takes the oldest.
@@ -19,6 +20,7 @@ export interface OrderDraftLine {
   qty: string;
   lots: { lotId: string; lotNumber: string; received: string | null; free: number; qty: string }[];
   shipped?: number;
+  pallets?: string; // typed over the cases / qty per pallet figure
 }
 
 export interface OrderData {
@@ -27,6 +29,8 @@ export interface OrderData {
   warehouses: Warehouse[];
   warehousePrices: WarehousePrice[];
   vendorNames: string[];
+  truckOrders: TruckOrder[];
+  trucks: { id: string; total: number }[];
 }
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
@@ -82,7 +86,7 @@ export default function SalesOrderModal({
   onSaved: () => void;
 }) {
   const confirm = useConfirm();
-  const { customers, chargeTypes, warehouses, warehousePrices, vendorNames } = data;
+  const { customers, chargeTypes, warehouses, warehousePrices, vendorNames, truckOrders, trucks } = data;
   const defaultHouse = warehouses.find((w) => w.is_default) ?? warehouses[0];
   const [lines, setLines] = useState(initialLines);
   const [removed, setRemoved] = useState<string[]>([]);
@@ -110,6 +114,15 @@ export default function SalesOrderModal({
     return order?.notes && !(order.order_notes ?? []).length ? [{ ...emptyNote(), text: order.notes }] : [emptyNote()];
   });
   const [chargesOpen, setChargesOpen] = useState(false);
+  const [truck, setTruck] = useState<TruckState | null>(() =>
+    order?.truck_id
+      ? {
+          total: String(trucks.find((t) => t.id === order.truck_id)?.total || ""),
+          members: truckOrders.filter((o) => o.truckId === order.truck_id).map((o) => ({ orderId: o.id === order.id ? null : o.id, drop: o.drop ?? 1, date: o.date, time: o.time })),
+        }
+      : null,
+  );
+  const [truckOpen, setTruckOpen] = useState(false);
   const [picking, setPicking] = useState(lines.length === 0 && !order);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,8 +132,18 @@ export default function SalesOrderModal({
   const lineQty = (l: OrderDraftLine) => (l.lots.length > 0 ? l.lots.reduce((s, x) => s + num(x.qty), 0) : num(l.qty));
   const moneyLines: MoneyLine[] = lines.map((l, i) => {
     const item = itemOf(l.itemId);
-    return { position: i + 1, product: l.description, cases: lineQty(l), price: l.price.trim() === "" ? null : num(l.price), perPallet: item?.qty_per_pallet ?? null };
+    return { position: i + 1, product: l.description, cases: lineQty(l), price: l.price.trim() === "" ? null : num(l.price), perPallet: item?.qty_per_pallet ?? null, pallets: l.pallets?.trim() ? num(l.pallets) : null };
   });
+
+  // Sharing a truck: freight goes by pallet across its orders, the recorder and dispatch split evenly.
+  const linked = delivered && truck && truck.members.length > 1 ? truck : null;
+  const mine = linked?.members.find((m) => m.orderId === null);
+  const others = linked?.members.filter((m) => m.orderId !== null) ?? [];
+  const share: TruckShare | null = linked
+    ? { orders: linked.members.length, otherPallets: others.reduce((s, m) => s + (truckOrders.find((o) => o.id === m.orderId)?.pallets ?? 0), 0), last: mine?.drop === linked.members.length }
+    : null;
+  const freightTotal = linked ? linked.total : freightCost;
+  const loadNote = linked ? truckNote(linked.members.map((m) => ({ orderNumber: m.orderId === null ? orderNumber : (truckOrders.find((o) => o.id === m.orderId)?.number ?? ""), drop: m.drop })), orderNumber) : null;
 
   // The bag warehouse's own price for bags, when its profile has one.
   const house = warehouses.find((w) => lc(w.name) === lc(bags?.vendor ?? ""));
@@ -128,10 +151,10 @@ export default function SalesOrderModal({
     const own = t.code === "bags" ? warehousePrices.find((p) => p.warehouse_id === house?.id && p.charge_type_id === t.id) : undefined;
     return own ? { ...t, cost: Number(own.cost) } : t;
   });
-  const auto = autoCharges({ delivered, temp, bags, freightVendor, freightCost: num(freightCost) || null, lines: moneyLines, types });
+  const auto = autoCharges({ delivered, temp, bags, freightVendor, freightCost: num(freightTotal) || null, lines: moneyLines, types, truck: share });
   const manualNow = delivered ? manual : manual.map((c) => ({ ...c, method: "flat" as const }));
   const charges = [...auto, ...manualNow];
-  const derivedNotes = autoNotes(temp, bags, moneyLines);
+  const derivedNotes = [...(loadNote ? [loadNote] : []), ...autoNotes(temp, bags, moneyLines, share)];
   const vendors = [...new Set([...warehouses.map((w) => w.name), ...vendorNames])];
 
   const patchLine = (i: number, p: Partial<OrderDraftLine>) => setLines((prev) => prev.map((l, n) => (n === i ? { ...l, ...p } : l)));
@@ -165,6 +188,7 @@ export default function SalesOrderModal({
       if (!freightVendor) return setError("Pick the delivered vendor (who is hauling it).");
       if (!deliveryDate) return setError("Enter the delivery day.");
       if (!deliveryTime.trim()) return setError(deliveryType === "appt" ? "Enter the appointment time." : "Enter the receiving hours.");
+      if (num(freightTotal) > 0 && moneyLines.some((l) => linePallets(l) === 0)) return setError("Freight is split by pallet - type the pallets on the lines that have none.");
     }
     setBusy(true);
     try {
@@ -183,13 +207,14 @@ export default function SalesOrderModal({
         deliveryDate: delivered ? deliveryDate || null : null,
         deliveryTime: delivered ? deliveryTime : "",
         freightVendor: delivered ? freightVendor : "",
-        freightCost: delivered ? num(freightCost) || null : null,
+        freightCost: delivered ? num(freightTotal) || null : null,
+        truck: linked ? { totalFreight: num(linked.total), members: linked.members.map((m) => (m.orderId === null ? { ...m, date: deliveryDate || null, time: deliveryTime } : { ...m, date: m.date || null })) } : null,
         temp,
         bags: bags && bags.lines.length > 0 ? bags : null,
         notes: [...notes.filter((n) => n.text.trim()), ...derivedNotes],
         charges,
         removed,
-        lines: lines.map((l) => ({ id: l.id ?? null, itemId: l.itemId, price: l.price.trim() === "" ? null : num(l.price), qty: lineQty(l), lots: l.lots.map((x) => ({ lotId: x.lotId, qty: num(x.qty) })).filter((x) => x.qty > 0) })),
+        lines: lines.map((l) => ({ id: l.id ?? null, itemId: l.itemId, price: l.price.trim() === "" ? null : num(l.price), qty: lineQty(l), pallets: l.pallets?.trim() ? num(l.pallets) : null, lots: l.lots.map((x) => ({ lotId: x.lotId, qty: num(x.qty) })).filter((x) => x.qty > 0) })),
       });
       if ("error" in res) setError(res.error);
       else {
@@ -206,6 +231,7 @@ export default function SalesOrderModal({
   async function remove() {
     if (!order || !(await confirm(`Delete order ${order.order_number} and all its lines?`))) return;
     setBusy(true);
+    if (order.truck_id) await leaveTruck(order.id);
     await deleteSalesOrder(order.id);
     onSaved();
     onClose();
@@ -285,8 +311,18 @@ export default function SalesOrderModal({
                 <SearchSelect ariaLabel="Delivered vendor" value={freightVendor} options={vendorNames} onChange={setFreightVendor} placeholder="Carrier" className={field} />
               </div>
               <label className={label}>
-                Freight cost (total)
-                <input inputMode="decimal" value={freightCost} onChange={(e) => setFreightCost(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" className={field} />
+                {linked ? "Total truck freight" : "Freight cost (total)"}
+                <input
+                  inputMode="decimal"
+                  value={freightTotal}
+                  onChange={(e) => {
+                    const v = e.target.value.replace(/[^0-9.]/g, "");
+                    if (linked) setTruck({ ...linked, total: v });
+                    else setFreightCost(v);
+                  }}
+                  placeholder="0.00"
+                  className={field}
+                />
               </label>
               <div className={label}>
                 Delivery
@@ -309,6 +345,20 @@ export default function SalesOrderModal({
               </label>
             </div>
           )}
+          {delivered && (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={() => {
+                  setTruck((t) => t ?? { total: freightCost, members: [{ orderId: null, drop: 1, date: deliveryDate, time: deliveryTime }] });
+                  setTruckOpen(true);
+                }}
+                className="rounded-md border border-black/20 px-3 py-1 text-sm font-medium hover:bg-black/5"
+              >
+                Same truck as other orders{linked ? ` (${linked.members.length})` : ""}
+              </button>
+              {linked && loadNote && <span className="text-xs text-black/60">{loadNote.text}</span>}
+            </div>
+          )}
         </div>
 
         <div className="overflow-x-auto rounded-lg border border-black/10">
@@ -317,6 +367,7 @@ export default function SalesOrderModal({
               <tr>
                 <th className="px-2 py-2">Item</th>
                 <th className="w-28 px-2 py-2 text-right">Cases</th>
+                <th className="w-20 px-2 py-2 text-right">Pallets</th>
                 <th className="w-32 px-2 py-2 text-right">{delivered ? "Delivered price" : "FOB price"}</th>
                 {delivered && <th className="w-24 px-2 py-2 text-right">FOB</th>}
                 <th className="w-28 px-2 py-2 text-right">Amount</th>
@@ -341,6 +392,9 @@ export default function SalesOrderModal({
                       )}
                     </td>
                     <td className="px-2 py-1.5">
+                      <input inputMode="numeric" value={l.pallets ?? ""} onChange={(e) => patchLine(i, { pallets: e.target.value.replace(/[^0-9.]/g, "") })} placeholder={String(linePallets(moneyLines[i]))} aria-label="Pallets" className={`${field} text-right`} />
+                    </td>
+                    <td className="px-2 py-1.5">
                       <input inputMode="decimal" value={l.price} onChange={(e) => patchLine(i, { price: e.target.value.replace(/[^0-9.]/g, "") })} placeholder="0.00" className={`${field} text-right`} />
                     </td>
                     {delivered && <td className="px-2 py-2.5 text-right font-semibold tabular-nums">{fob === null ? "-" : fob.toFixed(4)}</td>}
@@ -357,7 +411,7 @@ export default function SalesOrderModal({
               })}
               {lines.length === 0 && (
                 <tr>
-                  <td colSpan={delivered ? 6 : 5} className="px-3 py-4 text-center text-black/40">
+                  <td colSpan={delivered ? 7 : 6} className="px-3 py-4 text-center text-black/40">
                     No items yet.
                   </td>
                 </tr>
@@ -481,6 +535,26 @@ export default function SalesOrderModal({
       </div>
 
       {chargesOpen && <ChargesWindow auto={auto} manual={manualNow} lines={moneyLines} types={types} warehouses={warehouses} prices={warehousePrices} vendors={vendors} delivered={delivered} onManual={setManual} onClose={() => setChargesOpen(false)} />}
+      {truckOpen && truck && (
+        <TruckWindow
+          truck={{ ...truck, members: truck.members.map((m) => (m.orderId === null ? { ...m, date: deliveryDate, time: deliveryTime } : m)) }}
+          orders={truckOrders.filter((o) => o.id !== order?.id && o.delivered && o.open && (!o.truckId || o.truckId === order?.truck_id))}
+          self={{ number: orderNumber, customer: customerName, pallets: palletsFor(moneyLines) }}
+          onChange={(next) => {
+            setTruck(next);
+            // A recorder or hauler already on an order being added carries over to this one.
+            const added = next.members.filter((m) => m.orderId && !truck.members.some((x) => x.orderId === m.orderId)).map((m) => truckOrders.find((o) => o.id === m.orderId));
+            const t = added.find((o) => o?.temp === "gps" || o?.temp === "nongps")?.temp;
+            if (!temp && (t === "gps" || t === "nongps")) setTemp(t);
+            if (!freightVendor) setFreightVendor(added.find((o) => o?.vendor)?.vendor ?? "");
+          }}
+          onSelfTime={(date, time) => {
+            setDeliveryDate(date);
+            setDeliveryTime(time);
+          }}
+          onClose={() => setTruckOpen(false)}
+        />
+      )}
       {picking &&
         renderPicker(
           (picked) => {

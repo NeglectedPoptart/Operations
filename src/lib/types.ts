@@ -1591,6 +1591,9 @@ export interface SrSalesOrder {
   bags?: import("./orderCharges").BagPlan | null;
   order_notes?: import("./orderCharges").OrderNote[] | null;
   shipping?: Record<string, string> | null;
+  // migration 241
+  truck_id?: string | null;
+  drop_no?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -1605,6 +1608,7 @@ export interface SrSoLine {
   qty_shipped: number;
   created_at: string;
   updated_at: string;
+  pallets?: number | null; // migration 241: typed over
 }
 
 // Which lot(s) a sales-order line takes its cases from (migration 211).

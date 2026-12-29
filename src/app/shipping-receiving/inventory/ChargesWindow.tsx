@@ -1,7 +1,8 @@
 "use client";
 
+import { Fragment, useState } from "react";
 import SearchSelect from "@/components/SearchSelect";
-import { netPerCase, palletsFor, round2, type ChargeType, type MoneyLine, type OrderCharge, type Warehouse, type WarehousePrice } from "@/lib/orderCharges";
+import { netShares, palletsFor, round2, type ChargeType, type MoneyLine, type OrderCharge, type Warehouse, type WarehousePrice } from "@/lib/orderCharges";
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
 const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -32,6 +33,8 @@ export default function ChargesWindow({
   onManual: (next: OrderCharge[]) => void;
   onClose: () => void;
 }) {
+  // The charge whose product-by-product breakdown is showing.
+  const [open, setOpen] = useState<string | null>(null);
   const patch = (i: number, p: Partial<OrderCharge>) => onManual(manual.map((c, n) => (n === i ? { ...c, ...p } : c)));
 
   // What a warehouse charges us comes from its profile.
@@ -45,15 +48,25 @@ export default function ChargesWindow({
     const t = types.find((x) => x.id === typeId);
     if (!t) return;
     const qty = t.basis === "case" ? lines.reduce((s, l) => s + l.cases, 0) : t.basis === "pallet" ? palletsFor(lines) : 1;
-    onManual([...manual, { charge_type_id: t.id, name: t.name, method: delivered ? t.method : "flat", qty, price: Number(t.price), vendor: null, cost: Number(t.cost), auto_key: null, applies_to: null }]);
+    onManual([...manual, { charge_type_id: t.id, name: t.name, method: delivered ? t.method : "flat", qty, price: Number(t.price), vendor: null, cost: Number(t.cost), auto_key: null, applies_to: null, split: t.code === "freight" ? "pallets" : "cases" }]);
   }
 
   const needsVendor = (c: OrderCharge) => types.find((t) => t.id === c.charge_type_id)?.needs_vendor !== false;
 
-  const row = (c: OrderCharge, i: number | null) => (
-    <tr key={i === null ? `auto-${c.auto_key}` : i} className="border-t border-black/10 align-middle">
+  const row = (c: OrderCharge, i: number | null) => {
+    const id = i === null ? `auto-${c.auto_key}` : `own-${i}`;
+    const shares = netShares(c, lines);
+    return (
+    <Fragment key={id}>
+    <tr className="border-t border-black/10 align-middle">
       <td className="px-2 py-1 text-sm font-medium">
-        {c.name}
+        {shares.length > 0 ? (
+          <button onClick={() => setOpen(open === id ? null : id)} className="font-medium underline decoration-dotted" title="Show it product by product">
+            {open === id ? "▾" : "▸"} {c.name}
+          </button>
+        ) : (
+          c.name
+        )}
         {i === null && <span className="ml-1 text-[10px] font-normal text-black/50">added automatically</span>}
       </td>
       <td className="px-1 py-1">
@@ -72,7 +85,8 @@ export default function ChargesWindow({
       </td>
       <td className="bg-yellow-100 px-2 py-1 text-right text-sm tabular-nums">
         {money(round2(c.qty * c.price))}
-        {c.method === "net" && <div className="text-[11px]">{netPerCase(c, lines).toFixed(4)}/cs</div>}
+        {shares.length === 1 && <div className="text-[11px]">{shares[0].perCase.toFixed(4)}/cs</div>}
+        {shares.length > 1 && <div className="text-[11px]">click for each</div>}
       </td>
       <td className="min-w-[11rem] bg-green-100 px-1 py-1 text-sm">
         {i === null ? (
@@ -94,7 +108,25 @@ export default function ChargesWindow({
         )}
       </td>
     </tr>
-  );
+    {open === id &&
+      shares.map((s) => (
+        <tr key={s.line.position} className="bg-black/[0.03] text-xs">
+          <td colSpan={2} className="py-1 pl-6">
+            {s.line.product}
+          </td>
+          <td className="px-1 text-right">{s.line.cases} cs</td>
+          <td className="px-1 text-right">
+            {s.pallets} plt{s.line.perPallet ? ` (${s.line.perPallet}/plt)` : ""}
+          </td>
+          <td className="px-2 text-right tabular-nums">{money(s.amount)}</td>
+          <td colSpan={3} className="px-2 font-semibold tabular-nums">
+            {s.perCase.toFixed(4)} per case
+          </td>
+        </tr>
+      ))}
+    </Fragment>
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={onClose}>

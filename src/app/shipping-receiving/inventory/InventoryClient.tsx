@@ -58,6 +58,26 @@ export default function InventoryClient({
   const [orderLines, setOrderLines] = useState<OrderDraftLine[] | null>(null);
 
   // A saved order opened from the Order column.
+  // Every order as it could sit on a shared truck.
+  const truckOrders = salesOrders.map((o) => ({
+    id: o.id,
+    number: o.order_number,
+    customer: orderData.customers.find((c) => c.id === o.db_customer_id)?.name ?? customers.find((c) => c.id === o.customer_id)?.name ?? "",
+    truckId: o.truck_id ?? null,
+    drop: o.drop_no ?? null,
+    date: o.delivery_date ?? o.ship_date ?? "",
+    time: o.delivery_time ?? "",
+    pallets: soLines
+      .filter((l) => l.so_id === o.id)
+      .reduce((s, l) => {
+        const per = Number(items.find((i) => i.id === l.item_id)?.qty_per_pallet ?? 0);
+        return s + (l.pallets != null ? Number(l.pallets) : per > 0 ? Math.ceil(Number(l.qty_ordered ?? 0) / per) : 0);
+      }, 0),
+    delivered: o.sales_terms === "delivered",
+    open: o.status === "open",
+    temp: o.temp_recorder ?? null,
+    vendor: o.freight_vendor ?? "",
+  }));
   const [editOrderId, setEditOrderId] = useState<string | null>(openSo);
   const [editPoId, setEditPoId] = useState<string | null>(openPo);
   const linkedPo = purchaseOrders.find((p) => p.id === editPoId);
@@ -138,7 +158,7 @@ export default function InventoryClient({
 
       {poOpen && <PurchaseOrderModal labels={labels} vendors={initialVendors} produce={produce} items={items} onClose={() => setPoOpen(false)} onCreated={() => router.refresh()} />}
       {orderLines && (
-        <SalesOrderModal initialLines={orderLines} items={items} data={orderData} orderNumbers={salesOrders.map((s) => s.order_number)} renderPicker={picker} onClose={() => setOrderLines(null)} onSaved={() => router.refresh()} />
+        <SalesOrderModal initialLines={orderLines} items={items} data={{ ...orderData, truckOrders }} orderNumbers={salesOrders.map((s) => s.order_number)} renderPicker={picker} onClose={() => setOrderLines(null)} onSaved={() => router.refresh()} />
       )}
       {linkedPo && (
         <EditPoModal
@@ -162,10 +182,10 @@ export default function InventoryClient({
             .sort((a, b) => a.position - b.position)
             .map((l) => {
               const item = items.find((i) => i.id === l.item_id);
-              return { id: l.id, itemId: l.item_id ?? "", description: item ? itemDescription(item) : "Item", price: l.unit_price != null ? String(l.unit_price) : "", qty: l.qty_ordered != null ? String(l.qty_ordered) : "", lots: [], shipped: Number(l.qty_shipped ?? 0) };
+              return { id: l.id, itemId: l.item_id ?? "", description: item ? itemDescription(item) : "Item", price: l.unit_price != null ? String(l.unit_price) : "", pallets: l.pallets != null ? String(l.pallets) : "", qty: l.qty_ordered != null ? String(l.qty_ordered) : "", lots: [], shipped: Number(l.qty_shipped ?? 0) };
             })}
           items={items}
-          data={orderData}
+          data={{ ...orderData, truckOrders }}
           orderNumbers={salesOrders.map((s) => s.order_number)}
           renderPicker={picker}
           onClose={closeOrder}

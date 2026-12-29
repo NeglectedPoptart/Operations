@@ -39,6 +39,7 @@ export interface OrderCharge {
   cost: number; // what we expect to pay, per unit of qty
   auto_key: string | null; // 'temp' | 'bags' | 'freight'
   applies_to: number[] | null; // line positions (from 1) a net charge comes out of; null = all
+  split?: "pallets" | "cases"; // how a net charge is shared between the lines (freight goes by pallet)
 }
 
 export interface OrderNote {
@@ -62,35 +63,47 @@ export interface MoneyLine {
   cases: number;
   price: number | null; // delivered price on a delivered order, FOB price otherwise
   perPallet: number | null;
+  pallets?: number | null; // typed over
+}
+
+// The other orders sharing this one's truck.
+export interface TruckShare {
+  orders: number; // orders on the truck, this one included
+  otherPallets: number;
+  last: boolean; // the last drop: it gets the temperature recorder
 }
 
 export const round4 = (n: number) => Math.round((n + Number.EPSILON) * 10000) / 10000;
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-export function palletsFor(lines: MoneyLine[]): number {
-  return lines.reduce((s, l) => s + (l.perPallet && l.perPallet > 0 ? Math.ceil(l.cases / l.perPallet) : 0), 0);
-}
+export const linePallets = (l: MoneyLine) => l.pallets ?? (l.perPallet && l.perPallet > 0 ? Math.ceil(l.cases / l.perPallet) : 0);
+export const palletsFor = (lines: MoneyLine[]) => lines.reduce((s, l) => s + linePallets(l), 0);
 
-const casesFor = (lines: MoneyLine[], appliesTo: number[] | null) => lines.filter((l) => !appliesTo || appliesTo.includes(l.position)).reduce((s, l) => s + l.cases, 0);
-
-// A net charge as a price per case, to the 4th decimal.
-export function netPerCase(c: OrderCharge, lines: MoneyLine[]): number {
-  if (c.method !== "net") return 0;
-  const cases = casesFor(lines, c.applies_to);
-  return cases > 0 ? round4((c.qty * c.price) / cases) : 0;
+// A net charge line by line: what each carries, and that as a price per case (to the 4th decimal).
+export function netShares(c: OrderCharge, lines: MoneyLine[]) {
+  const on = c.method === "net" ? lines.filter((l) => !c.applies_to || c.applies_to.includes(l.position)) : [];
+  const total = c.qty * c.price;
+  const cases = on.reduce((s, l) => s + l.cases, 0);
+  const pallets = c.split === "pallets" ? palletsFor(on) : 0;
+  return on.map((line) => {
+    // By pallet: so much a pallet, spread over that line's cases. Otherwise evenly over every case.
+    const amount = pallets > 0 ? (total * linePallets(line)) / pallets : cases > 0 ? (total * line.cases) / cases : 0;
+    return { line, pallets: linePallets(line), amount: round2(amount), perCase: line.cases > 0 ? round4(amount / line.cases) : 0 };
+  });
 }
 
 // The FOB price of a line on a delivered order: delivered price less the net charges on it.
 export function fobPrice(line: MoneyLine, charges: OrderCharge[], lines: MoneyLine[]): number | null {
   if (line.price === null) return null;
-  const net = charges.filter((c) => c.method === "net" && (!c.applies_to || c.applies_to.includes(line.position))).reduce((s, c) => s + netPerCase(c, lines), 0);
+  const net = charges.reduce((s, c) => s + (netShares(c, lines).find((x) => x.line.position === line.position)?.perCase ?? 0), 0);
   return round4(line.price - net);
 }
 
 export const flatTotal = (charges: OrderCharge[]) => round2(charges.filter((c) => c.method === "flat").reduce((s, c) => s + c.qty * c.price, 0));
 export const productTotal = (lines: MoneyLine[]) => round2(lines.reduce((s, l) => s + l.cases * (l.price ?? 0), 0));
 
-// The charges HOPS adds from the order window's check boxes and freight fields.
+// The charges HOPS adds from the order window's check boxes and freight fields. On a shared truck the freight goes by
+// pallet across all its orders (freightCost is then the truck's total), and the recorder and dispatch are split evenly.
 export function autoCharges(input: {
   delivered: boolean;
   temp: "gps" | "nongps" | null;
@@ -99,35 +112,57 @@ export function autoCharges(input: {
   freightCost: number | null;
   lines: MoneyLine[];
   types: ChargeType[];
+  truck?: TruckShare | null;
 }): OrderCharge[] {
-  const { delivered, temp, bags, lines, types } = input;
+  const { delivered, temp, bags, lines, types, truck } = input;
   const method = delivered ? ("net" as const) : ("flat" as const);
+  const orders = truck?.orders ?? 1;
   const out: OrderCharge[] = [];
   const type = (code: string) => types.find((t) => t.code === code);
 
   if (delivered && input.freightCost && input.freightCost > 0) {
     const t = type("freight");
-    out.push({ charge_type_id: t?.id ?? null, name: "Freight", method: "net", qty: 1, price: input.freightCost, vendor: input.freightVendor.trim() || null, cost: input.freightCost, auto_key: "freight", applies_to: null });
+    const mine = palletsFor(lines);
+    const all = mine + (truck?.otherPallets ?? 0);
+    const share = truck && all > 0 ? round4((input.freightCost * mine) / all) : input.freightCost;
+    out.push({ charge_type_id: t?.id ?? null, name: "Freight", method: "net", qty: 1, price: share, vendor: input.freightVendor.trim() || null, cost: share, auto_key: "freight", applies_to: null, split: "pallets" });
+  }
+  if (delivered) {
+    const t = type("dispatch");
+    out.push({ charge_type_id: t?.id ?? null, name: "Dispatch", method: "net", qty: 1, price: round4(Number(t?.price ?? 27.5) / orders), vendor: null, cost: 0, auto_key: "dispatch", applies_to: null, split: "cases" });
   }
   if (temp) {
     const t = type(temp === "gps" ? "temp_gps" : "temp_nongps");
     // Recorders are bought by the box, so there is no one to pay per order.
-    out.push({ charge_type_id: t?.id ?? null, name: t?.name ?? "Temp Recorder", method, qty: 1, price: Number(t?.price ?? (temp === "gps" ? 50 : 25)), vendor: null, cost: 0, auto_key: "temp", applies_to: null });
+    out.push({ charge_type_id: t?.id ?? null, name: t?.name ?? "Temp Recorder", method, qty: 1, price: round4(Number(t?.price ?? (temp === "gps" ? 50 : 25)) / orders), vendor: null, cost: 0, auto_key: "temp", applies_to: null, split: "cases" });
   }
   if (bags && bags.lines.length > 0) {
     const t = type("bags");
     const pallets = bags.pallets ?? palletsFor(lines.filter((l) => bags.lines.includes(l.position)));
     const cost = Number(t?.cost ?? 10);
     // FOB: we charge our flat rate. Delivered: what it costs us comes out of the price.
-    out.push({ charge_type_id: t?.id ?? null, name: "Bags", method, qty: pallets, price: delivered ? cost : Number(t?.price ?? 15), vendor: bags.vendor, cost, auto_key: "bags", applies_to: bags.lines });
+    out.push({ charge_type_id: t?.id ?? null, name: "Bags", method, qty: pallets, price: delivered ? cost : Number(t?.price ?? 15), vendor: bags.vendor, cost, auto_key: "bags", applies_to: bags.lines, split: "cases" });
   }
   return out;
 }
 
-export function autoNotes(temp: "gps" | "nongps" | null, bags: BagPlan | null, lines: MoneyLine[]): OrderNote[] {
+export function autoNotes(temp: "gps" | "nongps" | null, bags: BagPlan | null, lines: MoneyLine[], truck?: TruckShare | null): OrderNote[] {
   const out: OrderNote[] = [];
   const note = (text: string): OrderNote => ({ text, cs: true, lc: true, bol: true, fs: false, auto: true });
-  if (temp) out.push(note(`ADD Temperature recorder (${temp === "gps" ? "GPS" : "Non GPS"})`));
+  if (temp && (!truck || truck.last)) out.push(note(`ADD Temperature recorder (${temp === "gps" ? "GPS" : "Non GPS"})`));
   if (bags && bags.lines.length > 0) out.push(note(`ADD BAGS to ${lines.filter((l) => bags.lines.includes(l.position)).map((l) => `${l.cases} cs ${l.product}`).join(", ")}`));
   return out;
+}
+
+const nth = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
+
+// What the shed and the carrier see on each order of a shared truck. The last drop is loaded first, in the nose.
+export function truckNote(members: { orderNumber: string; drop: number }[], mine: string): OrderNote | null {
+  if (members.length < 2) return null;
+  const sorted = [...members].sort((a, b) => a.drop - b.drop);
+  const me = sorted.find((m) => m.orderNumber === mine);
+  if (!me) return null;
+  const others = sorted.filter((m) => m.orderNumber !== mine).map((m) => m.orderNumber);
+  const nose = sorted[sorted.length - 1].orderNumber;
+  return { text: `Loading with ${others.join(", ")} - this order drops ${nth(me.drop)} (${nose === mine ? "THIS ORDER" : nose} IN THE NOSE)`, cs: false, lc: true, bol: false, fs: true, auto: true };
 }

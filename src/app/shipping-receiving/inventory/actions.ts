@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { todayISO } from "@/lib/dates";
 import { personName } from "@/lib/displayName";
 import type { BagPlan, OrderCharge, OrderNote } from "@/lib/orderCharges";
+import { applyTruck, rideAlone } from "./trucks";
 import type { SrItem } from "@/lib/types";
 
 function revalidateAll() {
@@ -153,13 +154,58 @@ export interface SalesOrderInput {
   charges: OrderCharge[];
   removed: string[]; // saved line ids taken off the order
   // A new line with lots takes exactly those; otherwise the oldest lots fill it.
-  lines: { id: string | null; itemId: string; price: number | null; qty: number; lots: { lotId: string; qty: number }[] }[];
+  lines: { id: string | null; itemId: string; price: number | null; qty: number; pallets: number | null; lots: { lotId: string; qty: number }[] }[];
+  // Other orders riding with this one; orderId null is this order.
+  truck: { totalFreight: number; members: { orderId: string | null; drop: number; date: string | null; time: string }[] } | null;
+}
+
+// Links, re-splits or unlinks the order's truck after it is saved.
+async function saveTruck(supabase: Awaited<ReturnType<typeof createClient>>, orderId: string, input: SalesOrderInput) {
+  const { data: me, error } = await supabase.from("sr_sales_orders").select("truck_id").eq("id", orderId).single();
+  if (error) throw new Error(error.message);
+  const before = me.truck_id as string | null;
+  const members = input.delivered ? (input.truck?.members ?? []).map((m) => ({ ...m, orderId: m.orderId ?? orderId })) : [];
+
+  if (!input.truck || members.length < 2) {
+    if (before) {
+      await rideAlone(supabase, [orderId]);
+      await applyTruck(supabase, before);
+    }
+    return;
+  }
+  let truckId = before;
+  if (truckId) {
+    const { error: e } = await supabase.from("sr_trucks").update({ total_freight: input.truck.totalFreight }).eq("id", truckId);
+    if (e) throw new Error(e.message);
+  } else {
+    const { data, error: e } = await supabase.from("sr_trucks").insert({ total_freight: input.truck.totalFreight }).select("id").single();
+    if (e) throw new Error(e.message);
+    truckId = data.id as string;
+  }
+  const { data: on } = await supabase.from("sr_sales_orders").select("id").eq("truck_id", truckId);
+  const dropped = (on ?? []).map((o) => o.id as string).filter((id) => !members.some((m) => m.orderId === id));
+  for (const m of members) {
+    const { error: e } = await supabase.from("sr_sales_orders").update({ truck_id: truckId, drop_no: m.drop, delivery_date: m.date, delivery_time: m.time.trim() || null, freight_vendor: input.freightVendor || null }).eq("id", m.orderId);
+    if (e) throw new Error(e.message);
+  }
+  await rideAlone(supabase, dropped);
+  await applyTruck(supabase, truckId, { temp: input.temp, vendor: input.freightVendor });
+}
+
+// Takes an order off its truck before it is deleted, so the others pick up its share.
+export async function leaveTruck(orderId: string): Promise<void> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("sr_sales_orders").select("truck_id").eq("id", orderId).maybeSingle();
+  if (!data?.truck_id) return;
+  await rideAlone(supabase, [orderId]);
+  await applyTruck(supabase, data.truck_id as string);
+  revalidateAll();
 }
 
 export async function saveOrder(input: SalesOrderInput): Promise<{ ok: true; id: string } | { error: string }> {
   const supabase = await createClient();
   const orderNumber = input.orderNumber.trim();
-  const SETUP = "Run migration 240 first (charges, notes and documents on orders).";
+  const SETUP = "Run migrations 240 and 241 first (charges, documents and trucks on orders).";
 
   const { data: customer } = await supabase.from("customers").select("id, name, terms").eq("name", input.customerName).maybeSingle();
   if (!customer) return { error: "Pick the customer from the list." };
@@ -239,7 +285,7 @@ export async function saveOrder(input: SalesOrderInput): Promise<{ ok: true; id:
   }
   for (const [n, l] of input.lines.entries()) {
     const old = l.id ? before.get(l.id) : undefined;
-    const values = { position: n + 1, item_id: l.itemId, qty_ordered: l.qty, unit_price: l.price };
+    const values = { position: n + 1, item_id: l.itemId, qty_ordered: l.qty, unit_price: l.price, pallets: l.pallets };
     let lineId = l.id;
     if (lineId) {
       const { error } = await supabase.from("sr_so_lines").update(values).eq("id", lineId);
@@ -264,13 +310,19 @@ export async function saveOrder(input: SalesOrderInput): Promise<{ ok: true; id:
   if (chargeReadError) return { error: SETUP };
   if (input.charges.length > 0) {
     const { error } = await supabase.from("sr_so_charges").insert(
-      input.charges.map((c, n) => ({ so_id: soId, position: n + 1, charge_type_id: c.charge_type_id, name: c.name, method: c.method, qty: c.qty, price: c.price, vendor: c.vendor, cost: c.cost, auto_key: c.auto_key, applies_to: c.applies_to })),
+      input.charges.map((c, n) => ({ so_id: soId, position: n + 1, charge_type_id: c.charge_type_id, name: c.name, method: c.method, qty: c.qty, price: c.price, vendor: c.vendor, cost: c.cost, auto_key: c.auto_key, applies_to: c.applies_to, split: c.split ?? "cases" })),
     );
     if (error) return { error: error.message };
   }
   if ((oldCharges ?? []).length > 0) {
     const { error } = await supabase.from("sr_so_charges").delete().in("id", oldCharges!.map((c) => c.id as string));
     if (error) return { error: error.message };
+  }
+  try {
+    await saveTruck(supabase, soId, input);
+  } catch (e) {
+    revalidateAll();
+    return { error: `The order saved, but the truck didn't: ${e instanceof Error ? e.message : "try again"}` };
   }
   revalidateAll();
   return { ok: true, id: soId };

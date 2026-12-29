@@ -63,6 +63,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
     supabase.from("brokers").select("name").order("name", { ascending: true }),
     supabase.from("sr_so_charges").select("*").order("position", { ascending: true }),
   ]);
+  const truckRes = await supabase.from("sr_trucks").select("id, total_freight");
 
   const error = itemsError ?? vendorsError ?? lotsError ?? posError ?? poLinesError ?? sosError ?? soLinesError;
   if (error) {
@@ -86,6 +87,8 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
         chargeTypes: (typesRes.data ?? []) as ChargeType[],
         warehouses: (houseRes.data ?? []) as Warehouse[],
         warehousePrices: (priceRes.data ?? []) as WarehousePrice[],
+        truckOrders: [],
+        trucks: ((truckRes.data ?? []) as { id: string; total_freight: number }[]).map((t) => ({ id: t.id, total: Number(t.total_freight) })),
         vendorNames: [...new Set([...(brokerRes.data ?? []), ...(vendors ?? [])].map((v) => v.name as string))].sort((a, b) => a.localeCompare(b)),
       }}
       openSo={so ?? null}

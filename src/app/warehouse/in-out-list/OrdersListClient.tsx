@@ -613,7 +613,8 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
                 {m.label} ({count(m.mark)})
               </button>
             ))}
-            {picked.size > 0 && (
+            {/* On ERP orders are linked to a truck inside the order, where the freight gets split. */}
+            {book !== "erp" && picked.size > 0 && (
               <span className="flex items-center gap-1.5 rounded-md border border-blue-500 bg-blue-50 px-2 py-0.5 text-blue-900">
                 {picked.size} ticked
                 <button onClick={() => void truck(true)} disabled={picked.size < 2} className="rounded bg-blue-600 px-2 py-0.5 font-semibold text-white disabled:opacity-40">

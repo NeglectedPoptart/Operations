@@ -9,7 +9,7 @@ import type { SrCustomer, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrS
 interface SourceRow {
   list_date: string;
   source_key: string;
-  values: Record<string, string | boolean | null>;
+  values: Record<string, string | number | boolean | null>;
   done: boolean; // shipped, or fully received
 }
 
@@ -55,6 +55,9 @@ function totals(lines: { item_id: string | null; qty: number }[], items: Map<str
 }
 
 async function orderSources(supabase: SupabaseClient): Promise<SourceRow[]> {
+  // Orders linked to one truck show with the same tag (migration 241).
+  const { data: truckRows } = await supabase.from("sr_trucks").select("id, number");
+  const truckNo = new Map((truckRows ?? []).map((t) => [t.id as string, Number(t.number)]));
   const [orders, lines, customers, items, lots] = await Promise.all([
     read<SrSalesOrder>(supabase, "sr_sales_orders"),
     read<SrSoLine>(supabase, "sr_so_lines"),
@@ -89,6 +92,7 @@ async function orderSources(supabase: SupabaseClient): Promise<SourceRow[]> {
           ...totals(mine.map((l) => ({ item_id: l.item_id, qty: Number(l.qty_ordered ?? 0) })), itemMap),
           // Shipped on ERP moves it to the Shipped list; the button on the list can still mark one by hand.
           ...(shipped ? { shipped: true } : {}),
+          truck_group: (o.truck_id && truckNo.get(o.truck_id)) || null,
         },
       },
     ];
