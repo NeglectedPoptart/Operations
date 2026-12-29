@@ -1617,7 +1617,8 @@ export interface SrSoLine {
 export interface SrSoLineLot {
   id: string;
   so_line_id: string;
-  lot_id: string;
+  lot_id: string | null; // null = picked from a PO line that hasn't arrived
+  po_line_id?: string | null; // migration 244
   qty: number;
 }
 

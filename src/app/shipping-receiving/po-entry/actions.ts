@@ -86,9 +86,12 @@ export async function receivePoLine(
   // Stock is carried at its cost price (price plus charges) when the line has one (migration 242).
   const { data: costed } = await supabase.from("sr_po_lines").select("cost_price").eq("id", lineId).maybeSingle();
 
-  const { error: lotError } = await supabase.from("sr_inventory_lots").insert({
+  // A lot goes by its PO number unless a lot number is typed.
+  const { data: po } = await supabase.from("sr_purchase_orders").select("po_number").eq("id", poId).maybeSingle();
+
+  const { data: lot, error: lotError } = await supabase.from("sr_inventory_lots").insert({
     item_id: itemId,
-    lot_number: lotNumber || null,
+    lot_number: lotNumber || po?.po_number || null,
     vendor_id: vendorId,
     po_id: poId,
     received_date: todayISO(),
@@ -97,8 +100,26 @@ export async function receivePoLine(
     unit_cost: costed?.cost_price ?? unitCost,
     warehouse: warehouseName(warehouse),
     status: "available",
-  });
+  }).select("id").single();
   if (lotError) throw new Error(lotError.message);
+
+  // Orders that picked this PO line while it was on its way move onto the lot, oldest pick first.
+  const { data: waiting } = await supabase.from("sr_so_line_lots").select("id, so_line_id, qty").eq("po_line_id", lineId).is("lot_id", null).order("created_at", { ascending: true });
+  let arrived = qty;
+  for (const a of waiting ?? []) {
+    const take = Math.min(arrived, Number(a.qty));
+    if (take <= 0) break;
+    arrived -= take;
+    if (take === Number(a.qty)) {
+      const { error } = await supabase.from("sr_so_line_lots").update({ lot_id: lot.id, po_line_id: null }).eq("id", a.id);
+      if (error) throw new Error(error.message);
+    } else {
+      const { error } = await supabase.from("sr_so_line_lots").insert({ so_line_id: a.so_line_id, lot_id: lot.id, qty: take });
+      if (error) throw new Error(error.message);
+      const { error: rest } = await supabase.from("sr_so_line_lots").update({ qty: Number(a.qty) - take }).eq("id", a.id);
+      if (rest) throw new Error(rest.message);
+    }
+  }
 
   const { data: line, error: lineFetchError } = await supabase
     .from("sr_po_lines")

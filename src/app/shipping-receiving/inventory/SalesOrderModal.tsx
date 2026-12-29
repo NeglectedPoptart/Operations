@@ -21,6 +21,7 @@ export interface OrderDraftLine {
   lots: { lotId: string; lotNumber: string; received: string | null; free: number; qty: string }[];
   shipped?: number;
   pallets?: string; // typed over the cases / qty per pallet figure
+  lotNote?: string; // the lots a saved line already has
 }
 
 export interface OrderData {
@@ -367,6 +368,7 @@ export default function SalesOrderModal({
                   <tr key={l.id ?? `${l.itemId}-${i}`} className="border-t border-black/10 align-top">
                     <td className="px-2 py-1.5">
                       <div className="font-medium">{l.description}</div>
+                      {l.lotNote && <div className="text-xs text-black/50">{l.lotNote}</div>}
                       {l.lots.length > 0 && <div className="text-xs text-black/50">{l.lots.map((x) => `Lot ${x.lotNumber || "-"}: ${x.qty || 0}`).join(" · ")}</div>}
                       {(l.shipped ?? 0) > 0 && <div className="text-xs text-black/50">{l.shipped} already shipped</div>}
                     </td>

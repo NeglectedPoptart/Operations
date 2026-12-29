@@ -289,7 +289,7 @@ export default function OrderEntryClient({
                             </td>
                           </tr>
                           {isOpen && assigned.map((a) => {
-                            const lot = lotById.get(a.lot_id);
+                            const lot = lotById.get(a.lot_id ?? "");
                             return (
                               <tr key={a.id} className="bg-black/[0.02] text-xs dark:bg-white/[0.03]">
                                 <td className="px-3 py-1 pl-6">Lot {lot?.lot_number || "-"}{lot?.received_date ? ` - received ${formatDate(lot.received_date)}` : ""}</td>

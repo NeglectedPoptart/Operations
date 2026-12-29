@@ -188,7 +188,11 @@ export default function InventoryClient({
             .sort((a, b) => a.position - b.position)
             .map((l) => {
               const item = items.find((i) => i.id === l.item_id);
-              return { id: l.id, itemId: l.item_id ?? "", description: item ? itemDescription(item) : "Item", price: l.unit_price != null ? String(l.unit_price) : "", pallets: l.pallets != null ? String(l.pallets) : "", qty: l.qty_ordered != null ? String(l.qty_ordered) : "", lots: [], shipped: Number(l.qty_shipped ?? 0) };
+              return { id: l.id, itemId: l.item_id ?? "", description: item ? itemDescription(item) : "Item", price: l.unit_price != null ? String(l.unit_price) : "", pallets: l.pallets != null ? String(l.pallets) : "", qty: l.qty_ordered != null ? String(l.qty_ordered) : "", lots: [], shipped: Number(l.qty_shipped ?? 0), lotNote: lineLots.filter((a) => a.so_line_id === l.id).map((a) => {
+                const lot = initialLots.find((x) => x.id === a.lot_id);
+                const poId = lot?.po_id ?? poLines.find((p) => p.id === a.po_line_id)?.po_id;
+                return `Lot ${lot?.lot_number || purchaseOrders.find((p) => p.id === poId)?.po_number || "-"}: ${a.qty}`;
+              }).join(" · ") };
             })}
           items={items}
           data={{ ...orderData, truckOrders }}

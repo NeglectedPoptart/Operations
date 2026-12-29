@@ -182,19 +182,22 @@ export default function InventoryGrid({
     const soById = new Map(salesOrders.map((s) => [s.id, s]));
     const lineById = new Map(soLines.map((l) => [l.id, l]));
     const promised = new Map<string, number>();
+    const onPo = new Map<string, number>(); // picked from product still on its way
     for (const a of lineLots) {
       const line = lineById.get(a.so_line_id);
       const so = line ? soById.get(line.so_id) : undefined;
-      if (so?.status === "open") promised.set(a.lot_id, (promised.get(a.lot_id) ?? 0) + n(a.qty));
+      if (so?.status !== "open") continue;
+      if (a.lot_id) promised.set(a.lot_id, (promised.get(a.lot_id) ?? 0) + n(a.qty));
+      else if (a.po_line_id) onPo.set(a.po_line_id, (onPo.get(a.po_line_id) ?? 0) + n(a.qty));
     }
 
     const vendorName = new Map(vendors.map((v) => [v.id, v.name]));
     const poIndex = new Map(purchaseOrders.map((p) => [p.id, p]));
     const inboundIndex = new Map(inbounds.map((i) => [i.id, i]));
     const addSource = (list: Source[], row: Row, src: Omit<Source, "product" | "whse">) => {
-      const same = list.find((s) => s.poId === src.poId && s.inboundId === src.inboundId && s.document === src.document && s.received === src.received);
+      const same = list.find((s) => s.pickKey === src.pickKey && s.poId === src.poId && s.inboundId === src.inboundId && s.document === src.document && s.received === src.received);
       if (same) same.qty += src.qty;
-      else list.push({ ...src, product: rowDescription(row), whse: row.whse });
+      else list.push({ ...src, product: rowDescription(row), whse: row.whse, rowKey: row.key });
     };
 
     for (const l of lots) {
@@ -214,11 +217,14 @@ export default function InventoryGrid({
           date: po?.order_date ?? inbound?.expected_date ?? null,
           received: l.received_date,
           qty: n(l.qty_on_hand),
+          pickKey: l.id,
+          free: Math.max(0, n(l.qty_on_hand) - (promised.get(l.id) ?? 0)),
+          unitCost: l.unit_cost,
         });
       }
       const age = daysSince(l.received_date);
       if (age !== null && age > OLD_AGE_DAYS) row.oldAge += n(l.qty_on_hand);
-      row.lots.push({ id: l.id, lotNumber: l.lot_number?.trim() ?? "", received: l.received_date, qty: n(l.qty_on_hand), promised: promised.get(l.id) ?? 0 });
+      row.lots.push({ id: l.id, lotNumber: l.lot_number?.trim() || (l.po_id ? (poIndex.get(l.po_id)?.po_number ?? "") : ""), received: l.received_date, qty: n(l.qty_on_hand), promised: promised.get(l.id) ?? 0 });
     }
 
     // Expected inbounds that haven't been received yet - In.T, and the day column they are due on.
@@ -244,7 +250,7 @@ export default function InventoryGrid({
       if (remaining <= 0) continue;
       const row = ensure(po.warehouse ? warehouseName(po.warehouse) : primaryWhse(line.item_id ?? "none"), line.item_id);
       row.inT += remaining;
-      addSource(row.inFrom, row, { poId: po.id, inboundId: null, type: "PO", document: po.po_number, name: (po.vendor_id && vendorName.get(po.vendor_id)) || "", date: po.order_date, received: null, qty: remaining });
+      addSource(row.inFrom, row, { poId: po.id, inboundId: null, type: "PO", document: po.po_number, name: (po.vendor_id && vendorName.get(po.vendor_id)) || "", date: po.order_date, received: null, qty: remaining, pickKey: `po:${line.id}`, free: Math.max(0, remaining - (onPo.get(line.id) ?? 0)), unitCost: line.cost_price ?? line.unit_cost });
     }
 
     // Open sales orders: everything on order and not shipped yet.
@@ -343,8 +349,12 @@ export default function InventoryGrid({
     for (const r of rows) {
       const p = picked[r.key];
       if (!r.itemId || !onList(r.key)) continue;
-      const chosen = r.lots.filter((l) => Number(p?.lots[l.id]) > 0);
-      lines.push({ itemId: r.itemId, description: rowDescription(r), price: price[r.key] ?? "", qty: p?.cases ?? "", lots: chosen.map((l) => ({ lotId: l.id, lotNumber: l.lotNumber, received: l.received, free: Math.max(0, l.qty - l.promised), qty: p!.lots[l.id] })) });
+      const chosen = [
+        ...r.lots.filter((l) => Number(p?.lots[l.id]) > 0).map((l) => ({ lotId: l.id, lotNumber: l.lotNumber, received: l.received, free: Math.max(0, l.qty - l.promised), qty: p!.lots[l.id] })),
+        // Product still on its way goes by its PO number.
+        ...r.inFrom.filter((s) => s.pickKey && Number(p?.lots[s.pickKey]) > 0).map((s) => ({ lotId: s.pickKey!, lotNumber: s.document, received: null, free: s.free ?? 0, qty: p!.lots[s.pickKey!] })),
+      ];
+      lines.push({ itemId: r.itemId, description: rowDescription(r), price: price[r.key] ?? "", qty: p?.cases ?? "", lots: chosen });
     }
     if (lines.length === 0) return;
     onCreateOrder(lines);
@@ -557,6 +567,16 @@ export default function InventoryGrid({
           title={breakdown.title}
           sources={rows.filter((r) => breakdown.keys.includes(r.key)).flatMap((r) => r[breakdown.column])}
           orders={breakdown.column === "orderFrom"}
+          picked={(rowKey, pickKey) => picked[rowKey]?.lots[pickKey] ?? ""}
+          addLabel={addLabel}
+          onPick={(rowKey, pickKey, cases) => {
+            const r = rows.find((x) => x.key === rowKey);
+            if (r) setLotCases(r, pickKey, cases);
+          }}
+          onAdd={() => {
+            setBreakdown(null);
+            createOrder();
+          }}
           onOpenPo={(id, whse) => setEditPo({ id, whse })}
           onOpenOrder={(id) => onOpenOrder?.(id)}
           onClose={() => setBreakdown(null)}
