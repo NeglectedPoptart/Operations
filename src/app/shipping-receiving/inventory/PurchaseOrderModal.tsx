@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import SearchSelect from "@/components/SearchSelect";
+import { PO_FIRST_NUMBER, inAndOut, nextNumber, palletsFor, poCost, type MoneyLine, type PoCharge } from "@/lib/orderCharges";
+import PoCharges, { type PoData } from "./PoCharges";
 import type { MxCommodity, SrItem, SrVendor } from "@/lib/types";
 import { enterPurchaseOrder } from "./actions";
 
@@ -27,8 +29,11 @@ const emptyLine = (): Line => ({ commodity: "", variety: "", pack_style: "Carton
 
 // Enter Purchase Order: the PO's lines name the product (Commodity, Variety, Carton or Plastic, Qty per pallet, Label, Size,
 // Grade). On Inventory the Commodity and Variety show together as one column ("Bell Peppers - Red").
-export default function PurchaseOrderModal({ vendors, produce, items, labels, onClose, onCreated }: { vendors: SrVendor[]; produce: MxCommodity[]; items: SrItem[]; labels: string[]; onClose: () => void; onCreated: () => void }) {
-  const [poNumber, setPoNumber] = useState("");
+export default function PurchaseOrderModal({ vendors, produce, items, labels, data, onClose, onCreated }: { data: PoData; vendors: SrVendor[]; produce: MxCommodity[]; items: SrItem[]; labels: string[]; onClose: () => void; onCreated: () => void }) {
+  const [poNumber, setPoNumber] = useState(() => nextNumber(data.poNumbers, PO_FIRST_NUMBER));
+  const [warehouse, setWarehouse] = useState(data.warehouses.find((w) => w.is_default)?.name ?? data.warehouses[0]?.name ?? "");
+  const [charges, setCharges] = useState<PoCharge[]>([]);
+  const [tab, setTab] = useState<"products" | "charges">("products");
   const [vendorText, setVendorText] = useState("");
   const typedVendor = vendorText.trim().toLowerCase();
   const matchedVendor = typedVendor ? vendors.find((v) => v.name.trim().toLowerCase() === typedVendor) : undefined;
@@ -53,6 +58,14 @@ export default function PurchaseOrderModal({ vendors, produce, items, labels, on
     const fromProduce = distinct(produce.filter((p) => lc(p.commodity_group) === lc(commodity)).map((p) => p.size));
     return fromProduce.length > 0 ? distinct([...fromProduce, ...(mine.length > 0 ? fromItems(mine) : [])]) : base;
   };
+
+  const moneyLines: MoneyLine[] = lines
+    .filter((l) => l.commodity.trim())
+    .map((l, i) => ({ position: i + 1, product: [l.commodity, l.variety, l.pack_style, l.label, l.size].filter(Boolean).join(" "), cases: Number(l.qty) || 0, price: l.unit_cost.trim() === "" ? null : Number(l.unit_cost), perPallet: Number(l.qty_per_pallet) || null }));
+  const auto = inAndOut(warehouse, palletsFor(moneyLines), data.chargeTypes, data.warehouses, data.warehousePrices);
+  const costs = poCost(moneyLines, auto ? [auto, ...charges] : charges);
+  // The cost price of an on-screen row (rows without a commodity aren't part of the PO yet).
+  const costOf = (i: number) => (lines[i].commodity.trim() ? costs[lines.slice(0, i).filter((l) => l.commodity.trim()).length]?.costPrice : null);
 
   function patch(i: number, p: Partial<Line>) {
     setLines((prev) => prev.map((l, n) => (n === i ? { ...l, ...p } : l)));
@@ -82,9 +95,15 @@ export default function PurchaseOrderModal({ vendors, produce, items, labels, on
         }
       }
     }
+    if (charges.length > 0 && moneyLines.some((l) => !l.perPallet)) {
+      setError("Charges are split by pallet - enter Qty / Plt on every line.");
+      return;
+    }
     setBusy(true);
     try {
       const res = await enterPurchaseOrder({
+        warehouse,
+        charges,
         poNumber,
         vendorId: vendorId || null,
         notes,
@@ -122,7 +141,7 @@ export default function PurchaseOrderModal({ vendors, produce, items, labels, on
           <p className="text-xs text-black/60">The product shows on Inventory as In.T until it is received, then it goes straight to On floor.</p>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-4">
           <label className={label}>
             PO #
             <input value={poNumber} onChange={(e) => setPoNumber(e.target.value)} className={field} />
@@ -132,16 +151,40 @@ export default function PurchaseOrderModal({ vendors, produce, items, labels, on
             <SearchSelect ariaLabel="Vendor" value={vendorText} options={vendors.map((v) => v.name)} onChange={setVendorText} placeholder="Select a vendor" className={field} />
           </div>
           <label className={label}>
+            Going to
+            <select value={warehouse} onChange={(e) => setWarehouse(e.target.value)} className={field}>
+              {data.warehouses.map((w) => (
+                <option key={w.id} value={w.name}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={label}>
             Notes
             <input value={notes} onChange={(e) => setNotes(e.target.value)} className={field} />
           </label>
         </div>
 
-        <div className="overflow-x-auto rounded-lg border border-black/10">
+        <div className="flex gap-1 border-b border-black/10">
+          {(
+            [
+              ["products", "Products"],
+              ["charges", `Charges (${charges.length + (auto ? 1 : 0)})`],
+            ] as const
+          ).map(([id, title]) => (
+            <button key={id} type="button" onClick={() => setTab(id)} className={`-mb-px border-b-2 px-4 py-1.5 text-sm font-semibold ${tab === id ? "border-green-600 text-green-700" : "border-transparent text-black/50"}`}>
+              {title}
+            </button>
+          ))}
+        </div>
+        {tab === "charges" && <PoCharges data={data} warehouse={warehouse} lines={moneyLines} auto={auto} charges={charges} onChange={setCharges} />}
+
+        <div hidden={tab !== "products"} className="overflow-x-auto rounded-lg border border-black/10">
           <table className="w-full text-sm">
             <thead className="bg-black/5 text-left text-xs">
               <tr>
-                {["Commodity", "Variety", "Carton / Plastic", "Qty / Plt", "Label", "Size", "Grade", "Cases", "Cost"].map((h) => (
+                {["Commodity", "Variety", "Carton / Plastic", "Qty / Plt", "Label", "Size", "Grade", "Cases", "Price", "Cost price"].map((h) => (
                   <th key={h} className="px-1.5 py-2">
                     {h}
                   </th>
@@ -185,6 +228,9 @@ export default function PurchaseOrderModal({ vendors, produce, items, labels, on
                   <td className="w-24 px-1 py-1">
                     <input inputMode="decimal" value={l.unit_cost} onChange={(e) => patch(i, { unit_cost: e.target.value.replace(/[^0-9.]/g, "") })} placeholder="0.00" className={`${field} text-right`} />
                   </td>
+                  <td className="w-24 px-2 py-1 text-right font-semibold tabular-nums" title="Price plus this line's share of the charges">
+                    {costOf(i) == null ? "-" : costOf(i)!.toFixed(4)}
+                  </td>
                   <td className="px-1">
                     {lines.length > 1 && (
                       <button onClick={() => setLines((prev) => prev.filter((_, n) => n !== i))} className="text-xs font-medium text-red-600 hover:underline" aria-label="Remove line">
@@ -197,7 +243,7 @@ export default function PurchaseOrderModal({ vendors, produce, items, labels, on
             </tbody>
           </table>
         </div>
-        <button onClick={() => setLines((prev) => [...prev, emptyLine()])} className="rounded-md border border-green-600 px-3 py-1 text-sm font-medium text-green-700 hover:bg-green-50">
+        <button hidden={tab !== "products"} onClick={() => setLines((prev) => [...prev, emptyLine()])} className="rounded-md border border-green-600 px-3 py-1 text-sm font-medium text-green-700 hover:bg-green-50">
           + Add line
         </button>
 

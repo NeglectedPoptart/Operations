@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import SearchSelect from "@/components/SearchSelect";
-import { autoCharges, autoNotes, flatTotal, fobPrice, linePallets, palletsFor, productTotal, round2, truckNote, type TruckShare, type BagPlan, type ChargeType, type MoneyLine, type OrderCharge, type OrderNote, type Warehouse, type WarehousePrice } from "@/lib/orderCharges";
+import { SO_FIRST_NUMBER, autoCharges, autoNotes, flatTotal, nextNumber, fobPrice, linePallets, palletsFor, productTotal, round2, truckNote, type TruckShare, type BagPlan, type ChargeType, type MoneyLine, type OrderCharge, type OrderNote, type Warehouse, type WarehousePrice } from "@/lib/orderCharges";
 import type { Customer, SrItem, SrSalesOrder, SrSoLine } from "@/lib/types";
 import { deleteSalesOrder } from "../order-entry/actions";
 import { leaveTruck, saveOrder } from "./actions";
@@ -42,20 +42,6 @@ const num = (v: string) => (v.trim() === "" || !Number.isFinite(Number(v)) ? 0 :
 export const itemDescription = (i: SrItem) =>
   [[i.commodity?.trim() || i.name, i.variety?.trim()].filter(Boolean).join(" - "), i.pack_style, [i.label, i.size, i.grade].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
 
-// The next order number: one more than the highest number in use, keeping the prefix (SO-1001 -> SO-1002).
-function nextOrderNumber(existing: string[]): string {
-  let best = 1000;
-  let prefix = "SO-";
-  for (const n of existing) {
-    const m = n.match(/^(.*?)(\d+)$/);
-    if (m && Number(m[2]) >= best) {
-      best = Number(m[2]);
-      prefix = m[1];
-    }
-  }
-  return `${prefix}${best + 1}`;
-}
-
 const NOTE_BOXES = [
   { key: "cs", label: "CS", title: "Confirmation of sale" },
   { key: "lc", label: "LC", title: "Loading chart (the shed)" },
@@ -90,7 +76,7 @@ export default function SalesOrderModal({
   const defaultHouse = warehouses.find((w) => w.is_default) ?? warehouses[0];
   const [lines, setLines] = useState(initialLines);
   const [removed, setRemoved] = useState<string[]>([]);
-  const [orderNumber, setOrderNumber] = useState(() => order?.order_number ?? nextOrderNumber(orderNumbers));
+  const [orderNumber, setOrderNumber] = useState(() => order?.order_number ?? nextNumber(orderNumbers, SO_FIRST_NUMBER));
   const [customerName, setCustomerName] = useState(customers.find((c) => c.id === order?.db_customer_id)?.name ?? "");
   const [customerPo, setCustomerPo] = useState(order?.customer_po ?? "");
   const [shipDate, setShipDate] = useState(order?.ship_date ?? "");

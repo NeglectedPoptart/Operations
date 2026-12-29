@@ -122,7 +122,7 @@ async function inboundSources(supabase: SupabaseClient): Promise<SourceRow[]> {
         source_key: `po:${po.id}`,
         done: received,
         values: {
-          whse: whCode(whOf(mine[0]?.item_id)),
+          whse: whCode(po.warehouse ? warehouseName(po.warehouse) : whOf(mine[0]?.item_id)),
           type: "PO",
           document: po.po_number,
           sender: name(po.vendor_id),

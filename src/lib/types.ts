@@ -1541,6 +1541,7 @@ export interface SrPurchaseOrder {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  warehouse?: string | null; // migration 242: where it is going
 }
 
 export interface SrPoLine {
@@ -1553,6 +1554,7 @@ export interface SrPoLine {
   qty_received: number;
   created_at: string;
   updated_at: string;
+  cost_price?: number | null; // migration 242: price plus charges
 }
 
 export type SrSoStatus = "open" | "shipped" | "invoiced" | "cancelled";

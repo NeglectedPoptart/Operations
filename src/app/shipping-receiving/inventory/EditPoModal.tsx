@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
+import { inAndOut, palletsFor, poCost, type MoneyLine, type PoCharge } from "@/lib/orderCharges";
+import PoCharges, { type PoData } from "./PoCharges";
 import type { SrItem, SrPoLine, SrPurchaseOrder, SrVendor } from "@/lib/types";
 import { deletePurchaseOrder, receivePoLine } from "../po-entry/actions";
 import { savePurchaseOrder } from "./actions";
@@ -23,7 +25,7 @@ interface Line {
 }
 
 // Opens a purchase order from the Inventory grid: change it, receive product on it, or delete it.
-export default function EditPoModal({ po, lines, items, vendors, warehouse, onClose, onChanged }: { po: SrPurchaseOrder; lines: SrPoLine[]; items: SrItem[]; vendors: SrVendor[]; warehouse: string; onClose: () => void; onChanged: () => void }) {
+export default function EditPoModal({ po, lines, items, vendors, warehouse, data, onClose, onChanged }: { data: PoData; po: SrPurchaseOrder; lines: SrPoLine[]; items: SrItem[]; vendors: SrVendor[]; warehouse: string; onClose: () => void; onChanged: () => void }) {
   const confirm = useConfirm();
   const byId = new Map(items.map((i) => [i.id, i]));
   const [poNumber, setPoNumber] = useState(po.po_number);
@@ -39,6 +41,9 @@ export default function EditPoModal({ po, lines, items, vendors, warehouse, onCl
       }),
   );
   const [removed, setRemoved] = useState<string[]>([]);
+  const [goingTo, setGoingTo] = useState(po.warehouse ?? warehouse);
+  const [charges, setCharges] = useState<PoCharge[]>(() => data.poCharges.filter((c) => c.po_id === po.id && !c.auto_key));
+  const [tab, setTab] = useState<"products" | "charges">("products");
   const [receiving, setReceiving] = useState<{ index: number; qty: string; lot: string; whse: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +56,13 @@ export default function EditPoModal({ po, lines, items, vendors, warehouse, onCl
     if (current && lc(itemLabel(current)) === lc(l.product)) return current.id;
     return items.find((i) => lc(itemLabel(i)) === lc(l.product))?.id ?? null;
   };
+
+  const moneyLines: MoneyLine[] = rows.map((l, i) => {
+    const item = byId.get(itemFor(l) ?? "");
+    return { position: i + 1, product: l.product, cases: Number(l.qty) || 0, price: l.cost.trim() === "" ? null : Number(l.cost), perPallet: item?.qty_per_pallet ?? null };
+  });
+  const auto = inAndOut(goingTo, palletsFor(moneyLines), data.chargeTypes, data.warehouses, data.warehousePrices);
+  const costs = poCost(moneyLines, auto ? [auto, ...charges] : charges);
 
   async function run(work: () => Promise<string | null>) {
     setError(null);
@@ -79,7 +91,10 @@ export default function EditPoModal({ po, lines, items, vendors, warehouse, onCl
         if (!(Number(l.qty) > 0)) return `Line ${n + 1}: enter the cases.`;
         if (Number(l.qty) < l.received) return `Line ${n + 1}: ${l.received} cases are already received - it can't go below that.`;
       }
+      if (charges.length > 0 && moneyLines.some((l) => !l.perPallet)) return "Charges are split by pallet - every product needs a Qty per pallet.";
       const res = await savePurchaseOrder({
+        warehouse: goingTo,
+        charges,
         id: po.id,
         poNumber,
         vendorId: vendor?.id ?? null,
@@ -114,7 +129,7 @@ export default function EditPoModal({ po, lines, items, vendors, warehouse, onCl
       <div className="w-full max-w-4xl space-y-3 rounded-xl bg-white p-5 text-black shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <h2 className="text-lg font-bold">Purchase order {po.po_number}</h2>
         <style>{"input[data-pick]::-webkit-calendar-picker-indicator { display: none !important; }"}</style>
-        <div className="grid gap-3 sm:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-5">
           <label className={label}>
             PO #
             <input value={poNumber} onChange={(e) => setPoNumber(e.target.value)} className={field} />
@@ -133,6 +148,16 @@ export default function EditPoModal({ po, lines, items, vendors, warehouse, onCl
             <input type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} className={field} />
           </label>
           <label className={label}>
+            Going to
+            <select value={goingTo} onChange={(e) => setGoingTo(e.target.value)} className={field}>
+              {[...new Set([goingTo, ...data.warehouses.map((w) => w.name)])].filter(Boolean).map((w) => (
+                <option key={w} value={w}>
+                  {w}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={label}>
             Notes
             <input value={notes} onChange={(e) => setNotes(e.target.value)} className={field} />
           </label>
@@ -143,10 +168,23 @@ export default function EditPoModal({ po, lines, items, vendors, warehouse, onCl
             <option key={i.id} value={itemLabel(i)} />
           ))}
         </datalist>
-        <table className="w-full text-sm">
+        <div className="flex gap-1 border-b border-black/10">
+          {(
+            [
+              ["products", "Products"],
+              ["charges", `Charges (${charges.length + (auto ? 1 : 0)})`],
+            ] as const
+          ).map(([id, title]) => (
+            <button key={id} type="button" onClick={() => setTab(id)} className={`-mb-px border-b-2 px-4 py-1.5 text-sm font-semibold ${tab === id ? "border-green-600 text-green-700" : "border-transparent text-black/50"}`}>
+              {title}
+            </button>
+          ))}
+        </div>
+        {tab === "charges" && <PoCharges data={data} warehouse={goingTo} lines={moneyLines} auto={auto} charges={charges} onChange={setCharges} />}
+        <table hidden={tab !== "products"} className="w-full text-sm">
           <thead className="bg-black/5 text-left text-xs">
             <tr>
-              {["Product", "Cases", "Cost", "Received", ""].map((h, i) => (
+              {["Product", "Cases", "Price", "Cost price", "Received", ""].map((h, i) => (
                 <th key={i} className="px-1.5 py-2">
                   {h}
                 </th>
@@ -166,10 +204,11 @@ export default function EditPoModal({ po, lines, items, vendors, warehouse, onCl
                 <td className="w-24 px-1 py-1">
                   <input inputMode="decimal" value={l.cost} onChange={(e) => patch(i, { cost: e.target.value.replace(/[^0-9.]/g, "") })} placeholder="0.00" className={`${field} text-right`} />
                 </td>
+                <td className="w-24 px-1.5 py-1 text-right font-semibold tabular-nums">{costs[i]?.costPrice == null ? "-" : costs[i].costPrice!.toFixed(4)}</td>
                 <td className="w-20 px-1.5 py-1 text-right tabular-nums">{l.received || ""}</td>
                 <td className="w-36 whitespace-nowrap px-1 py-1 text-right text-xs">
                   {l.id && Number(l.qty) > l.received && (
-                    <button onClick={() => setReceiving({ index: i, qty: String(Number(l.qty) - l.received), lot: "", whse: warehouse })} className="rounded border border-green-600 px-2 py-0.5 font-semibold text-green-700 hover:bg-green-50">
+                    <button onClick={() => setReceiving({ index: i, qty: String(Number(l.qty) - l.received), lot: "", whse: goingTo })} className="rounded border border-green-600 px-2 py-0.5 font-semibold text-green-700 hover:bg-green-50">
                       Receive
                     </button>
                   )}
@@ -190,7 +229,7 @@ export default function EditPoModal({ po, lines, items, vendors, warehouse, onCl
             ))}
           </tbody>
         </table>
-        <button onClick={() => setRows((p) => [...p, { id: null, itemId: null, product: "", qty: "", cost: "", received: 0 }])} className="rounded-md border border-green-600 px-3 py-1 text-sm font-medium text-green-700 hover:bg-green-50">
+        <button hidden={tab !== "products"} onClick={() => setRows((p) => [...p, { id: null, itemId: null, product: "", qty: "", cost: "", received: 0 }])} className="rounded-md border border-green-600 px-3 py-1 text-sm font-medium text-green-700 hover:bg-green-50">
           + Add line
         </button>
 

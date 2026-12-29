@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { todayISO } from "@/lib/dates";
 import { personName } from "@/lib/displayName";
-import type { BagPlan, OrderCharge, OrderNote } from "@/lib/orderCharges";
+import type { BagPlan, OrderCharge, OrderNote, PoCharge } from "@/lib/orderCharges";
 import { applyTruck, rideAlone } from "./trucks";
+import { savePoCharges } from "./poSave";
 import type { SrItem } from "@/lib/types";
 
 function revalidateAll() {
@@ -92,6 +93,8 @@ export async function savePurchaseOrder(input: {
   notes: string;
   lines: { id: string | null; itemId: string; qty: number; unitCost: number | null }[];
   removed: string[];
+  warehouse: string;
+  charges: PoCharge[];
 }): Promise<{ ok: true } | { error: string }> {
   const supabase = await createClient();
   const { data: current, error: readError } = await supabase.from("sr_po_lines").select("id, position, qty_received").eq("po_id", input.id);
@@ -126,6 +129,13 @@ export async function savePurchaseOrder(input: {
   const status = ordered > 0 && got >= ordered ? "received" : got > 0 ? "partial" : "open";
   const { error: statusError } = await supabase.from("sr_purchase_orders").update({ status }).eq("id", input.id).neq("status", "cancelled");
   if (statusError) return { error: statusError.message };
+  const { error: houseError } = await supabase.from("sr_purchase_orders").update({ warehouse: input.warehouse || null }).eq("id", input.id);
+  if (houseError) return { error: /column/i.test(houseError.message) ? "Run migration 242 first." : houseError.message };
+  try {
+    await savePoCharges(supabase, input.id, input.warehouse, input.charges);
+  } catch (e) {
+    return { error: `The PO saved, but the charges didn't: ${e instanceof Error ? e.message : "try again"}` };
+  }
   revalidateAll();
   return { ok: true };
 }
@@ -424,6 +434,8 @@ export interface PurchaseOrderInput {
   poNumber: string;
   vendorId: string | null;
   notes: string;
+  warehouse: string;
+  charges: PoCharge[];
   lines: (ItemSpec & { qty: number; unit_cost: number | null })[];
 }
 
@@ -442,7 +454,7 @@ export async function enterPurchaseOrder(input: PurchaseOrderInput): Promise<{ o
     const itemList = (known ?? []) as SrItem[];
     const { data: po, error: poError } = await supabase
       .from("sr_purchase_orders")
-      .insert({ po_number: poNumber, vendor_id: input.vendorId, order_date: todayISO(), notes: input.notes.trim() || null })
+      .insert({ po_number: poNumber, vendor_id: input.vendorId, order_date: todayISO(), notes: input.notes.trim() || null, warehouse: input.warehouse || null })
       .select()
       .single();
     if (poError) return { error: /duplicate|unique/i.test(poError.message) ? `PO "${poNumber}" already exists.` : poError.message };
@@ -452,6 +464,7 @@ export async function enterPurchaseOrder(input: PurchaseOrderInput): Promise<{ o
       const { error } = await supabase.from("sr_po_lines").insert({ po_id: po.id, position: n + 1, item_id: item.id, qty_ordered: l.qty, unit_cost: l.unit_cost });
       if (error) return { error: error.message };
     }
+    await savePoCharges(supabase, po.id as string, input.warehouse, input.charges);
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Couldn't save the PO." };
   }

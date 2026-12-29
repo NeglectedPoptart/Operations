@@ -163,7 +163,7 @@ export default function ChargesWindow({
           <select value="" onChange={(e) => e.target.value && add(e.target.value)} className={`${field} !w-64`} aria-label="Add a charge">
             <option value="">+ Add a charge...</option>
             {types
-              .filter((t) => t.active)
+              .filter((t) => t.active && !["inout", "localfreight"].includes(t.code ?? ""))
               .map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}

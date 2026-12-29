@@ -8,6 +8,7 @@ import InventoryGrid from "./InventoryGrid";
 import PurchaseOrderModal from "./PurchaseOrderModal";
 import { DEFAULT_WAREHOUSE } from "@/lib/warehouse";
 import EditPoModal from "./EditPoModal";
+import type { PoData } from "./PoCharges";
 import SalesOrderModal, { type OrderData, type OrderDraftLine, itemDescription } from "./SalesOrderModal";
 import type { OrderCharge } from "@/lib/orderCharges";
 
@@ -30,7 +31,9 @@ export default function InventoryClient({
   soCharges,
   openSo,
   openPo,
+  poData,
 }: {
+  poData: PoData;
   openSo: string | null;
   openPo: string | null;
   orderData: OrderData;
@@ -115,6 +118,7 @@ export default function InventoryClient({
               inboundLines={inboundLines}
               onItemSave={handleItemSave}
               onCreateOrder={onPick}
+              poData={poData}
               addLabel="Add to order"
               vendors={initialVendors}
               customers={customers}
@@ -150,13 +154,14 @@ export default function InventoryClient({
         inboundLines={inboundLines}
         onItemSave={handleItemSave}
         onCreateOrder={setOrderLines}
+        poData={poData}
         onOpenOrder={setEditOrderId}
         vendors={initialVendors}
         customers={customers}
         onChanged={() => router.refresh()}
       />
 
-      {poOpen && <PurchaseOrderModal labels={labels} vendors={initialVendors} produce={produce} items={items} onClose={() => setPoOpen(false)} onCreated={() => router.refresh()} />}
+      {poOpen && <PurchaseOrderModal data={poData} labels={labels} vendors={initialVendors} produce={produce} items={items} onClose={() => setPoOpen(false)} onCreated={() => router.refresh()} />}
       {orderLines && (
         <SalesOrderModal initialLines={orderLines} items={items} data={{ ...orderData, truckOrders }} orderNumbers={salesOrders.map((s) => s.order_number)} renderPicker={picker} onClose={() => setOrderLines(null)} onSaved={() => router.refresh()} />
       )}
@@ -168,6 +173,7 @@ export default function InventoryClient({
           items={initialItems}
           vendors={initialVendors}
           warehouse={DEFAULT_WAREHOUSE}
+          data={poData}
           onClose={() => router.back()}
           onChanged={() => router.refresh()}
         />

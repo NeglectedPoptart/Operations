@@ -166,3 +166,45 @@ export function truckNote(members: { orderNumber: string; drop: number }[], mine
   const nose = sorted[sorted.length - 1].orderNumber;
   return { text: `Loading with ${others.join(", ")} - this order drops ${nth(me.drop)} (${nose === mine ? "THIS ORDER" : nose} IN THE NOSE)`, cs: false, lc: true, bol: false, fs: true, auto: true };
 }
+
+// Purchase orders: the charges are a cost, shared by pallet, and each line's cost price is its price plus its share.
+
+export interface PoCharge {
+  charge_type_id: string | null;
+  name: string;
+  vendor: string | null;
+  qty: number;
+  rate: number; // what we pay, per unit of qty
+  auto_key: string | null; // 'inout'
+}
+
+export const PO_FIRST_NUMBER = 16230;
+export const SO_FIRST_NUMBER = 36640;
+
+// The next free number: one past the highest plain number in use, never below where the series starts.
+export function nextNumber(existing: string[], first: number): string {
+  let best = first - 1;
+  for (const n of existing) if (/^\d+$/.test(n.trim())) best = Math.max(best, Number(n));
+  return String(best + 1);
+}
+
+// Product going into a warehouse with an In and Out rate on its profile is charged it on every pallet.
+export function inAndOut(warehouse: string, pallets: number, types: ChargeType[], houses: Warehouse[], prices: WarehousePrice[]): PoCharge | null {
+  const t = types.find((x) => x.code === "inout");
+  const house = houses.find((w) => w.name.toLowerCase() === warehouse.trim().toLowerCase());
+  const price = prices.find((p) => p.warehouse_id === house?.id && p.charge_type_id === t?.id);
+  if (!t || !house || !price || pallets <= 0 || Number(price.cost) <= 0) return null;
+  return { charge_type_id: t.id, name: t.name, vendor: house.name, qty: pallets, rate: Number(price.cost), auto_key: "inout" };
+}
+
+export function poCost(lines: MoneyLine[], charges: PoCharge[]) {
+  const shared = charges.map((c) => ({
+    charge: c,
+    shares: netShares({ charge_type_id: c.charge_type_id, name: c.name, method: "net", qty: c.qty, price: c.rate, vendor: c.vendor, cost: c.rate, auto_key: c.auto_key, applies_to: null, split: "pallets" }, lines),
+  }));
+  return lines.map((line) => {
+    const parts = shared.flatMap((s) => s.shares.filter((x) => x.line.position === line.position).map((x) => ({ charge: s.charge, amount: x.amount, pallets: x.pallets, perCase: x.perCase })));
+    const added = round4(parts.reduce((t, p) => t + p.perCase, 0));
+    return { line, parts, added, costPrice: line.price === null && added === 0 ? null : round4((line.price ?? 0) + added) };
+  });
+}

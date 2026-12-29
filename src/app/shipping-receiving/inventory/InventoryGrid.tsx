@@ -6,6 +6,7 @@ import { DEFAULT_WAREHOUSE, warehouseName } from "@/lib/warehouse";
 import type { SrInbound, SrInboundLine, SrInventoryLot, SrItem, SrPoLine, SrPurchaseOrder, SrSalesOrder, SrSoLine, SrSoLineLot, SrVendor, SrCustomer } from "@/lib/types";
 import BreakdownModal, { type Source } from "./BreakdownModal";
 import EditPoModal from "./EditPoModal";
+import type { PoData } from "./PoCharges";
 import type { OrderDraftLine } from "./SalesOrderModal";
 
 // The Inventory screen, laid out like the iSolve inventory grid: one block per commodity with a row per Comm - Variety /
@@ -97,6 +98,7 @@ export default function InventoryGrid({
   onItemSave,
   onCreateOrder,
   onOpenOrder,
+  poData,
   addLabel = "Create Order",
   vendors,
   customers,
@@ -117,6 +119,7 @@ export default function InventoryGrid({
   onItemSave: (id: string, patch: Partial<SrItem>) => void;
   onCreateOrder: (lines: OrderDraftLine[]) => void;
   onOpenOrder?: (soId: string) => void;
+  poData: PoData;
   addLabel?: string;
 }) {
   const [warehouse, setWarehouse] = useState("");
@@ -239,7 +242,7 @@ export default function InventoryGrid({
       if (!po || (po.status !== "open" && po.status !== "partial")) continue;
       const remaining = Math.max(0, n(line.qty_ordered) - n(line.qty_received));
       if (remaining <= 0) continue;
-      const row = ensure(primaryWhse(line.item_id ?? "none"), line.item_id);
+      const row = ensure(po.warehouse ? warehouseName(po.warehouse) : primaryWhse(line.item_id ?? "none"), line.item_id);
       row.inT += remaining;
       addSource(row.inFrom, row, { poId: po.id, inboundId: null, type: "PO", document: po.po_number, name: (po.vendor_id && vendorName.get(po.vendor_id)) || "", date: po.order_date, received: null, qty: remaining });
     }
@@ -562,7 +565,7 @@ export default function InventoryGrid({
       {editPo &&
         purchaseOrders
           .filter((p) => p.id === editPo.id)
-          .map((p) => <EditPoModal key={p.id} po={p} lines={poLines.filter((l) => l.po_id === p.id)} items={items} vendors={vendors} warehouse={editPo.whse} onClose={() => setEditPo(null)} onChanged={onChanged} />)}
+          .map((p) => <EditPoModal key={p.id} po={p} lines={poLines.filter((l) => l.po_id === p.id)} items={items} vendors={vendors} warehouse={editPo.whse} data={poData} onClose={() => setEditPo(null)} onChanged={onChanged} />)}
     </div>
   );
 }

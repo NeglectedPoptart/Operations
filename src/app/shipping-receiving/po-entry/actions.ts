@@ -83,6 +83,9 @@ export async function receivePoLine(
 ) {
   const supabase = await createClient();
 
+  // Stock is carried at its cost price (price plus charges) when the line has one (migration 242).
+  const { data: costed } = await supabase.from("sr_po_lines").select("cost_price").eq("id", lineId).maybeSingle();
+
   const { error: lotError } = await supabase.from("sr_inventory_lots").insert({
     item_id: itemId,
     lot_number: lotNumber || null,
@@ -91,7 +94,7 @@ export async function receivePoLine(
     received_date: todayISO(),
     qty_received: qty,
     qty_on_hand: qty,
-    unit_cost: unitCost,
+    unit_cost: costed?.cost_price ?? unitCost,
     warehouse: warehouseName(warehouse),
     status: "available",
   });
