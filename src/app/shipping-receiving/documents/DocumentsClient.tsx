@@ -12,6 +12,7 @@ export interface DocOrder {
   warehouse: Warehouse | null;
   lines: { description: string; cases: number; price: number | null }[];
   charges: OrderCharge[];
+  po?: boolean; // a purchase order: order holds the PO's number and date, customer the vendor
 }
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
@@ -53,7 +54,7 @@ function docData({ order: o, customer, warehouse, lines: items, charges }: DocOr
     warehouse: { name: warehouse?.name ?? "", address, phone: warehouse?.phone ?? "", fax: warehouse?.fax ?? "", directions: warehouse?.directions ?? "", hours: lines(warehouse?.hours) },
     lines: items,
     charges: charges.filter((c) => c.method === "flat").map((c) => ({ name: c.name, qty: Number(c.qty), price: Number(c.price) })),
-    notes: { cs: notes("cs"), bol: notes("bol") },
+    notes: { cs: notes("cs"), bol: notes("bol"), po: lines(o.notes) },
     shipping: { ...shipping, broker: shipping.broker || (o.freight_vendor ?? ""), origin: address.slice(1).join(", ") },
   };
 }
@@ -80,22 +81,29 @@ function Preview({ ops }: { ops: DocPage }) {
   return <canvas ref={ref} className="w-full max-w-[760px] bg-white shadow-lg" />;
 }
 
-export default function DocumentsClient({ orders, initialId }: { orders: DocOrder[]; initialId: string | null }) {
+// embedded: shown as a tab inside one order's window, so there is no order picker.
+export default function DocumentsClient({ orders, initialId, embedded = false }: { orders: DocOrder[]; initialId: string | null; embedded?: boolean }) {
   const [id, setId] = useState(initialId ?? orders[0]?.order.id ?? "");
   const current = orders.find((o) => o.order.id === id);
-  const [picked, setPicked] = useState<Record<DocKind, boolean>>({ cs: true, bol: false });
+  const [picked, setPicked] = useState<Record<DocKind, boolean>>({ cs: true, bol: false, po: true });
   const [shipping, setShipping] = useState<Record<string, string>>(current?.order.shipping ?? {});
   const [layouts, setLayouts] = useState<{ kind: DocKind; pages: DocPage[] }[]>([]);
   const [mail, setMail] = useState<{ to: string; cc: string; subject: string; message: string; sendAt: string } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const kinds = (["cs", "bol"] as DocKind[]).filter((k) => picked[k]);
+  const offered: DocKind[] = current?.po ? ["po"] : ["cs", "bol"];
+  const kinds = offered.filter((k) => picked[k]);
   const kindKey = kinds.join();
 
   useEffect(() => {
     let live = true;
     if (!current) return;
     const data = docData(current, shipping);
+    // A purchase order names the vendor and the receiving warehouse, not a customer.
+    if (current.po) {
+      data.soldTo = [current.customer?.name ?? "", ...lines(current.customer?.bill_address)];
+      data.shipTo = [data.warehouse.name, ...data.warehouse.address];
+    }
     void Promise.all(kindKey.split(",").filter(Boolean).map(async (k) => ({ kind: k as DocKind, pages: await layoutDoc(k as DocKind, data) }))).then((r) => live && setLayouts(r));
     return () => {
       live = false;
@@ -129,7 +137,7 @@ export default function DocumentsClient({ orders, initialId }: { orders: DocOrde
     if (!current) return;
     const c = current.customer;
     setStatus(null);
-    setMail({ to: c?.email || c?.to_emails || "", cc: "", subject: `${layouts.map((l) => DOC_NAMES[l.kind]).join(" and ")} - Order ${current.order.order_number}${current.order.customer_po ? ` - PO ${current.order.customer_po}` : ""}`, message: "", sendAt: "" });
+    setMail({ to: c?.email || c?.to_emails || "", cc: "", subject: `${layouts.map((l) => DOC_NAMES[l.kind]).join(" and ")} - ${current.po ? "PO" : "Order"} ${current.order.order_number}${current.order.customer_po ? ` - PO ${current.order.customer_po}` : ""}`, message: "", sendAt: "" });
   }
 
   async function send() {
@@ -159,8 +167,9 @@ export default function DocumentsClient({ orders, initialId }: { orders: DocOrde
 
   return (
     <div className="space-y-3">
-      <h1 className="text-2xl font-bold">Documents</h1>
+      {!embedded && <h1 className="text-2xl font-bold">Documents</h1>}
       <div className="flex flex-wrap items-center gap-3">
+        {!embedded && (
         <select value={id} onChange={(e) => choose(e.target.value)} className={`${field} !w-auto`} aria-label="Order">
           {orders.map((o) => (
             <option key={o.order.id} value={o.order.id}>
@@ -169,12 +178,13 @@ export default function DocumentsClient({ orders, initialId }: { orders: DocOrde
             </option>
           ))}
         </select>
-        {(["cs", "bol"] as DocKind[]).map((k) => (
+        )}
+        {offered.map((k) => (
           <label key={k} className="flex items-center gap-1.5 text-sm">
             <input type="checkbox" checked={picked[k]} onChange={(e) => setPicked({ ...picked, [k]: e.target.checked })} /> {DOC_NAMES[k]}
           </label>
         ))}
-        <span className="text-sm opacity-50">Loading chart and Rate con - soon</span>
+        {!current.po && <span className="text-sm opacity-50">Loading chart and Rate con - soon</span>}
         <span className="ml-auto flex gap-2">
           <button onClick={() => void savePdf()} disabled={!layouts.length} className={button}>
             Save PDF
@@ -189,7 +199,7 @@ export default function DocumentsClient({ orders, initialId }: { orders: DocOrde
       </div>
       {status && <p className="text-sm font-medium">{status}</p>}
 
-      {picked.bol && (
+      {picked.bol && !current.po && (
         <div className="rounded-lg border border-black/10 p-3 dark:border-white/10">
           <div className="mb-1 text-xs font-semibold">Truck details for the Bill of Lading</div>
           <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">

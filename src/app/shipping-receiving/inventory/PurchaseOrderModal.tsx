@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import SearchSelect from "@/components/SearchSelect";
 import { PO_FIRST_NUMBER, inAndOut, nextNumber, palletsFor, poCost, type MoneyLine, type PoCharge } from "@/lib/orderCharges";
 import PoCharges, { type PoData } from "./PoCharges";
+import DocumentTab from "../documents/DocumentTab";
 import type { MxCommodity, SrItem, SrPoLine, SrPurchaseOrder, SrVendor } from "@/lib/types";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { deletePurchaseOrder, receivePoLine } from "../po-entry/actions";
@@ -74,7 +75,7 @@ export default function PurchaseOrderModal({ vendors, produce, items, labels, da
     const was = l.id ? saved.get(l.id) : undefined;
     return Boolean(was?.itemId) && specKey(l) === specKey(was!);
   };
-  const [tab, setTab] = useState<"products" | "charges">("products");
+  const [tab, setTab] = useState<"products" | "charges" | "documents">("products");
   const [vendorText, setVendorText] = useState(() => vendors.find((v) => v.id === edit?.po.vendor_id)?.name ?? "");
   const typedVendor = vendorText.trim().toLowerCase();
   const matchedVendor = typedVendor ? vendors.find((v) => v.name.trim().toLowerCase() === typedVendor) : undefined;
@@ -260,6 +261,7 @@ export default function PurchaseOrderModal({ vendors, produce, items, labels, da
             [
               ["products", "Products"],
               ["charges", `Charges (${charges.length + (auto ? 1 : 0)})`],
+              ["documents", "Documents"],
             ] as const
           ).map(([id, title]) => (
             <button key={id} type="button" onClick={() => setTab(id)} className={`-mb-px border-b-2 px-4 py-1.5 text-sm font-semibold ${tab === id ? "border-green-600 text-green-700" : "border-transparent text-black/50"}`}>
@@ -268,6 +270,7 @@ export default function PurchaseOrderModal({ vendors, produce, items, labels, da
           ))}
         </div>
         {tab === "charges" && <PoCharges data={data} warehouse={warehouse} lines={moneyLines} auto={auto} charges={charges} onChange={setCharges} />}
+        {tab === "documents" && (edit ? <DocumentTab type="po" id={edit.po.id} /> : <p className="py-6 text-center text-sm text-black/50">Save the PO first, then its document shows here.</p>)}
 
         <div hidden={tab !== "products"} className="overflow-x-auto rounded-lg border border-black/10">
           <table className="w-full text-sm">

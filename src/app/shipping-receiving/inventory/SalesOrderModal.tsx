@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import SearchSelect from "@/components/SearchSelect";
@@ -10,6 +9,7 @@ import { deleteSalesOrder } from "../order-entry/actions";
 import { leaveTruck, saveOrder } from "./actions";
 import TruckWindow, { type TruckOrder, type TruckState } from "./TruckWindow";
 import ChargesWindow from "./ChargesWindow";
+import DocumentTab from "../documents/DocumentTab";
 
 // One line of a sales order. A new line with lots listed takes exactly those lots; with none it takes the oldest.
 export interface OrderDraftLine {
@@ -100,7 +100,7 @@ export default function SalesOrderModal({
     // A note written before notes had check boxes stays internal.
     return order?.notes && !(order.order_notes ?? []).length ? [{ ...emptyNote(), text: order.notes }] : [emptyNote()];
   });
-  const [chargesOpen, setChargesOpen] = useState(false);
+  const [tab, setTab] = useState<"order" | "charges" | "documents">("order");
   const [truck, setTruck] = useState<TruckState | null>(() =>
     order?.truck_id
       ? {
@@ -233,12 +233,26 @@ export default function SalesOrderModal({
       <div className="w-full max-w-5xl space-y-4 rounded-xl bg-white p-5 text-black shadow-2xl">
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-lg font-bold">{order ? `Sales order ${order.order_number}` : "New sales order"}</h2>
-          {order && (
-            <Link href={`/shipping-receiving/documents?order=${order.id}`} className="text-sm font-medium text-blue-600 hover:underline">
-              Documents
-            </Link>
-          )}
         </div>
+
+        <div className="flex gap-1 border-b border-black/10">
+          {(
+            [
+              ["order", "Order"],
+              ["charges", `Charges (${charges.length})`],
+              ["documents", "Documents"],
+            ] as const
+          ).map(([id, title]) => (
+            <button key={id} type="button" onClick={() => setTab(id)} className={`-mb-px border-b-2 px-4 py-1.5 text-sm font-semibold ${tab === id ? "border-green-600 text-green-700" : "border-transparent text-black/50"}`}>
+              {title}
+            </button>
+          ))}
+        </div>
+
+        {tab === "charges" && <ChargesWindow inline auto={auto} manual={manualNow} lines={moneyLines} types={types} warehouses={warehouses} prices={warehousePrices} vendors={vendors} delivered={delivered} warehouse={warehouses.find((w) => w.id === warehouseId)?.name ?? ""} onManual={setManual} onClose={() => setTab("order")} />}
+        {tab === "documents" && (order ? <DocumentTab type="so" id={order.id} /> : <p className="py-6 text-center text-sm text-black/50">Create the order first, then its documents show here.</p>)}
+
+        <div hidden={tab !== "order"} className="space-y-4">
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className={label}>
@@ -411,9 +425,6 @@ export default function SalesOrderModal({
           <button onClick={() => setPicking(true)} className="rounded-md border border-green-600 px-3 py-1 text-sm font-medium text-green-700 hover:bg-green-50">
             + Add items
           </button>
-          <button onClick={() => setChargesOpen(true)} className="rounded-md border border-black/20 px-3 py-1 text-sm font-medium hover:bg-black/5">
-            Charges{charges.length ? ` (${charges.length})` : ""}
-          </button>
           <label className="flex items-center gap-1.5 text-sm">
             <input type="checkbox" checked={!!temp} onChange={(e) => setTemp(e.target.checked ? "nongps" : null)} /> Temp recorder
           </label>
@@ -506,6 +517,8 @@ export default function SalesOrderModal({
           </button>
         </div>
 
+        </div>
+
         {error && <p className="text-sm text-red-600">{error}</p>}
         <div className="flex items-center gap-2">
           {order && !anyShipped && (
@@ -522,7 +535,6 @@ export default function SalesOrderModal({
         </div>
       </div>
 
-      {chargesOpen && <ChargesWindow auto={auto} manual={manualNow} lines={moneyLines} types={types} warehouses={warehouses} prices={warehousePrices} vendors={vendors} delivered={delivered} warehouse={warehouses.find((w) => w.id === warehouseId)?.name ?? ""} onManual={setManual} onClose={() => setChargesOpen(false)} />}
       {truckOpen && truck && (
         <TruckWindow
           truck={{ ...truck, members: truck.members.map((m) => (m.orderId === null ? { ...m, date: deliveryDate, time: deliveryTime } : m)) }}

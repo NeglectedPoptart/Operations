@@ -2,8 +2,8 @@
 // either into a PDF or onto a canvas (preview / image). Positions are on a 935 x 1210 sheet (US Letter).
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 
-export type DocKind = "cs" | "bol";
-export const DOC_NAMES: Record<DocKind, string> = { cs: "Confirmation of Sale", bol: "Bill of Lading" };
+export type DocKind = "cs" | "bol" | "po";
+export const DOC_NAMES: Record<DocKind, string> = { cs: "Confirmation of Sale", bol: "Bill of Lading", po: "Purchase Order" };
 export const SHEET = { width: 935, height: 1210 };
 
 export type DocOp =
@@ -25,7 +25,7 @@ export interface DocData {
   warehouse: { name: string; address: string[]; phone: string; fax: string; directions: string; hours: string[] };
   lines: { description: string; cases: number; price: number | null }[];
   charges: { name: string; qty: number; price: number }[]; // flat charges only - net ones are inside the price
-  notes: { cs: string[]; bol: string[] };
+  notes: { cs: string[]; bol: string[]; po?: string[] };
   shipping: { loadTime?: string; broker?: string; truck?: string; trailer?: string; driver?: string; chep?: string; tempLow?: string; tempHigh?: string; recorder?: string; grossWeight?: string; productOf?: string; origin?: string };
 }
 
@@ -302,13 +302,80 @@ function billOfLading(d: DocData, fonts: Fonts): DocPage[] {
   return s.pages;
 }
 
+// Our purchase order to the vendor: soldTo is the vendor, shipTo where it is going, prices are what we pay.
+function purchaseOrder(d: DocData, fonts: Fonts): DocPage[] {
+  const s = sheet(fonts);
+  const { text, line, para } = s;
+  const header = () => {
+    text(449, 43, "Purchase Order", 20, { bold: true, align: "center" });
+    [COMPANY.name, COMPANY.street, COMPANY.city, `Phone: ${COMPANY.phone}`].forEach((l, i) => text(449, [65, 85, 101, 125][i], l, 12, { align: "center" }));
+    text(805, 104, "PO No:", 19, { bold: true, align: "right" });
+    text(810, 104, d.orderNumber, 19, { bold: true });
+    text(800, 121, "Date:", 12, { align: "right" });
+    text(805, 121, d.shipDate, 12);
+  };
+  header();
+  text(26, 192, "Vendor", 12, { bold: true });
+  text(471, 192, "Ship To", 12, { bold: true });
+  let v = 192;
+  for (const l of d.soldTo.slice(0, 5)) v = para(94, v, l, 12, 360, 15.5);
+  let w = 192;
+  for (const l of d.shipTo.slice(0, 5)) w = para(539, w, l, 12, 360, 15.5);
+
+  const tableHead = (at: number) => {
+    line(at);
+    text(26, at + 15, "Description", 11, { bold: true });
+    text(621, at + 15, "Quantity", 11, { bold: true, align: "right" });
+    text(775, at + 15, "Price", 11, { bold: true, align: "right" });
+    text(905, at + 15, "Amount", 11, { bold: true, align: "right" });
+    line(at + 20);
+    return at + 38;
+  };
+  let y = tableHead(Math.max(300, v + 20, w + 20));
+  const room = (need: number) => {
+    if (y + need <= 1150) return;
+    s.newPage();
+    header();
+    y = tableHead(200);
+  };
+  let cases = 0;
+  let total = 0;
+  for (const l of d.lines) {
+    const parts = wrap(fonts, l.description, 10.5, 500);
+    room(parts.length * 14 + 4);
+    cases += l.cases;
+    text(621, y, int(l.cases), 10.5, { align: "right" });
+    if (l.price !== null) {
+      text(777, y, num(l.price, 2), 10.5, { align: "right" });
+      text(905, y, num(l.cases * l.price), 10.5, { align: "right" });
+      total += Math.round(l.cases * l.price * 100) / 100;
+    }
+    for (const p of parts) {
+      text(26, y, p, 10.5);
+      y += 14;
+    }
+    y += 4;
+  }
+  room(30);
+  line(y - 8);
+  text(26, y + 9, "PO Total", 10.5, { bold: true });
+  text(621, y + 9, int(cases), 10.5, { bold: true, align: "right" });
+  text(905, y + 9, num(total), 10.5, { bold: true, align: "right" });
+  y += 50;
+  for (const n of d.notes.po ?? []) {
+    room(30);
+    y = para(37, y, n, 10.5, 860, 14) + 8;
+  }
+  return s.pages;
+}
+
 async function fontsFor(pdf: PDFDocument): Promise<Fonts> {
   return { regular: await pdf.embedFont(StandardFonts.Helvetica), bold: await pdf.embedFont(StandardFonts.HelveticaBold) };
 }
 
 export async function layoutDoc(kind: DocKind, data: DocData): Promise<DocPage[]> {
   const fonts = await fontsFor(await PDFDocument.create());
-  return kind === "cs" ? confirmation(data, fonts) : billOfLading(data, fonts);
+  return kind === "cs" ? confirmation(data, fonts) : kind === "po" ? purchaseOrder(data, fonts) : billOfLading(data, fonts);
 }
 
 export async function docsToPdf(docs: DocPage[][]): Promise<Uint8Array> {

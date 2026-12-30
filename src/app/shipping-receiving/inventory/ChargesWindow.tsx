@@ -23,6 +23,7 @@ export default function ChargesWindow({
   warehouse,
   onManual,
   onClose,
+  inline = false,
 }: {
   auto: OrderCharge[];
   manual: OrderCharge[];
@@ -35,6 +36,7 @@ export default function ChargesWindow({
   warehouse: string; // where the order ships from
   onManual: (next: OrderCharge[]) => void;
   onClose: () => void;
+  inline?: boolean; // shown as a tab of the order window instead of on top of it
 }) {
   // The charge whose product-by-product breakdown is showing.
   const [open, setOpen] = useState<string | null>(null);
@@ -139,10 +141,8 @@ export default function ChargesWindow({
     );
   };
 
-  return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={onClose}>
-      <div className="w-full max-w-5xl space-y-3 rounded-xl bg-white p-4 text-black shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h3 className="text-base font-bold">Charges</h3>
+  const body = (
+    <>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead className="text-left text-xs">
@@ -182,10 +182,21 @@ export default function ChargesWindow({
                 </option>
               ))}
           </select>
-          <button onClick={onClose} className="ml-auto rounded-md bg-green-600 px-4 py-1.5 text-sm font-medium text-white">
-            Done
-          </button>
+          {!inline && (
+            <button onClick={onClose} className="ml-auto rounded-md bg-green-600 px-4 py-1.5 text-sm font-medium text-white">
+              Done
+            </button>
+          )}
         </div>
+    </>
+  );
+
+  if (inline) return <div className="space-y-3">{body}</div>;
+  return (
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={onClose}>
+      <div className="w-full max-w-5xl space-y-3 rounded-xl bg-white p-4 text-black shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <h3 className="text-base font-bold">Charges</h3>
+        {body}
       </div>
     </div>
   );
