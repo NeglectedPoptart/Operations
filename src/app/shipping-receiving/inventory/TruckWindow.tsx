@@ -1,6 +1,8 @@
 "use client";
 
 import { round2 } from "@/lib/orderCharges";
+import type { LoadPlan } from "@/lib/loadPlan";
+import TruckMap, { type MapItem } from "./TruckMap";
 
 // Another order that could ride on the same truck.
 export interface TruckOrder {
@@ -16,11 +18,13 @@ export interface TruckOrder {
   open: boolean;
   temp: string | null;
   vendor: string;
+  loads: { product: string; pallets: number }[]; // what is on it, for the pallet map
 }
 
 export interface TruckState {
   total: string; // freight for the whole truck
   members: { orderId: string | null; drop: number; date: string; time: string }[]; // orderId null = the order being edited
+  plan: LoadPlan; // which pallet goes where
 }
 
 const field = "rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
@@ -31,6 +35,7 @@ export default function TruckWindow({
   truck,
   orders,
   self,
+  mapItems,
   onChange,
   onSelfTime,
   onClose,
@@ -38,6 +43,7 @@ export default function TruckWindow({
   truck: TruckState;
   orders: TruckOrder[]; // the ones that can be picked
   self: { number: string; customer: string; pallets: number };
+  mapItems: MapItem[];
   onChange: (next: TruckState) => void;
   onSelfTime: (date: string, time: string) => void;
   onClose: () => void;
@@ -59,7 +65,7 @@ export default function TruckWindow({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={onClose}>
-      <div className="w-full max-w-3xl space-y-3 rounded-xl bg-white p-4 text-black shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-4xl space-y-3 rounded-xl bg-white p-4 text-black shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <h3 className="text-base font-bold">Orders on this truck</h3>
         <label className="block text-xs font-medium">
           Total freight for the truck
@@ -124,6 +130,13 @@ export default function TruckWindow({
               })}
           </tbody>
         </table>
+
+        {truck.members.length > 1 && (
+          <div>
+            <div className="mb-1 text-xs font-semibold">Where the pallets go - pick a product, then click the spots</div>
+            <TruckMap plan={truck.plan} items={mapItems} onChange={(plan) => onChange({ ...truck, plan })} />
+          </div>
+        )}
 
         <div>
           <div className="text-xs font-semibold">Add an order (open delivered orders)</div>

@@ -15,6 +15,7 @@ import type {
   SrSoLine,
   SrVendor,
 } from "@/lib/types";
+import type { LoadPlan } from "@/lib/loadPlan";
 import InventoryClient from "./InventoryClient";
 
 export const dynamic = "force-dynamic";
@@ -63,7 +64,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
     supabase.from("brokers").select("name").order("name", { ascending: true }),
     supabase.from("sr_so_charges").select("*").order("position", { ascending: true }),
   ]);
-  const truckRes = await supabase.from("sr_trucks").select("id, total_freight");
+  const truckRes = await supabase.from("sr_trucks").select("id, total_freight, load_plan");
   const poChargeRes = await supabase.from("sr_po_charges").select("*").order("position", { ascending: true });
 
   const error = itemsError ?? vendorsError ?? lotsError ?? posError ?? poLinesError ?? sosError ?? soLinesError;
@@ -89,7 +90,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
         warehouses: (houseRes.data ?? []) as Warehouse[],
         warehousePrices: (priceRes.data ?? []) as WarehousePrice[],
         truckOrders: [],
-        trucks: ((truckRes.data ?? []) as { id: string; total_freight: number }[]).map((t) => ({ id: t.id, total: Number(t.total_freight) })),
+        trucks: ((truckRes.data ?? []) as { id: string; total_freight: number; load_plan: LoadPlan | null }[]).map((t) => ({ id: t.id, total: Number(t.total_freight), plan: t.load_plan })),
         vendorNames: [...new Set([...(brokerRes.data ?? []), ...(vendors ?? [])].map((v) => v.name as string))].sort((a, b) => a.localeCompare(b)),
       }}
       poData={{

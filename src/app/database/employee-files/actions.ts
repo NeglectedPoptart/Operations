@@ -35,6 +35,7 @@ export async function updateEmployee(
       | "department"
       | "start_date"
       | "status"
+      | "end_date"
       | "direct_manager"
       | "office_location"
       | "personal_number"

@@ -8,6 +8,8 @@ import type { Customer, SrItem, SrSalesOrder, SrSoLine } from "@/lib/types";
 import { deleteSalesOrder } from "../order-entry/actions";
 import { leaveTruck, saveOrder } from "./actions";
 import TruckWindow, { type TruckOrder, type TruckState } from "./TruckWindow";
+import TruckMap, { type MapItem } from "./TruckMap";
+import { validLoad, type LoadPlan } from "@/lib/loadPlan";
 import ChargesWindow from "./ChargesWindow";
 import DocumentTab from "../documents/DocumentTab";
 
@@ -31,11 +33,25 @@ export interface OrderData {
   warehousePrices: WarehousePrice[];
   vendorNames: string[];
   truckOrders: TruckOrder[];
-  trucks: { id: string; total: number }[];
+  trucks: { id: string; total: number; plan?: LoadPlan | null }[];
 }
 
 const field = "w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-black";
 const label = "block space-y-0.5 text-[11px] font-medium text-black/60";
+const big = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-base text-black";
+const bigLabel = "block space-y-1 text-xs font-medium text-black/60";
+const choice = (on: boolean) => `rounded-xl border-2 px-4 py-4 text-base font-semibold ${on ? "border-green-600 bg-green-600 text-white" : "border-black/15 hover:bg-black/5"}`;
+
+// The window shows one of these at a time, picked from the menu on its left.
+const SECTIONS = [
+  { id: "customer", title: "Customer" },
+  { id: "delivery", title: "Delivery" },
+  { id: "items", title: "Items" },
+  { id: "charges", title: "Charges" },
+  { id: "notes", title: "Notes" },
+  { id: "documents", title: "Documents" },
+] as const;
+type Section = (typeof SECTIONS)[number]["id"];
 const lc = (v: string) => v.trim().toLowerCase();
 const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 const num = (v: string) => (v.trim() === "" || !Number.isFinite(Number(v)) ? 0 : Number(v));
@@ -100,17 +116,21 @@ export default function SalesOrderModal({
     // A note written before notes had check boxes stays internal.
     return order?.notes && !(order.order_notes ?? []).length ? [{ ...emptyNote(), text: order.notes }] : [emptyNote()];
   });
-  const [tab, setTab] = useState<"order" | "charges" | "documents">("order");
+  const [tab, setTab] = useState<Section>("customer");
   const [truck, setTruck] = useState<TruckState | null>(() =>
     order?.truck_id
       ? {
           total: String(trucks.find((t) => t.id === order.truck_id)?.total || ""),
           members: truckOrders.filter((o) => o.truckId === order.truck_id).map((o) => ({ orderId: o.id === order.id ? null : o.id, drop: o.drop ?? 1, date: o.date, time: o.time })),
+          plan: (() => {
+            const saved = trucks.find((t) => t.id === order.truck_id)?.plan;
+            return { spots: saved?.spots ?? 26, load: (saved?.load ?? []).map((s) => ({ ...s, orderId: s.orderId === order.id ? null : s.orderId })) };
+          })(),
         }
       : null,
   );
   const [truckOpen, setTruckOpen] = useState(false);
-  const [picking, setPicking] = useState(lines.length === 0 && !order);
+  const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [focusNote, setFocusNote] = useState<number | null>(null);
@@ -144,6 +164,18 @@ export default function SalesOrderModal({
   const derivedNotes = [...(loadNote ? [loadNote] : []), ...autoNotes(temp, bags, moneyLines, share)];
   const vendors = [...new Set([...warehouses.map((w) => w.name), ...vendorNames])];
 
+  // Every order's products on this truck, in drop order, for the pallet map.
+  const mapItems: MapItem[] = [...(linked?.members ?? [])]
+    .sort((a, b) => a.drop - b.drop)
+    .flatMap((m) => {
+      const other = truckOrders.find((o) => o.id === m.orderId);
+      const loads = m.orderId === null ? moneyLines.map((l) => ({ product: l.product, pallets: linePallets(l) })) : (other?.loads ?? []);
+      // The same product on two lines is one entry.
+      const byProduct = new Map<string, number>();
+      for (const l of loads) byProduct.set(l.product, (byProduct.get(l.product) ?? 0) + l.pallets);
+      return [...byProduct].filter(([, pallets]) => pallets > 0).map(([product, pallets]) => ({ orderId: m.orderId, product, pallets: Math.ceil(pallets), drop: m.drop, order: m.orderId === null ? orderNumber : (other?.number ?? ""), customer: m.orderId === null ? customerName : (other?.customer ?? "") }));
+    });
+
   const patchLine = (i: number, p: Partial<OrderDraftLine>) => setLines((prev) => prev.map((l, n) => (n === i ? { ...l, ...p } : l)));
   const patchNote = (i: number, p: Partial<OrderNote>) => setNotes((prev) => prev.map((x, n) => (n === i ? { ...x, ...p } : x)));
 
@@ -166,16 +198,20 @@ export default function SalesOrderModal({
 
   async function save() {
     setError(null);
-    if (!orderNumber.trim()) return setError("Enter the order number.");
-    if (!customerName) return setError("Pick the customer.");
-    if (lines.length === 0) return setError("Add at least one item.");
-    if (lines.some((l) => !(lineQty(l) > 0))) return setError("Every line needs a quantity.");
+    const stop = (section: Section, message: string) => {
+      setTab(section);
+      setError(message);
+    };
+    if (!orderNumber.trim()) return stop("customer", "Enter the order number.");
+    if (!customerName) return stop("customer", "Pick the customer.");
+    if (lines.length === 0) return stop("items", "Add at least one item.");
+    if (lines.some((l) => !(lineQty(l) > 0))) return stop("items", "Every line needs a quantity.");
     if (delivered) {
-      if (moneyLines.some((l) => !l.price)) return setError("A delivered order needs a delivered price on every line.");
-      if (!freightVendor) return setError("Pick the delivered vendor (who is hauling it).");
-      if (!deliveryDate) return setError("Enter the delivery day.");
-      if (!deliveryTime.trim()) return setError(deliveryType === "appt" ? "Enter the appointment time." : "Enter the receiving hours.");
-      if (num(freightTotal) > 0 && moneyLines.some((l) => linePallets(l) === 0)) return setError("Freight is split by pallet - type the pallets on the lines that have none.");
+      if (moneyLines.some((l) => !l.price)) return stop("items", "A delivered order needs a delivered price on every line.");
+      if (!freightVendor) return stop("delivery", "Pick the delivered vendor (who is hauling it).");
+      if (!deliveryDate) return stop("delivery", "Enter the delivery day.");
+      if (!deliveryTime.trim()) return stop("delivery", deliveryType === "appt" ? "Enter the appointment time." : "Enter the receiving hours.");
+      if (num(freightTotal) > 0 && moneyLines.some((l) => linePallets(l) === 0)) return stop("items", "Freight is split by pallet - type the pallets on the lines that have none.");
     }
     setBusy(true);
     try {
@@ -195,7 +231,7 @@ export default function SalesOrderModal({
         deliveryTime: delivered ? deliveryTime : "",
         freightVendor: delivered ? freightVendor : "",
         freightCost: delivered ? num(freightTotal) || null : null,
-        truck: linked ? { totalFreight: num(linked.total), members: linked.members.map((m) => (m.orderId === null ? { ...m, date: deliveryDate || null, time: deliveryTime } : { ...m, date: m.date || null })) } : null,
+        truck: linked ? { totalFreight: num(linked.total), plan: { spots: linked.plan.spots, load: validLoad(linked.plan, mapItems) }, members: linked.members.map((m) => (m.orderId === null ? { ...m, date: deliveryDate || null, time: deliveryTime } : { ...m, date: m.date || null })) } : null,
         temp,
         bags: bags && bags.lines.length > 0 ? bags : null,
         notes: [...notes.filter((n) => n.text.trim()), ...derivedNotes],
@@ -227,130 +263,143 @@ export default function SalesOrderModal({
   const toggle = (on: boolean) => `rounded-md border px-3 py-1 text-sm font-medium ${on ? "border-green-600 bg-green-600 text-white" : "border-black/20 hover:bg-black/5"}`;
   const bagPallets = bags ? (bags.pallets ?? palletsFor(moneyLines.filter((l) => bags.lines.includes(l.position)))) : 0;
   const anyShipped = lines.some((l) => (l.shipped ?? 0) > 0);
+  // Green tick = filled in, amber ring = still needs something, faint = nothing required.
+  const done: Partial<Record<Section, boolean>> = {
+    customer: !!customerName && !!orderNumber.trim(),
+    delivery: !delivered || (!!freightVendor && !!deliveryDate && !!deliveryTime.trim()),
+    items: lines.length > 0 && lines.every((l) => lineQty(l) > 0 && (!delivered || num(l.price) > 0)),
+  };
+  const counts: Partial<Record<Section, number>> = { items: lines.length, charges: charges.length, notes: notes.filter((n) => n.text.trim()).length + derivedNotes.length };
+  // Next walks the sections in order; Documents is left out of the walk.
+  const at = SECTIONS.findIndex((s) => s.id === tab);
+  const next = at < SECTIONS.length - 2 ? SECTIONS[at + 1] : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-8">
-      <div className="w-full max-w-5xl space-y-4 rounded-xl bg-white p-5 text-black shadow-2xl">
+      <div className="w-full max-w-6xl space-y-4 rounded-2xl bg-white p-5 text-black shadow-2xl">
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-lg font-bold">{order ? `Sales order ${order.order_number}` : "New sales order"}</h2>
+          <h2 className="text-xl font-bold">{order ? `Sales order ${order.order_number}` : `New sales order ${orderNumber}`}</h2>
+          <span className="truncate text-sm text-black/60">{customerName || "No customer yet"}</span>
         </div>
 
-        <div className="flex gap-1 border-b border-black/10">
-          {(
-            [
-              ["order", "Order"],
-              ["charges", `Charges (${charges.length})`],
-              ["documents", "Documents"],
-            ] as const
-          ).map(([id, title]) => (
-            <button key={id} type="button" onClick={() => setTab(id)} className={`-mb-px border-b-2 px-4 py-1.5 text-sm font-semibold ${tab === id ? "border-green-600 text-green-700" : "border-transparent text-black/50"}`}>
-              {title}
-            </button>
-          ))}
-        </div>
+        <div className="flex flex-col gap-4 sm:flex-row">
+          <nav className="flex shrink-0 gap-1 overflow-x-auto sm:w-44 sm:flex-col">
+            {SECTIONS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setTab(s.id)}
+                className={`flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2.5 text-left text-sm font-semibold ${tab === s.id ? "bg-green-600 text-white" : "border border-black/10 hover:bg-black/5"}`}
+              >
+                <span aria-hidden="true" className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] ${done[s.id] === true ? "bg-green-600 text-white ring-1 ring-white" : done[s.id] === false ? "border-2 border-amber-500" : "border border-current opacity-40"}`}>
+                  {done[s.id] === true ? "✓" : ""}
+                </span>
+                {s.title}
+                {counts[s.id] ? <span className="ml-auto text-xs opacity-70">{counts[s.id]}</span> : null}
+              </button>
+            ))}
+          </nav>
 
-        {tab === "charges" && <ChargesWindow inline auto={auto} manual={manualNow} lines={moneyLines} types={types} warehouses={warehouses} prices={warehousePrices} vendors={vendors} delivered={delivered} warehouse={warehouses.find((w) => w.id === warehouseId)?.name ?? ""} onManual={setManual} onClose={() => setTab("order")} />}
-        {tab === "documents" && (order ? <DocumentTab type="so" id={order.id} /> : <p className="py-6 text-center text-sm text-black/50">Create the order first, then its documents show here.</p>)}
+          <div className="min-h-[24rem] min-w-0 flex-1 space-y-4 rounded-xl border border-black/10 p-4">
+            <h3 className="text-lg font-bold">{SECTIONS.find((s) => s.id === tab)!.title}</h3>
 
-        <div hidden={tab !== "order"} className="space-y-4">
-
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className={label}>
-            Order #
-            <input value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} className={field} />
-          </label>
-          <div className={label}>
-            Customer
-            <SearchSelect ariaLabel="Customer" value={customerName} options={customers.map((c) => c.name)} onChange={pickCustomer} placeholder="Type to find" className={field} />
-          </div>
-          <label className={label}>
-            Customer PO
-            <input value={customerPo} onChange={(e) => setCustomerPo(e.target.value)} className={field} />
-          </label>
-          <label className={label}>
-            Ship date
-            <input type="date" value={shipDate} onChange={(e) => setShipDate(e.target.value)} className={field} />
-          </label>
-          <label className={label}>
-            Ships from
-            <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className={field}>
-              {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className={label}>
-            Buyer
-            <input value={buyer} onChange={(e) => setBuyer(e.target.value)} className={field} />
-          </label>
-          <label className={label}>
-            Pay terms
-            <input value={payTerms} onChange={(e) => setPayTerms(e.target.value)} className={field} />
-          </label>
-          <label className={`${label} row-span-2`}>
-            Ship to
-            <textarea rows={3} value={shipTo} onChange={(e) => setShipTo(e.target.value)} className={field} />
-          </label>
-        </div>
-
-        <div className="space-y-2 rounded-lg border border-black/10 p-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold">Sales terms</span>
-            <button onClick={() => setDelivered(false)} className={toggle(!delivered)}>
-              FOB
-            </button>
-            <button onClick={() => setDelivered(true)} className={toggle(delivered)}>
-              Delivered
-            </button>
-          </div>
-          {delivered && (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              <div className={label}>
-                Delivered vendor
-                <SearchSelect ariaLabel="Delivered vendor" value={freightVendor} options={vendorNames} onChange={setFreightVendor} placeholder="Carrier" className={field} />
+            {tab === "customer" && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className={bigLabel}>
+                  Customer
+                  <SearchSelect ariaLabel="Customer" value={customerName} options={customers.map((c) => c.name)} onChange={pickCustomer} placeholder="Type to find" className={big} />
+                </div>
+                <label className={bigLabel}>
+                  Customer PO
+                  <input value={customerPo} onChange={(e) => setCustomerPo(e.target.value)} className={big} />
+                </label>
+                <label className={bigLabel}>
+                  Buyer
+                  <input value={buyer} onChange={(e) => setBuyer(e.target.value)} className={big} />
+                </label>
+                <label className={bigLabel}>
+                  Pay terms
+                  <input value={payTerms} onChange={(e) => setPayTerms(e.target.value)} className={big} />
+                </label>
+                <label className={bigLabel}>
+                  Order #
+                  <input value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} className={big} />
+                </label>
               </div>
-              <label className={label}>
-                {linked ? "Total truck freight" : "Freight cost (total)"}
-                <input
-                  inputMode="decimal"
-                  value={freightTotal}
-                  onChange={(e) => {
-                    const v = e.target.value.replace(/[^0-9.]/g, "");
-                    if (linked) setTruck({ ...linked, total: v });
-                    else setFreightCost(v);
-                  }}
-                  placeholder="0.00"
-                  className={field}
-                />
-              </label>
-              <div className={label}>
-                Delivery
-                <div className="flex gap-1">
-                  <button onClick={() => setDeliveryType("appt")} className={toggle(deliveryType === "appt")}>
-                    Appt
+            )}
+
+            {tab === "delivery" && (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <button type="button" onClick={() => setDelivered(false)} className={choice(!delivered)}>
+                    Customer picks up (FOB)
                   </button>
-                  <button onClick={() => setDeliveryType("fcfs")} className={toggle(deliveryType === "fcfs")}>
-                    FCFS
+                  <button type="button" onClick={() => setDelivered(true)} className={choice(delivered)}>
+                    We deliver
                   </button>
                 </div>
-              </div>
-              <label className={label}>
-                Day
-                <input type="date" value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={field} />
-              </label>
-              <label className={label}>
-                {deliveryType === "appt" ? "Appointment time" : "Receiving hours"}
-                <input value={deliveryTime} onChange={(e) => setDeliveryTime(e.target.value)} placeholder={deliveryType === "appt" ? "e.g. 6:00 AM" : "e.g. 5 AM - 1 PM"} className={field} />
-              </label>
-            </div>
-          )}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className={bigLabel}>
+                    Ships from
+                    <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className={big}>
+                      {warehouses.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className={bigLabel}>
+                    Ship date
+                    <input type="date" value={shipDate} onChange={(e) => setShipDate(e.target.value)} className={big} />
+                  </label>
+                  {delivered && (
+                    <>
+                      <div className={bigLabel}>
+                        Carrier
+                        <SearchSelect ariaLabel="Delivered vendor" value={freightVendor} options={vendorNames} onChange={setFreightVendor} placeholder="Who is hauling it" className={big} />
+                      </div>
+                      <label className={bigLabel}>
+                        {linked ? "Total truck freight" : "Freight cost (total)"}
+                        <input
+                          inputMode="decimal"
+                          value={freightTotal}
+                          onChange={(e) => {
+                            const v = e.target.value.replace(/[^0-9.]/g, "");
+                            if (linked) setTruck({ ...linked, total: v });
+                            else setFreightCost(v);
+                          }}
+                          placeholder="0.00"
+                          className={big}
+                        />
+                      </label>
+                      <label className={bigLabel}>
+                        Delivery day
+                        <input type="date" value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={big} />
+                      </label>
+                      <div className={bigLabel}>
+                        <div className="flex gap-1">
+                          <button type="button" onClick={() => setDeliveryType("appt")} className={toggle(deliveryType === "appt")}>
+                            Appt
+                          </button>
+                          <button type="button" onClick={() => setDeliveryType("fcfs")} className={toggle(deliveryType === "fcfs")}>
+                            FCFS
+                          </button>
+                        </div>
+                        <input aria-label={deliveryType === "appt" ? "Appointment time" : "Receiving hours"} value={deliveryTime} onChange={(e) => setDeliveryTime(e.target.value)} placeholder={deliveryType === "appt" ? "Appointment time, e.g. 6:00 AM" : "Receiving hours, e.g. 5 AM - 1 PM"} className={big} />
+                      </div>
+                    </>
+                  )}
+                </div>
+                <label className={bigLabel}>
+                  Ship to
+                  <textarea rows={3} value={shipTo} onChange={(e) => setShipTo(e.target.value)} className={big} />
+                </label>
           {delivered && (
             <div className="flex flex-wrap items-center gap-3">
               <button
                 onClick={() => {
-                  setTruck((t) => t ?? { total: freightCost, members: [{ orderId: null, drop: 1, date: deliveryDate, time: deliveryTime }] });
+                  setTruck((t) => t ?? { total: freightCost, members: [{ orderId: null, drop: 1, date: deliveryDate, time: deliveryTime }], plan: { spots: 26, load: [] } });
                   setTruckOpen(true);
                 }}
                 className="rounded-md border border-black/20 px-3 py-1 text-sm font-medium hover:bg-black/5"
@@ -360,8 +409,19 @@ export default function SalesOrderModal({
               {linked && loadNote && <span className="text-xs text-black/60">{loadNote.text}</span>}
             </div>
           )}
-        </div>
+          {linked && (
+            <div>
+              <TruckMap plan={linked.plan} items={mapItems} />
+              <button type="button" onClick={() => setTruckOpen(true)} className="mt-1 text-xs font-medium text-green-700 hover:underline">
+                Mark where the pallets go
+              </button>
+            </div>
+          )}
+              </>
+            )}
 
+            {tab === "items" && (
+              <>
         <div className="overflow-x-auto rounded-lg border border-black/10">
           <table className="w-full text-sm">
             <thead className="bg-black/5 text-left text-xs">
@@ -441,10 +501,6 @@ export default function SalesOrderModal({
           <label className="flex items-center gap-1.5 text-sm">
             <input type="checkbox" checked={!!bags} onChange={(e) => setBags(e.target.checked ? { lines: [], pallets: null, vendor: defaultHouse?.name ?? null } : null)} /> Bags
           </label>
-          <span className="ml-auto text-sm">
-            {flatTotal(charges) > 0 && <span className="mr-3">Flat charges {money(flatTotal(charges))}</span>}
-            <b>Order total {money(round2(productTotal(moneyLines) + flatTotal(charges)))}</b>
-          </span>
         </div>
 
         {bags && (
@@ -470,6 +526,13 @@ export default function SalesOrderModal({
           </div>
         )}
 
+              </>
+            )}
+
+            {tab === "charges" && <ChargesWindow inline auto={auto} manual={manualNow} lines={moneyLines} types={types} warehouses={warehouses} prices={warehousePrices} vendors={vendors} delivered={delivered} warehouse={warehouses.find((w) => w.id === warehouseId)?.name ?? ""} onManual={setManual} onClose={() => setTab("items")} />}
+
+            {tab === "notes" && (
+              <>
         <div className="space-y-1">
           <div className="flex items-end justify-between">
             <span className="text-xs font-semibold">Notes (nothing ticked = internal only)</span>
@@ -517,19 +580,33 @@ export default function SalesOrderModal({
           </button>
         </div>
 
+              </>
+            )}
+
+            {tab === "documents" && (order ? <DocumentTab type="so" id={order.id} /> : <p className="py-6 text-center text-sm text-black/50">Create the order first, then its documents show here.</p>)}
+          </div>
         </div>
 
         {error && <p className="text-sm text-red-600">{error}</p>}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-3">
           {order && !anyShipped && (
-            <button onClick={() => void remove()} disabled={busy} className="mr-auto text-sm font-medium text-red-600 hover:underline">
+            <button onClick={() => void remove()} disabled={busy} className="text-sm font-medium text-red-600 hover:underline">
               Delete order
             </button>
           )}
-          <button onClick={onClose} disabled={busy} className="ml-auto rounded-md border border-black/20 px-3 py-1.5 text-sm hover:bg-black/5">
+          <span className="ml-auto text-right text-sm">
+            {flatTotal(charges) > 0 && <span className="mr-3">Flat charges {money(flatTotal(charges))}</span>}
+            <b className="text-lg">Order total {money(round2(productTotal(moneyLines) + flatTotal(charges)))}</b>
+          </span>
+          <button onClick={onClose} disabled={busy} className="rounded-md border border-black/20 px-3 py-2 text-sm hover:bg-black/5">
             Cancel
           </button>
-          <button onClick={() => void save()} disabled={busy} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-60">
+          {next && (
+            <button type="button" onClick={() => setTab(next.id)} className="rounded-md border border-green-600 px-3 py-2 text-sm font-medium text-green-700 hover:bg-green-50">
+              Next: {next.title.toLowerCase()}
+            </button>
+          )}
+          <button onClick={() => void save()} disabled={busy} className="rounded-md bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-60">
             {busy ? "Saving..." : order ? "Save changes" : "Create Order"}
           </button>
         </div>
@@ -540,6 +617,7 @@ export default function SalesOrderModal({
           truck={{ ...truck, members: truck.members.map((m) => (m.orderId === null ? { ...m, date: deliveryDate, time: deliveryTime } : m)) }}
           orders={truckOrders.filter((o) => o.id !== order?.id && o.delivered && o.open && (!o.truckId || o.truckId === order?.truck_id))}
           self={{ number: orderNumber, customer: customerName, pallets: palletsFor(moneyLines) }}
+          mapItems={mapItems}
           onChange={(next) => {
             setTruck(next);
             // A recorder or hauler already on an order being added carries over to this one.

@@ -709,6 +709,17 @@ function EmployeeDetail({
             ))}
           </select>
         </label>
+        {employee.status !== "active" && (
+          <label className="block text-sm">
+            {employee.status === "resigned" ? "Date They Quit" : "Termination Date"}
+            <input
+              type="date"
+              defaultValue={employee.end_date ?? ""}
+              onBlur={(e) => onUpdate(employee.id, { end_date: e.target.value || null })}
+              className={`${field} mt-1`}
+            />
+          </label>
+        )}
       </div>
 
       <div>
@@ -1181,6 +1192,11 @@ export default function EmployeeFilesClient({
                   <p className="text-xs text-black/40 dark:text-white/40">
                     {employee.start_date ? `Started ${formatDate(employee.start_date)}` : "No start date"}
                   </p>
+                  {employee.status !== "active" && employee.end_date && (
+                    <p className="text-xs text-black/40 dark:text-white/40">
+                      {employee.status === "resigned" ? "Quit" : "Terminated"} {formatDate(employee.end_date)}
+                    </p>
+                  )}
                   {employee.direct_manager && (
                     <p className="text-xs text-black/40 dark:text-white/40">Reports to {employee.direct_manager}</p>
                   )}

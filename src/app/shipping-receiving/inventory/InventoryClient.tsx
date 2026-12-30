@@ -80,6 +80,13 @@ export default function InventoryClient({
     open: o.status === "open",
     temp: o.temp_recorder ?? null,
     vendor: o.freight_vendor ?? "",
+    loads: soLines
+      .filter((l) => l.so_id === o.id)
+      .map((l) => {
+        const item = items.find((i) => i.id === l.item_id);
+        const per = Number(item?.qty_per_pallet ?? 0);
+        return { product: item ? itemDescription(item) : "Item", pallets: l.pallets != null ? Number(l.pallets) : per > 0 ? Math.ceil(Number(l.qty_ordered ?? 0) / per) : 0 };
+      }),
   }));
   const [editOrderId, setEditOrderId] = useState<string | null>(openSo);
   const [editPoId, setEditPoId] = useState<string | null>(openPo);

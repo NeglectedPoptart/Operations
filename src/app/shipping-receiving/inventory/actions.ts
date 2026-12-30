@@ -6,6 +6,7 @@ import { todayISO } from "@/lib/dates";
 import { personName } from "@/lib/displayName";
 import type { BagPlan, OrderCharge, OrderNote, PoCharge } from "@/lib/orderCharges";
 import { applyTruck, rideAlone } from "./trucks";
+import type { LoadPlan } from "@/lib/loadPlan";
 import { savePoCharges } from "./poSave";
 import type { SrItem } from "@/lib/types";
 
@@ -191,7 +192,7 @@ export interface SalesOrderInput {
   // A new line with lots takes exactly those; otherwise the oldest lots fill it.
   lines: { id: string | null; itemId: string; price: number | null; qty: number; pallets: number | null; lots: { lotId: string; qty: number }[] }[];
   // Other orders riding with this one; orderId null is this order.
-  truck: { totalFreight: number; members: { orderId: string | null; drop: number; date: string | null; time: string }[] } | null;
+  truck: { totalFreight: number; members: { orderId: string | null; drop: number; date: string | null; time: string }[]; plan: LoadPlan } | null;
 }
 
 // Links, re-splits or unlinks the order's truck after it is saved.
@@ -223,6 +224,10 @@ async function saveTruck(supabase: Awaited<ReturnType<typeof createClient>>, ord
     const { error: e } = await supabase.from("sr_sales_orders").update({ truck_id: truckId, drop_no: m.drop, delivery_date: m.date, delivery_time: m.time.trim() || null, freight_vendor: input.freightVendor || null }).eq("id", m.orderId);
     if (e) throw new Error(e.message);
   }
+  // The pallet map, with this order's own spots under its saved id.
+  const plan = { spots: input.truck.plan.spots, load: input.truck.plan.load.map((s) => ({ ...s, orderId: s.orderId ?? orderId })) };
+  const { error: planError } = await supabase.from("sr_trucks").update({ load_plan: plan }).eq("id", truckId);
+  if (planError) throw new Error(planError.message);
   await rideAlone(supabase, dropped);
   await applyTruck(supabase, truckId, { temp: input.temp, vendor: input.freightVendor });
 }

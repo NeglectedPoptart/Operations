@@ -1797,6 +1797,7 @@ export interface Employee {
   department: string | null;
   start_date: string | null;
   status: EmployeeStatus;
+  end_date?: string | null; // day they were terminated or quit (migration 245)
   direct_manager: string | null;
   office_location: EmployeeOfficeLocation | null;
   personal_number: string | null;
