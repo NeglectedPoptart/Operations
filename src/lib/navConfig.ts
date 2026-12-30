@@ -48,6 +48,8 @@ export const NAV: NavCategory[] = [
   { label: "Home", href: "/" },
   // Open to every staff login (not part of the role/tab system, like Home).
   { label: "Messages", href: "/messages" },
+  // A blank scratch spreadsheet, open to every staff login like Messages.
+  { label: "Workbook", href: "/workbook" },
   {
     // Open to every staff login (not part of the role/tab system, like Home and Messages) - what each person sees on it
     // is limited to the pages their role can open.
