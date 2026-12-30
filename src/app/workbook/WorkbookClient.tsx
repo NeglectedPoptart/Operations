@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { type Cell, type CellStyle, type Cells, type Grid, htmlToGrid, key, parseTsv, pos, toHtml, toTsv } from "@/lib/workbook";
 
-interface Sheet { name: string; cells: Cells }
+// widths / heights: only the columns and rows that were dragged to a size, by number
+interface Sheet { name: string; cells: Cells; widths?: Record<number, number>; heights?: Record<number, number> }
 interface Spot { r: number; c: number }
 const STORE = "hops-workbook-v1";
 
@@ -19,6 +20,7 @@ export default function WorkbookClient() {
   const [notice, setNotice] = useState("");
   const dragging = useRef(false);
   const undo = useRef<Cells[]>([]);
+  const typing = useRef(false); // started by typing over a cell, so the arrows leave it (like Excel)
 
   const cells = sheets[active]?.cells ?? {};
   const top = Math.min(sel.a.r, sel.b.r), bottom = Math.max(sel.a.r, sel.b.r);
@@ -28,6 +30,43 @@ export default function WorkbookClient() {
   const lastCol = Math.max(-1, ...used.map(([, c]) => c));
   const rows = Math.max(40, lastRow + 11, sel.b.r + 2);
   const cols = Math.max(18, lastCol + 5, sel.b.c + 2);
+
+  const widths = sheets[active]?.widths ?? {};
+  const heights = sheets[active]?.heights ?? {};
+  // A column nobody has sized fits its longest line.
+  const longest: Record<number, number> = {};
+  for (const [k, cell] of Object.entries(cells)) {
+    const c = pos(k)[1];
+    longest[c] = Math.max(longest[c] ?? 0, ...cell.v.split("\n").map((l) => l.length * (cell.s?.b ? 8.4 : 7.6) + 16));
+  }
+  const widthOf = (c: number) => widths[c] ?? Math.round(Math.min(420, Math.max(84, longest[c] ?? 0)));
+
+  function setSize(axis: "widths" | "heights", i: number, size: number | undefined) {
+    setSheets((all) => all.map((s, n) => {
+      if (n !== active) return s;
+      const next = { ...s[axis] };
+      if (size === undefined) delete next[i];
+      else next[i] = size;
+      return { ...s, [axis]: next };
+    }));
+  }
+
+  function startResize(e: React.MouseEvent, axis: "widths" | "heights", i: number) {
+    e.preventDefault();
+    e.stopPropagation();
+    commit();
+    const across = axis === "widths";
+    const from = across ? e.clientX : e.clientY;
+    const head = (e.currentTarget as HTMLElement).parentElement as HTMLElement;
+    const start = across ? head.offsetWidth : head.offsetHeight;
+    const move = (ev: MouseEvent) => setSize(axis, i, Math.max(across ? 30 : 18, Math.round(start + (across ? ev.clientX : ev.clientY) - from)));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
 
   useEffect(() => {
     try {
@@ -148,8 +187,8 @@ export default function WorkbookClient() {
       else if (arrows[e.key]) { e.preventDefault(); go(at.r + arrows[e.key][0], at.c + arrows[e.key][1], e.shiftKey); }
       else if (e.key === "Tab") { e.preventDefault(); go(sel.a.r, sel.a.c + (e.shiftKey ? -1 : 1)); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); clearSelected(); }
-      else if (e.key === "Enter" || e.key === "F2") { e.preventDefault(); setEdit(cells[key(sel.a.r, sel.a.c)]?.v ?? ""); setSel({ a: sel.a, b: sel.a }); }
-      else if (e.key.length === 1) { e.preventDefault(); setEdit(e.key); setSel({ a: sel.a, b: sel.a }); }
+      else if (e.key === "Enter" || e.key === "F2") { e.preventDefault(); typing.current = false; setEdit(cells[key(sel.a.r, sel.a.c)]?.v ?? ""); setSel({ a: sel.a, b: sel.a }); }
+      else if (e.key.length === 1) { e.preventDefault(); typing.current = true; setEdit(e.key); setSel({ a: sel.a, b: sel.a }); }
     }
     document.addEventListener("paste", onPaste);
     document.addEventListener("copy", onCopy);
@@ -192,6 +231,17 @@ export default function WorkbookClient() {
       }
       return all;
     });
+    const which = axis === 0 ? "heights" : "widths";
+    setSheets((all) => all.map((s, n) => {
+      if (n !== active) return s;
+      const next: Record<number, number> = {};
+      for (const [k, size] of Object.entries(s[which] ?? {})) {
+        const i = Number(k);
+        if (!insert && i >= from && i < from + count) continue;
+        next[i >= from ? i + (insert ? count : -count) : i] = size;
+      }
+      return { ...s, [which]: next };
+    }));
   }
 
   async function copyAll() {
@@ -253,13 +303,26 @@ export default function WorkbookClient() {
       </p>
 
       <div className="min-h-0 flex-1 overflow-auto rounded-md border border-gray-300" style={{ background: "#fff" }}>
-        <table className="select-none border-collapse text-sm" style={{ color: "#111" }}>
+        <table
+          className="select-none border-collapse text-sm"
+          style={{ color: "#111", tableLayout: "fixed", width: 44 + Array.from({ length: cols }, (_, i) => widthOf(i)).reduce((a, b) => a + b, 0) }}
+        >
+          <colgroup>
+            <col style={{ width: 44 }} />
+            {Array.from({ length: cols }, (_, c) => <col key={c} style={{ width: widthOf(c) }} />)}
+          </colgroup>
           <thead>
             <tr>
-              <th className="sticky left-0 top-0 z-20 w-10" style={{ background: "#e5e7eb", border: "1px solid #d1d5db" }} />
+              <th className="sticky left-0 top-0 z-20" style={{ background: "#e5e7eb", border: "1px solid #d1d5db" }} />
               {Array.from({ length: cols }, (_, c) => (
-                <th key={c} className="sticky top-0 z-10 px-2 text-xs font-medium" style={{ background: c >= left && c <= right ? "#cbd5e1" : "#e5e7eb", border: "1px solid #d1d5db", minWidth: 84 }}>
+                <th key={c} className="sticky top-0 z-10 px-2 text-xs font-medium" style={{ background: c >= left && c <= right ? "#cbd5e1" : "#e5e7eb", border: "1px solid #d1d5db" }}>
                   {colName(c)}
+                  <span
+                    title="Drag to resize, double-click to fit"
+                    className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize hover:bg-blue-500"
+                    onMouseDown={(e) => startResize(e, "widths", c)}
+                    onDoubleClick={() => setSize("widths", c, undefined)}
+                  />
                 </th>
               ))}
             </tr>
@@ -267,8 +330,14 @@ export default function WorkbookClient() {
           <tbody>
             {Array.from({ length: rows }, (_, r) => (
               <tr key={r}>
-                <th className="sticky left-0 z-10 px-2 text-xs font-medium" style={{ background: r >= top && r <= bottom ? "#cbd5e1" : "#e5e7eb", border: "1px solid #d1d5db" }}>
+                <th className="sticky left-0 z-10 px-2 text-xs font-medium" style={{ background: r >= top && r <= bottom ? "#cbd5e1" : "#e5e7eb", border: "1px solid #d1d5db", height: heights[r] }}>
                   {r + 1}
+                  <span
+                    title="Drag to resize, double-click to fit"
+                    className="absolute bottom-0 left-0 h-1.5 w-full cursor-row-resize hover:bg-blue-500"
+                    onMouseDown={(e) => startResize(e, "heights", r)}
+                    onDoubleClick={() => setSize("heights", r, undefined)}
+                  />
                 </th>
                 {Array.from({ length: cols }, (_, c) => {
                   const cell = cells[key(r, c)];
@@ -278,7 +347,7 @@ export default function WorkbookClient() {
                     <td
                       key={c}
                       id={`wb-${r}-${c}`}
-                      className="relative h-6 whitespace-pre px-1.5 align-middle"
+                      className="relative h-6 whitespace-pre p-0 align-middle"
                       style={{
                         border: "1px solid #d1d5db",
                         background: cell?.s?.bg ?? (picked && !cursor ? "#dbeafe" : "#fff"),
@@ -288,6 +357,8 @@ export default function WorkbookClient() {
                         textAlign: cell?.s?.a,
                         outline: cursor ? "2px solid #2563eb" : picked && cell?.s?.bg ? "1px solid #2563eb" : undefined,
                         outlineOffset: -2,
+                        scrollMarginTop: 26,
+                        scrollMarginLeft: 46,
                       }}
                       onMouseDown={(e) => {
                         if (inField(e.target)) return;
@@ -298,9 +369,9 @@ export default function WorkbookClient() {
                         go(r, c, e.shiftKey);
                       }}
                       onMouseEnter={() => { if (dragging.current) setSel((s) => ({ a: s.a, b: { r, c } })); }}
-                      onDoubleClick={() => setEdit(cell?.v ?? "")}
+                      onDoubleClick={() => { typing.current = false; setEdit(cell?.v ?? ""); }}
                     >
-                      {cell?.v}
+                      <div className="overflow-hidden px-1.5" style={heights[r] ? { height: heights[r] - 1 } : undefined}>{cell?.v}</div>
                       {cursor && edit !== null && (
                         <input
                           autoFocus
@@ -313,6 +384,10 @@ export default function WorkbookClient() {
                             if (e.key === "Enter") { e.preventDefault(); commit([1, 0]); }
                             else if (e.key === "Tab") { e.preventDefault(); commit([0, e.shiftKey ? -1 : 1]); }
                             else if (e.key === "Escape") setEdit(null);
+                            else if (typing.current && e.key.startsWith("Arrow")) {
+                              e.preventDefault();
+                              commit(e.key === "ArrowUp" ? [-1, 0] : e.key === "ArrowDown" ? [1, 0] : e.key === "ArrowLeft" ? [0, -1] : [0, 1]);
+                            }
                           }}
                           className="absolute left-0 top-0 z-10 h-full min-w-full px-1.5 outline outline-2 outline-blue-600"
                           style={{ background: "#fff", color: "#111", width: `${Math.max(8, edit.length + 2)}ch` }}
