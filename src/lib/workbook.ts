@@ -125,3 +125,63 @@ export async function htmlToGrid(html: string): Promise<Grid | null> {
     frame.remove();
   }
 }
+
+// widths / heights: only the columns and rows that were dragged to a size, by number
+export interface Sheet { id: string; name: string; cells: Cells; widths?: Record<number, number>; heights?: Record<number, number> }
+
+// Sheets saved before they had an id get one from their place in the list.
+export const withIds = (sheets: (Omit<Sheet, "id"> & { id?: string })[]): Sheet[] => sheets.map((s, i) => ({ ...s, id: s.id ?? `s${i + 1}` }));
+
+// Same content, whatever order the keys are in (the database re-orders them).
+export function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const x = a as Record<string, unknown>, y = b as Record<string, unknown>;
+  const keys = Object.keys(x).filter((k) => x[k] !== undefined);
+  return keys.length === Object.keys(y).filter((k) => y[k] !== undefined).length && keys.every((k) => same(x[k], y[k]));
+}
+
+// Three-way merge of a keyed map: what I changed since `base` wins, everything else is theirs.
+function mergeMap<T>(base: Record<string, T> = {}, mine: Record<string, T> = {}, theirs: Record<string, T> = {}): Record<string, T> {
+  const out: Record<string, T> = { ...theirs };
+  for (const k of new Set([...Object.keys(base), ...Object.keys(mine)])) {
+    if (same(base[k], mine[k])) continue;
+    if (mine[k] === undefined) delete out[k];
+    else out[k] = mine[k];
+  }
+  return out;
+}
+
+// Two people in one workbook: put my changes on top of theirs, cell by cell.
+export function mergeSheets(base: Sheet[], mine: Sheet[], theirs: Sheet[]): Sheet[] {
+  const find = (list: Sheet[], id: string) => list.find((s) => s.id === id);
+  const out: Sheet[] = [];
+  for (const t of theirs) {
+    const m = find(mine, t.id), b = find(base, t.id);
+    if (!m) {
+      if (!b) out.push(t); // they added it (when it was in base, I deleted it)
+      continue;
+    }
+    out.push({
+      id: t.id,
+      name: b && m.name === b.name ? t.name : m.name,
+      cells: mergeMap(b?.cells, m.cells, t.cells),
+      widths: mergeMap(b?.widths, m.widths, t.widths),
+      heights: mergeMap(b?.heights, m.heights, t.heights),
+    });
+  }
+  // Mine that they don't have: new ones, or ones they deleted while I was still working on them.
+  for (const m of mine) if (!find(theirs, m.id) && !same(m, find(base, m.id))) out.push(m);
+  return out.length ? out : theirs;
+}
+
+// Undo one change: only the cells it touched go back.
+export function undoCells(now: Cells, before: Cells, after: Cells): Cells {
+  const out: Cells = { ...now };
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (same(before[k], after[k])) continue;
+    if (before[k]) out[k] = before[k];
+    else delete out[k];
+  }
+  return out;
+}

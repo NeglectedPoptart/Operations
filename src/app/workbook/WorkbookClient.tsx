@@ -1,25 +1,23 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { type Cell, type CellStyle, type Cells, type Grid, htmlToGrid, key, parseTsv, pos, toHtml, toTsv } from "@/lib/workbook";
+import { type Cell, type CellStyle, type Cells, type Grid, type Sheet, htmlToGrid, key, parseTsv, pos, toHtml, toTsv, undoCells } from "@/lib/workbook";
+import BookBar from "./BookBar";
+import { useBooks } from "./useBooks";
 
-// widths / heights: only the columns and rows that were dragged to a size, by number
-interface Sheet { name: string; cells: Cells; widths?: Record<number, number>; heights?: Record<number, number> }
 interface Spot { r: number; c: number }
-const STORE = "hops-workbook-v1";
 
 const colName = (c: number): string => (c >= 26 ? colName(Math.floor(c / 26) - 1) : "") + String.fromCharCode(65 + (c % 26));
 const inField = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest("input, textarea, select, [contenteditable=true]");
 
-export default function WorkbookClient() {
-  const [sheets, setSheets] = useState<Sheet[]>([{ name: "Sheet 1", cells: {} }]);
+export default function WorkbookClient({ userId, userEmail }: { userId: string; userEmail: string }) {
+  const [sheets, setSheets] = useState<Sheet[]>([{ id: "s1", name: "Sheet 1", cells: {} }]);
   const [active, setActive] = useState(0);
-  const [loaded, setLoaded] = useState(false);
   const [sel, setSel] = useState<{ a: Spot; b: Spot }>({ a: { r: 0, c: 0 }, b: { r: 0, c: 0 } });
   const [edit, setEdit] = useState<string | null>(null); // the text being typed into the selected cell
   const [notice, setNotice] = useState("");
   const dragging = useRef(false);
-  const undo = useRef<Cells[]>([]);
+  const undo = useRef<{ sheet: string; before: Cells; after: Cells }[]>([]);
   const typing = useRef(false); // started by typing over a cell, so the arrows leave it (like Excel)
 
   const cells = sheets[active]?.cells ?? {};
@@ -68,36 +66,30 @@ export default function WorkbookClient() {
     window.addEventListener("mouseup", up);
   }
 
+  const books = useBooks({
+    userId, userEmail, sheets, setSheets, active, setActive, setNotice,
+    onSwitch: () => { undo.current = []; setEdit(null); setSel({ a: { r: 0, c: 0 }, b: { r: 0, c: 0 } }); },
+  });
+
+  // a teammate can delete the sheet you are on
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORE) ?? "null") as { sheets?: Sheet[]; active?: number } | null;
-      if (saved?.sheets?.length) {
-        setSheets(saved.sheets);
-        setActive(Math.min(saved.active ?? 0, saved.sheets.length - 1));
-      }
-    } catch { /* start blank */ }
-    setLoaded(true);
+    if (active >= sheets.length) setActive(sheets.length - 1);
+  }, [active, sheets.length]);
+
+  useEffect(() => {
     const up = () => { dragging.current = false; };
     window.addEventListener("mouseup", up);
     return () => window.removeEventListener("mouseup", up);
   }, []);
 
-  useEffect(() => {
-    if (!loaded) return;
-    try {
-      localStorage.setItem(STORE, JSON.stringify({ sheets, active }));
-    } catch {
-      setNotice("Too big to save in this browser - it will be gone if you leave the page.");
-    }
-  }, [sheets, active, loaded]);
-
   function change(next: (c: Cells) => Cells) {
-    undo.current = [...undo.current.slice(-49), cells];
+    undo.current = [...undo.current.slice(-49), { sheet: sheets[active].id, before: cells, after: next(cells) }];
     setSheets((all) => all.map((s, i) => (i === active ? { ...s, cells: next(s.cells) } : s)));
   }
   function undoLast() {
-    const prev = undo.current.pop();
-    if (prev) setSheets((all) => all.map((s, i) => (i === active ? { ...s, cells: prev } : s)));
+    // only puts back the cells that change touched, so a teammate's edits stay
+    const last = undo.current.pop();
+    if (last) setSheets((all) => all.map((s) => (s.id === last.sheet ? { ...s, cells: undoCells(s.cells, last.before, last.after) } : s)));
   }
 
   const block = (r1: number, c1: number, r2: number, c2: number): Grid =>
@@ -267,13 +259,13 @@ export default function WorkbookClient() {
   function addSheet() {
     let n = sheets.length + 1;
     while (sheets.some((s) => s.name === `Sheet ${n}`)) n++;
-    setSheets([...sheets, { name: `Sheet ${n}`, cells: {} }]);
+    setSheets([...sheets, { id: crypto.randomUUID(), name: `Sheet ${n}`, cells: {} }]);
     switchTo(sheets.length);
   }
   function removeSheet() {
     if (!confirm(`Delete ${sheets[active].name} and everything on it?`)) return;
     const rest = sheets.filter((_, i) => i !== active);
-    setSheets(rest.length ? rest : [{ name: "Sheet 1", cells: {} }]);
+    setSheets(rest.length ? rest : [{ id: crypto.randomUUID(), name: "Sheet 1", cells: {} }]);
     switchTo(0);
   }
 
@@ -298,8 +290,9 @@ export default function WorkbookClient() {
         <button type="button" className={btn} onClick={() => change(() => ({}))}>Clear sheet</button>
         <button type="button" className={btn} onClick={() => void copyAll()}>Copy all</button>
       </div>
+      <BookBar books={books} userId={userId} />
       <p className="text-xs text-gray-500">
-        {notice || "Click any cell and press Ctrl+V. Type to replace, double-click to edit. Saved on this computer only."}
+        {notice || "Click any cell and press Ctrl+V. Type to replace, double-click to edit."}
       </p>
 
       <div className="min-h-0 flex-1 overflow-auto rounded-md border border-gray-300" style={{ background: "#fff" }}>
@@ -405,7 +398,7 @@ export default function WorkbookClient() {
       <div className="flex flex-wrap items-center gap-1.5">
         {sheets.map((s, i) => (
           <button
-            key={s.name}
+            key={s.id}
             type="button"
             className={`${btn} ${i === active ? "bg-gray-500/20 font-semibold" : ""}`}
             onClick={() => switchTo(i)}
