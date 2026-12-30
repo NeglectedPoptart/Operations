@@ -14,7 +14,20 @@ export default function BookBar({ books, userId }: { books: Books; userId: strin
   const mine = book?.owner_id === userId;
   const [team, setTeam] = useState<{ id: string; email: string }[] | null>(null);
   const [sharing, setSharing] = useState(false);
-  const ask = (text: string, start = "") => prompt(text, start)?.trim();
+  // a box on the page rather than a browser popup, which freezes the screen while it waits
+  const [naming, setNaming] = useState<{ what: "save" | "new" | "rename"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function done(e: React.FormEvent) {
+    e.preventDefault();
+    const name = naming?.text.trim();
+    if (!naming || !name || busy) return;
+    setBusy(true);
+    if (naming.what === "rename" && book) await books.update(book.id, { name });
+    else await books.create(name, naming.what === "new" ? [{ id: "s1", name: "Sheet 1", cells: {} }] : books.sheets);
+    setBusy(false);
+    setNaming(null);
+  }
 
   async function share() {
     setSharing(!sharing);
@@ -28,19 +41,38 @@ export default function BookBar({ books, userId }: { books: Books; userId: strin
         className="rounded-md border border-gray-300 bg-transparent px-2 py-1 text-sm font-semibold"
         value={openId ?? ""}
         onFocus={() => void books.refresh()}
-        onChange={(e) => { setSharing(false); void books.open(e.target.value || null); }}
+        onChange={(e) => { setSharing(false); setNaming(null); void books.open(e.target.value || null); }}
       >
         <option value="">My draft (not saved)</option>
         {books.books.map((b) => (
           <option key={b.id} value={b.id}>{b.owner_id === userId ? b.name : `${b.name} (${short(b.owner_email)}'s)`}</option>
         ))}
       </select>
-      <button type="button" className={btn} onClick={() => { const n = ask("Name this workbook"); if (n) void books.create(n, books.sheets); }}>
-        {openId ? "Save a copy" : "Save"}
-      </button>
-      <button type="button" className={btn} onClick={() => { const n = ask("Name the new workbook"); if (n) void books.create(n, [{ id: "s1", name: "Sheet 1", cells: {} }]); }}>
-        + New
-      </button>
+      {naming ? (
+        <form onSubmit={(e) => void done(e)} className="flex items-center gap-1.5">
+          <input
+            autoFocus
+            aria-label="Workbook name"
+            placeholder="Workbook name"
+            maxLength={80}
+            value={naming.text}
+            onChange={(e) => setNaming({ ...naming, text: e.target.value })}
+            onKeyDown={(e) => { if (e.key === "Escape") setNaming(null); }}
+            className="rounded-md border border-gray-300 bg-transparent px-2 py-1 text-sm"
+          />
+          <button type="submit" className={btn} disabled={busy || !naming.text.trim()}>
+            {busy ? "Saving…" : naming.what === "rename" ? "Rename" : naming.what === "new" ? "Create" : "Save"}
+          </button>
+          <button type="button" className={btn} onClick={() => setNaming(null)}>Cancel</button>
+        </form>
+      ) : (
+        <>
+          <button type="button" className={btn} onClick={() => setNaming({ what: "save", text: "" })}>
+            {openId ? "Save a copy" : "Save"}
+          </button>
+          <button type="button" className={btn} onClick={() => setNaming({ what: "new", text: "" })}>+ New</button>
+        </>
+      )}
       {book && mine && (
         <>
           <span className="relative">
@@ -64,7 +96,7 @@ export default function BookBar({ books, userId }: { books: Books; userId: strin
               </div>
             )}
           </span>
-          <button type="button" className={btn} onClick={() => { const n = ask("Rename workbook", book.name); if (n) void books.update(book.id, { name: n }); }}>Rename</button>
+          <button type="button" className={btn} onClick={() => setNaming({ what: "rename", text: book.name })}>Rename</button>
           <button type="button" className={btn} onClick={() => { if (confirm(`Delete "${book.name}" for everyone it is shared with?`)) void books.remove(book.id); }}>Delete workbook</button>
         </>
       )}
