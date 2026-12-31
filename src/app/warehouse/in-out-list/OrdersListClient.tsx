@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import { isReadyOrder, type ReadyKeys } from "@/lib/readyOrders";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
+import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderDirect, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface OrderListRow {
@@ -38,6 +38,8 @@ export interface OrderListRow {
   ot_required?: boolean;
   // Moved to the "For tomorrow" table at the bottom.
   for_tomorrow?: boolean;
+  // Hand-picked table: true = Loading direct, false = main list, null = by its warehouse.
+  direct_override?: boolean | null;
   // The truck is on site (and since when).
   on_site?: boolean;
   on_site_at?: string | null;
@@ -238,6 +240,16 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
     }
   }
 
+  async function toggleDirect(id: string, direct: boolean) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, direct_override: direct } : r)));
+    const res = await setOrderDirect(id, direct, book);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function toggleTomorrow(id: string, on: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, for_tomorrow: on } : r)));
@@ -343,7 +355,7 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
   }
 
   // Warehouse 02 orders load direct and get their own table under the rest of the day's orders.
-  const isDirect = (r: OrderListRow) => (r.wh ?? "").replace(/\*/g, "").trim().padStart(2, "0") === "02";
+  const isDirect = (r: OrderListRow) => r.direct_override ?? (r.wh ?? "").replace(/\*/g, "").trim().padStart(2, "0") === "02";
   const warehouseRows = todayRows.filter((r) => !isDirect(r));
   const directRows = todayRows.filter(isDirect);
 
@@ -418,6 +430,13 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
                     className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.for_tomorrow ? "border-blue-600 bg-white text-blue-600" : "border-black/30 text-black/40 hover:border-blue-500 hover:text-blue-600"}`}
                   >
                     Tmrw
+                  </button>
+                  <button
+                    title={isDirect(r) ? "Move back to the main list" : "Move to the Loading direct table"}
+                    onClick={() => void toggleDirect(r.id, !isDirect(r))}
+                    className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${isDirect(r) ? "border-purple-600 bg-white text-purple-600" : "border-black/30 text-black/40 hover:border-purple-500 hover:text-purple-600"}`}
+                  >
+                    Dir
                   </button>
                   <button
                     title={r.on_site ? "Truck is on site (click to clear)" : "Mark the truck as on site"}
