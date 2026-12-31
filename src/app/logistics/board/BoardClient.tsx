@@ -21,6 +21,8 @@ import LoadRow from "./LoadRow";
 import { DOT_LEGEND, loadFlags } from "./loadAttention";
 import LoadModal from "./LoadModal";
 import PendingOrdersCheck from "./PendingOrdersCheck";
+import { pendingPods } from "./pendingPod";
+import PendingPodReport from "./PendingPodReport";
 import RateConfirmationImport from "./RateConfirmationImport";
 
 // The three working stages plus Canceled (trucks canceled with a reason and a note, kept rather than deleted).
@@ -60,6 +62,8 @@ export default function BoardClient({
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const [completeShown, setCompleteShown] = useState(40);
+  const [podReportOpen, setPodReportOpen] = useState(false);
+  const podsPending = useMemo(() => pendingPods(loads), [loads]);
 
   const modalOpen = editingLoad !== undefined;
 
@@ -237,6 +241,13 @@ export default function BoardClient({
           >
             ⚠ Needs attention {attentionCount}
           </button>
+          <button
+            onClick={() => setPodReportOpen(true)}
+            title="Which loads and carriers still owe a POD - sort, filter and print"
+            className="rounded-md border border-amber-400 bg-amber-50 px-2.5 py-1.5 text-sm font-medium text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
+          >
+            Pending POD {podsPending.length}
+          </button>
           {anyFilter && (
             <button
               onClick={() => {
@@ -337,6 +348,17 @@ export default function BoardClient({
         )}
       </div>
 
+      {podReportOpen && (
+        <PendingPodReport
+          rows={podsPending}
+          initialCarrier={carrierFilter}
+          onClose={() => setPodReportOpen(false)}
+          onOpenLoad={(load) => {
+            setPodReportOpen(false);
+            setEditingLoad(load);
+          }}
+        />
+      )}
       {modalOpen && (
         <LoadModal
           load={editingLoad ?? null}

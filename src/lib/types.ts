@@ -170,6 +170,8 @@ export interface Load {
   pod_pending: boolean;
   // Worked out by the Logistics List, not stored: delivered, but a POD isn't on file.
   missing_pod?: boolean;
+  // Which delivered drops have no POD (same source), for the Pending POD report.
+  missing_pod_stop_ids?: string[];
   // Flagged as a Claim (something bad happened) to review later - see migration 155.
   claim_flag?: boolean;
   claim_note?: string | null;

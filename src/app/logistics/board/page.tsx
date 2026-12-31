@@ -115,10 +115,12 @@ export default async function BoardPage() {
   const allLoads = (loads ?? []) as unknown as Load[];
   if (podsRead) {
     for (const load of allLoads) {
-      if (load.status !== "complete") continue;
+      if (load.status !== "complete" && load.status !== "on_the_road") continue;
       const pods = podStops.get(load.id) ?? [];
       const delivered = (load.load_stops ?? []).filter((s) => s.delivered_at);
-      load.missing_pod = delivered.length === 0 ? pods.length === 0 : delivered.some((s) => !pods.some((p) => p === null || p === s.id));
+      load.missing_pod_stop_ids = delivered.filter((s) => !pods.some((p) => p === null || p === s.id)).map((s) => s.id);
+      if (load.status !== "complete") continue;
+      load.missing_pod = delivered.length === 0 ? pods.length === 0 : load.missing_pod_stop_ids.length > 0;
     }
   }
 
