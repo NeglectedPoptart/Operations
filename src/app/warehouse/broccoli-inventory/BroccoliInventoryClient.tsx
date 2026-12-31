@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { currentWeekStart, daysSince, formatWeekLabel, nextWeekStart, prevWeekStart, weekNumberOf } from "@/lib/dates";
 import { copyOrDownloadPng, renderPriceSheetPng, type CanvasBlock, type MonoRow } from "@/lib/fobPricing";
@@ -17,11 +17,11 @@ import {
 import {
   addLot,
   addOrder,
+  clearBroccoli,
   deleteLot,
   deleteOrder,
   moveLotToFloor,
-  pullFromArrivals,
-  pullFromWarehouse,
+  syncBroccoli,
   updateLot,
 } from "./actions";
 
@@ -37,6 +37,8 @@ interface OrderDraft {
   notes: string;
 }
 const EMPTY_ORDER_DRAFT: OrderDraft = { orderNumber: "", qty: "", notes: "" };
+
+const weekday = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
 
 function crownInfo(value: BroccoliCrownQuality | null) {
   return BROCCOLI_CROWN_QUALITIES.find((c) => c.value === value) ?? null;
@@ -207,7 +209,11 @@ function LotRow({
           onBlur={(e) => onPatchLot({ received_date: e.target.value || null })}
           className={`${field} w-36`}
         />
-        <span className="text-xs text-black/50 dark:text-white/50">{age === null ? "-" : `${age}d`}</span>
+        {showFloorControls ? (
+          <span className="text-xs text-black/50 dark:text-white/50">{age === null ? "-" : `${age}d`}</span>
+        ) : (
+          <span className="w-20 text-xs font-bold text-green-700 dark:text-green-400">{lot.received_date ? weekday(lot.received_date) : "No day"}</span>
+        )}
         <input
           defaultValue={lot.label ?? ""}
           onBlur={(e) => onPatchLot({ label: e.target.value || null })}
@@ -392,23 +398,43 @@ function GroupedSection({
   );
 }
 
-export default function BroccoliInventoryClient({
-  initialLots,
-  initialOrders,
-}: {
-  initialLots: BroccoliLot[];
-  initialOrders: BroccoliOrder[];
-}) {
+export default function BroccoliInventoryClient() {
   const confirm = useConfirm();
-  const [lots, setLots] = useState(initialLots);
-  const [orders, setOrders] = useState(initialOrders);
+  const [lots, setLots] = useState<BroccoliLot[]>([]);
+  const [orders, setOrders] = useState<BroccoliOrder[]>([]);
   const [weekStart, setWeekStart] = useState(currentWeekStart());
-  const [pullingWarehouse, setPullingWarehouse] = useState(false);
-  const [pullingArrivals, setPullingArrivals] = useState(false);
+  const [syncing, setSyncing] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [version, setVersion] = useState(0); // redraws the boxes after a sync brings in new figures
+  const asked = useRef(0);
   const [addingOrderFor, setAddingOrderFor] = useState<string | null>(null);
   const [orderDraft, setOrderDraft] = useState<OrderDraft>(EMPTY_ORDER_DRAFT);
   const [imageStatus, setImageStatus] = useState<string | null>(null);
   const [emailStatus, setEmailStatus] = useState<string | null>(null);
+
+  const sync = useCallback(async (week: string) => {
+    const mine = ++asked.current;
+    setSyncing(true);
+    setSyncError(null);
+    const res = await syncBroccoli(week).catch(() => ({ error: "No connection - refresh to try again." }));
+    if (mine !== asked.current) return; // the week changed while this was loading
+    setSyncing(false);
+    if ("error" in res) return setSyncError(res.error);
+    setLots(res.lots);
+    setOrders(res.orders);
+    setVersion((v) => v + 1);
+  }, []);
+  useEffect(() => {
+    void sync(weekStart);
+  }, [sync, weekStart]);
+
+  async function handleClear() {
+    if (!(await confirm("Clear the whole broccoli sheet? Every lot, order line and Crown / Ice rating is removed. What is in Cold Inventory and this week's Mexico arrivals fills back in."))) return;
+    setSyncing(true);
+    const res = await clearBroccoli();
+    if ("error" in res) setSyncError(res.error);
+    await sync(weekStart);
+  }
 
   const ordersByLot = useMemo(() => {
     const map = new Map<string, BroccoliOrder[]>();
@@ -443,53 +469,6 @@ export default function BroccoliInventoryClient({
     await moveLotToFloor(id).catch(() => {});
   }
 
-  async function handlePullWarehouse() {
-    setPullingWarehouse(true);
-    try {
-      const rows = (await pullFromWarehouse()) as BroccoliLot[];
-      if (rows.length === 0) {
-        alert("No Broccoli rows found in Cold Inventory.");
-        return;
-      }
-      setLots((prev) => {
-        const byId = new Map(prev.map((l) => [l.id, l]));
-        for (const r of rows) byId.set(r.id, r);
-        return Array.from(byId.values());
-      });
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Couldn't pull from Warehouse Inventory - try again.");
-    } finally {
-      setPullingWarehouse(false);
-    }
-  }
-
-  async function handlePullArrivals() {
-    setPullingArrivals(true);
-    try {
-      const result = (await pullFromArrivals(weekStart)) as { lots: BroccoliLot[]; orders: BroccoliOrder[] };
-      if (result.lots.length === 0) {
-        alert(`No Broccoli arrivals found for Week ${weekNumberOf(weekStart)}.`);
-        return;
-      }
-      setLots((prev) => {
-        const byId = new Map(prev.map((l) => [l.id, l]));
-        for (const r of result.lots) byId.set(r.id, r);
-        return Array.from(byId.values());
-      });
-      if (result.orders.length > 0) {
-        setOrders((prev) => {
-          const byId = new Map(prev.map((o) => [o.id, o]));
-          for (const r of result.orders) byId.set(r.id, r);
-          return Array.from(byId.values());
-        });
-      }
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Couldn't pull from Mexico Arrivals - try again.");
-    } finally {
-      setPullingArrivals(false);
-    }
-  }
-
   function startAddOrder(lotId: string) {
     setAddingOrderFor(lotId);
     setOrderDraft(EMPTY_ORDER_DRAFT);
@@ -520,7 +499,7 @@ export default function BroccoliInventoryClient({
   function buildImageBlock(title: string, sectionLots: BroccoliLot[], includeCrownIce: boolean): CanvasBlock {
     const headers = includeCrownIce
       ? ["Lot / Order", "Received", "Age", "Label", "Grade", "Crown", "Ice", "Qty / Available", "Notes"]
-      : ["Lot / Order", "Expected", "Label", "Grade", "Qty / Available", "Notes"];
+      : ["Lot / Order", "Day", "Expected", "Label", "Grade", "Qty / Available", "Notes"];
     const middleBlankCount = headers.length - 3; // everything between col 0 and the last two columns
     const groups = groupLots(sectionLots);
     const rows: MonoRow[] = [];
@@ -544,7 +523,7 @@ export default function BroccoliInventoryClient({
                 `${lot.qty ?? 0} / ${availableQty}`,
                 lot.notes ?? "",
               ]
-            : [lot.lot_number ?? "-", lot.received_date ?? "-", lot.label ?? "-", lot.grade ?? "-", `${lot.qty ?? 0} / ${availableQty}`, lot.notes ?? ""],
+            : [lot.lot_number ?? "-", lot.received_date ? weekday(lot.received_date) : "-", lot.received_date ?? "-", lot.label ?? "-", lot.grade ?? "-", `${lot.qty ?? 0} / ${availableQty}`, lot.notes ?? ""],
         });
         for (const o of lotOrders) {
           rows.push({
@@ -594,7 +573,7 @@ export default function BroccoliInventoryClient({
         const lotOrders = ordersByLot.get(lot.id) ?? [];
         const bits = [
           lot.lot_number ?? "Lot",
-          lot.received_date ? `Received ${lot.received_date}${age !== null ? ` (${age}d)` : ""}` : null,
+          !lot.received_date ? null : lot.status === "inbound" ? `${weekday(lot.received_date)} ${lot.received_date}` : `Received ${lot.received_date}${age !== null ? ` (${age}d)` : ""}`,
           lot.label,
           crownInfo(lot.crown_quality)?.label,
           iceInfo(lot.ice_quality)?.label,
@@ -636,7 +615,11 @@ export default function BroccoliInventoryClient({
             On-floor and inbound broccoli, grouped by Grade, Crown Condition, and Ice Condition.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {syncing && <span className="text-xs text-black/50 dark:text-white/50">Updating...</span>}
+          <button onClick={() => void handleClear()} disabled={syncing} className="rounded-md border border-red-600 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-600/10 disabled:opacity-50">
+            Clear
+          </button>
           <button onClick={handleCopyImage} className="rounded-md bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800">
             {imageStatus ?? "Copy as Image"}
           </button>
@@ -649,18 +632,15 @@ export default function BroccoliInventoryClient({
         </div>
       </div>
 
+      {syncError && <p className="text-sm text-red-600">Couldn&apos;t update: {syncError}</p>}
+
       <section className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="border-b-2 border-green-600 pb-1 text-lg font-bold text-green-700 dark:text-green-400">On Floor</h2>
-          <button
-            onClick={handlePullWarehouse}
-            disabled={pullingWarehouse}
-            className="rounded-md border border-green-600 px-3 py-1.5 text-sm font-medium text-green-700 hover:bg-green-50 disabled:opacity-60 dark:text-green-400 dark:hover:bg-green-900/20"
-          >
-            {pullingWarehouse ? "Pulling..." : "Pull from Warehouse Inventory"}
-          </button>
+          <span className="text-xs text-black/50 dark:text-white/50">From Cold Inventory</span>
         </div>
         <GroupedSection
+          key={`floor-${version}`}
           lots={onFloorLots}
           showFloorControls
           ordersByLot={ordersByLot}
@@ -693,16 +673,11 @@ export default function BroccoliInventoryClient({
             <button onClick={() => setWeekStart(nextWeekStart(weekStart))} className="rounded-md border border-black/20 px-2 py-1 text-xs dark:border-white/20">
               Next →
             </button>
-            <button
-              onClick={handlePullArrivals}
-              disabled={pullingArrivals}
-              className="rounded-md border border-green-600 px-3 py-1.5 text-sm font-medium text-green-700 hover:bg-green-50 disabled:opacity-60 dark:text-green-400 dark:hover:bg-green-900/20"
-            >
-              {pullingArrivals ? "Pulling..." : "Pull from Mexico Arrivals"}
-            </button>
+            <span className="text-xs text-black/50 dark:text-white/50">From Mexico Arrivals</span>
           </div>
         </div>
         <GroupedSection
+          key={`inbound-${version}`}
           lots={inboundLots}
           showFloorControls={false}
           ordersByLot={ordersByLot}
@@ -726,6 +701,7 @@ export default function BroccoliInventoryClient({
         <section className="space-y-2">
           <h2 className="border-b-2 border-red-600 pb-1 text-lg font-bold text-red-700 dark:text-red-400">On Floor - Issues Flagged</h2>
           <GroupedSection
+            key={`flagged-${version}`}
             lots={flaggedLots}
             showFloorControls
             ordersByLot={ordersByLot}

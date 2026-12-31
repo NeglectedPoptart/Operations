@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { addDays } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/server";
 import { MX_ARRIVAL_DAYS } from "@/lib/types";
-import type { BroccoliCrownQuality, BroccoliIceQuality, BroccoliLotStatus, MxArrivalDay } from "@/lib/types";
+import type { BroccoliCrownQuality, BroccoliIceQuality, BroccoliLot, BroccoliLotStatus, BroccoliOrder, MxArrivalDay } from "@/lib/types";
 
 function revalidateAll() {
   revalidatePath("/warehouse/broccoli-inventory");
@@ -28,164 +28,124 @@ function gradeFromCommodityText(commodity: string): string | null {
   return match ? `#${match[1]}` : null;
 }
 
-// Pulls every Cold Inventory row whose commodity mentions Broccoli - Cold
-// Inventory (not the Shipping/Receiving prototype ERP) turned out to be the
-// warehouse's actual day-to-day floor tracking. Splits into insert (brand
-// new lots, which also get label/grade/notes seeded) vs update (lots
-// already pulled in before, which only get qty/lot_number refreshed) so a
-// second pull doesn't clobber Crown/Ice condition, or a grade/notes
-// correction the user already made by hand.
-export async function pullFromWarehouse() {
-  const supabase = await createClient();
+// Deleted lines that come from Cold Inventory or Mexico Arrivals are remembered, so the next sync doesn't bring them back.
+const HIDDEN_KEY = "broccoli_hidden";
+type Db = Awaited<ReturnType<typeof createClient>>;
 
-  const { data: items, error: itemsError } = await supabase.from("cold_inventory_items").select("*").ilike("commodity", "%broccoli%");
-  if (itemsError) throw new Error(itemsError.message);
-  if (!items || items.length === 0) return [];
-
-  const { data: existingLots, error: existingError } = await supabase
-    .from("broccoli_lots")
-    .select("id, source_lot_id")
-    .in(
-      "source_lot_id",
-      items.map((i) => i.id as string),
-    );
-  if (existingError) throw new Error(existingError.message);
-  const existingBySourceId = new Map((existingLots ?? []).map((l) => [l.source_lot_id as string, l.id as string]));
-
-  const newItems = items.filter((i) => !existingBySourceId.has(i.id as string));
-  const existingItems = items.filter((i) => existingBySourceId.has(i.id as string));
-
-  const results: unknown[] = [];
-
-  if (newItems.length > 0) {
-    const insertRows = newItems.map((item) => ({
-      status: "on_floor" as BroccoliLotStatus,
-      source: "warehouse" as const,
-      source_lot_id: item.id as string,
-      lot_number: item.manifest as string,
-      qty: item.qty as number,
-      grade: gradeFromCommodityText(item.commodity as string),
-      notes: `Cold Inventory: ${item.commodity} (size ${item.size})`,
-    }));
-    const { data, error } = await supabase.from("broccoli_lots").insert(insertRows).select();
-    if (error) throw new Error(error.message);
-    results.push(...(data ?? []));
-  }
-
-  if (existingItems.length > 0) {
-    const updateRows = existingItems.map((item) => ({
-      source_lot_id: item.id as string,
-      lot_number: item.manifest as string,
-      qty: item.qty as number,
-    }));
-    const { data, error } = await supabase.from("broccoli_lots").upsert(updateRows, { onConflict: "source_lot_id" }).select();
-    if (error) throw new Error(error.message);
-    results.push(...(data ?? []));
-  }
-
-  revalidateAll();
-  return results;
+async function hiddenIds(supabase: Db): Promise<Set<string>> {
+  const { data } = await supabase.from("agent_state").select("value").eq("key", HIDDEN_KEY).maybeSingle();
+  return new Set(Array.isArray(data?.value) ? (data.value as string[]) : []);
+}
+async function hide(supabase: Db, id: string) {
+  const ids = [...(await hiddenIds(supabase)).add(id)].slice(-2000);
+  await supabase.from("agent_state").upsert({ key: HIDDEN_KEY, value: ids, updated_at: new Date().toISOString() });
 }
 
-// Pulls every Broccoli-section arrival for the given week from Mexico
-// Arrivals. Same insert-vs-update split as pullFromWarehouse: a lot already
-// pulled in only gets qty/lot_number/received_date refreshed, not
-// label/grade (in case corrected by hand since). Any Mexico Order already
-// linked to that arrival (via its "Send to Arrivals" action) is carried
-// over as a pre-filled order line on the new lot, deduped by
-// source_order_id.
-export async function pullFromArrivals(weekStartDate: string) {
+// Brings the sheet up to date and returns what to show: On Floor follows Cold Inventory, Inbound follows Mexico
+// Arrivals for the chosen week. Lines typed by hand, orders and Crown / Ice ratings are kept.
+export async function syncBroccoli(weekStartDate: string): Promise<{ lots: BroccoliLot[]; orders: BroccoliOrder[] } | { error: string }> {
   const supabase = await createClient();
+  const [cold, week, existing, hidden] = await Promise.all([
+    supabase.from("cold_inventory_items").select("*").ilike("commodity", "%broccoli%").gt("qty", 0),
+    supabase.from("mx_arrivals").select("*, mx_grower_labels(name)").eq("week_start_date", weekStartDate).eq("section", "broccoli"),
+    supabase.from("broccoli_lots").select("*"),
+    hiddenIds(supabase),
+  ]);
+  const failed = cold.error ?? week.error ?? existing.error;
+  if (failed) return { error: failed.message };
+  const items = cold.data ?? [];
+  const arrivals = week.data ?? [];
+  const lots = (existing.data ?? []) as BroccoliLot[];
+  const bySource = new Map(lots.flatMap((l) => (l.source_lot_id ? [[l.source_lot_id, l] as const] : [])));
+  const byArrival = new Map(lots.flatMap((l) => (l.source_arrival_id ? [[l.source_arrival_id, l] as const] : [])));
 
-  const { data: arrivals, error: arrivalsError } = await supabase
-    .from("mx_arrivals")
-    .select("*, mx_grower_labels(name)")
-    .eq("week_start_date", weekStartDate)
-    .eq("section", "broccoli");
-  if (arrivalsError) throw new Error(arrivalsError.message);
-  if (!arrivals || arrivals.length === 0) return { lots: [], orders: [] };
+  const inserts: Record<string, unknown>[] = [];
+  const updates: { id: string; patch: Record<string, unknown> }[] = [];
+  const change = (lot: BroccoliLot, patch: Record<string, unknown>) => {
+    const now = lot as unknown as Record<string, unknown>;
+    if (Object.entries(patch).some(([k, v]) => String(now[k] ?? "") !== String(v ?? ""))) updates.push({ id: lot.id, patch });
+  };
 
-  const { data: existingLots, error: existingError } = await supabase
-    .from("broccoli_lots")
-    .select("id, source_arrival_id")
-    .in(
-      "source_arrival_id",
-      arrivals.map((a) => a.id as string),
-    );
-  if (existingError) throw new Error(existingError.message);
-  const existingBySourceId = new Map((existingLots ?? []).map((l) => [l.source_arrival_id as string, l.id as string]));
-
-  function fieldsFor(a: Record<string, unknown>) {
-    const dayIndex = a.arrival_day ? DAY_INDEX.get(a.arrival_day as MxArrivalDay) : undefined;
-    const receivedDate = dayIndex !== undefined ? addDays(weekStartDate, dayIndex) : null;
-    return {
-      lot_number: a.manifesto as string | null,
-      received_date: receivedDate,
-      qty: parseQty(a.boxes_approx as string | null),
-    };
+  for (const item of items) {
+    const fields = { lot_number: item.manifest as string, qty: Number(item.qty), ...(item.received_date ? { received_date: item.received_date as string } : {}) };
+    const lot = bySource.get(item.id as string);
+    if (lot) change(lot, fields);
+    else if (!hidden.has(item.id as string))
+      inserts.push({
+        status: "on_floor", source: "warehouse", source_lot_id: item.id,
+        grade: gradeFromCommodityText(item.commodity as string),
+        notes: `Cold Inventory: ${item.commodity} (size ${item.size})`,
+        received_date: null, ...fields,
+      });
   }
 
-  const newArrivals = arrivals.filter((a) => !existingBySourceId.has(a.id as string));
-  const existingArrivals = arrivals.filter((a) => existingBySourceId.has(a.id as string));
+  for (const a of arrivals) {
+    const day = a.arrival_day ? DAY_INDEX.get(a.arrival_day as MxArrivalDay) : undefined;
+    const fields = { lot_number: a.manifesto as string | null, received_date: day === undefined ? null : addDays(weekStartDate, day), qty: parseQty(a.boxes_approx as string | null) };
+    const lot = byArrival.get(a.id as string);
+    // once it has been moved to On Floor it is left as it is
+    if (lot) { if (lot.status === "inbound") change(lot, fields); }
+    else if (!hidden.has(a.id as string))
+      inserts.push({
+        status: "inbound", source: "arrivals", source_arrival_id: a.id,
+        label: (a as { mx_grower_labels: { name: string } | null }).mx_grower_labels?.name ?? null,
+        grade: a.grade as string | null, ...fields,
+      });
+  }
 
-  const lots: unknown[] = [];
+  // one at a time: the two kinds of new line fill different columns
+  for (const row of inserts) {
+    const { error } = await supabase.from("broccoli_lots").insert(row);
+    // 23505: another open page added it a moment ago
+    if (error && error.code !== "23505") return { error: error.message };
+  }
+  for (const u of updates) {
+    const { error } = await supabase.from("broccoli_lots").update(u.patch).eq("id", u.id);
+    if (error) return { error: error.message };
+  }
 
-  if (newArrivals.length > 0) {
-    const insertRows = newArrivals.map((a) => {
-      const growerLabel = (a as { mx_grower_labels: { name: string } | null }).mx_grower_labels;
-      return {
-        status: "inbound" as BroccoliLotStatus,
-        source: "arrivals" as const,
-        source_arrival_id: a.id as string,
-        label: growerLabel?.name ?? null,
-        grade: a.grade as string | null,
-        ...fieldsFor(a),
-      };
+  const after = await supabase.from("broccoli_lots").select("*").order("position", { ascending: true });
+  if (after.error) return { error: after.error.message };
+  const all = (after.data ?? []) as BroccoliLot[];
+
+  // Orders already tied to a week's arrival on the Mexico side.
+  if (arrivals.length) {
+    const linked = await supabase.from("mx_orders").select("*").in("linked_arrival_id", arrivals.map((a) => a.id as string));
+    const lotId = new Map(all.map((l) => [l.source_arrival_id, l.id]));
+    const rows = (linked.data ?? []).flatMap((o) => {
+      const id = lotId.get(o.linked_arrival_id as string);
+      if (!id || hidden.has(o.id as string)) return [];
+      return [{ lot_id: id, source_order_id: o.id as string, order_number: (o.po_number as string | null) ?? (o.reference_number as string | null), qty: o.qty as number | null, notes: o.customer ? `From order: ${o.customer}` : null }];
     });
-    const { data, error } = await supabase.from("broccoli_lots").insert(insertRows).select();
-    if (error) throw new Error(error.message);
-    lots.push(...(data ?? []));
-  }
-
-  if (existingArrivals.length > 0) {
-    const updateRows = existingArrivals.map((a) => ({ source_arrival_id: a.id as string, ...fieldsFor(a) }));
-    const { data, error } = await supabase.from("broccoli_lots").upsert(updateRows, { onConflict: "source_arrival_id" }).select();
-    if (error) throw new Error(error.message);
-    lots.push(...(data ?? []));
-  }
-
-  const lotIdByArrivalId = new Map((lots as { id: string; source_arrival_id: string | null }[]).map((l) => [l.source_arrival_id as string, l.id]));
-  const arrivalIds = arrivals.map((a) => a.id as string);
-  const { data: linkedOrders, error: ordersError } = await supabase
-    .from("mx_orders")
-    .select("*")
-    .in("linked_arrival_id", arrivalIds);
-  if (ordersError) throw new Error(ordersError.message);
-
-  let orders: unknown[] = [];
-  if (linkedOrders && linkedOrders.length > 0) {
-    const orderRows = linkedOrders
-      .map((o) => {
-        const lotId = lotIdByArrivalId.get(o.linked_arrival_id as string);
-        if (!lotId) return null;
-        return {
-          lot_id: lotId,
-          source_order_id: o.id as string,
-          order_number: (o.po_number as string | null) ?? (o.reference_number as string | null),
-          qty: o.qty as number | null,
-          notes: o.customer ? `From order: ${o.customer}` : null,
-        };
-      })
-      .filter((r): r is NonNullable<typeof r> => r !== null);
-    if (orderRows.length > 0) {
-      const { data, error } = await supabase.from("broccoli_orders").upsert(orderRows, { onConflict: "source_order_id" }).select();
-      if (error) throw new Error(error.message);
-      orders = data ?? [];
+    if (rows.length) {
+      const { error } = await supabase.from("broccoli_orders").upsert(rows, { onConflict: "source_order_id", ignoreDuplicates: true });
+      if (error) return { error: error.message };
     }
   }
 
+  const orders = await supabase.from("broccoli_orders").select("*").order("position", { ascending: true });
+  if (orders.error) return { error: orders.error.message };
+
+  const coldIds = new Set(items.map((i) => i.id as string));
+  const onHand = new Set(items.map((i) => String(i.manifest).trim().toUpperCase()));
+  const thisWeek = new Set(arrivals.map((a) => a.id as string));
+  const visible = all.filter((l) => {
+    if (l.source === "warehouse") return !!l.source_lot_id && coldIds.has(l.source_lot_id); // gone from Cold Inventory = gone from here
+    if (l.source !== "arrivals") return true;
+    if (onHand.has((l.lot_number ?? "").trim().toUpperCase())) return false; // Cold Inventory has it now
+    return l.status === "on_floor" || (!!l.source_arrival_id && thisWeek.has(l.source_arrival_id));
+  });
+  return { lots: visible, orders: (orders.data ?? []) as BroccoliOrder[] };
+}
+
+// Wipes every lot (their orders and ratings go with them). The next sync fills Cold Inventory and arrivals back in.
+export async function clearBroccoli(): Promise<{ ok: true } | { error: string }> {
+  const supabase = await createClient();
+  const { error } = await supabase.from("broccoli_lots").delete().not("id", "is", null);
+  if (error) return { error: error.message };
+  await supabase.from("agent_state").upsert({ key: HIDDEN_KEY, value: [], updated_at: new Date().toISOString() });
   revalidateAll();
-  return { lots, orders };
+  return { ok: true };
 }
 
 export async function moveLotToFloor(id: string) {
@@ -228,6 +188,9 @@ export async function updateLot(
 
 export async function deleteLot(id: string) {
   const supabase = await createClient();
+  const { data: lot } = await supabase.from("broccoli_lots").select("source_lot_id, source_arrival_id").eq("id", id).maybeSingle();
+  const source = (lot?.source_lot_id ?? lot?.source_arrival_id) as string | null | undefined;
+  if (source) await hide(supabase, source);
   const { error } = await supabase.from("broccoli_lots").delete().eq("id", id);
   if (error) throw new Error(error.message);
   revalidateAll();
@@ -254,6 +217,8 @@ export async function updateOrder(id: string, patch: { order_number?: string | n
 
 export async function deleteOrder(id: string) {
   const supabase = await createClient();
+  const { data: order } = await supabase.from("broccoli_orders").select("source_order_id").eq("id", id).maybeSingle();
+  if (order?.source_order_id) await hide(supabase, order.source_order_id as string);
   const { error } = await supabase.from("broccoli_orders").delete().eq("id", id);
   if (error) throw new Error(error.message);
   revalidateAll();
