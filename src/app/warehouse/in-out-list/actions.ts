@@ -7,6 +7,8 @@ import { DAILY_INBOUND_COLUMNS, readDailyInboundScreenshot } from "@/lib/agents/
 import { DAILY_ORDER_COLUMNS, readDailyOrdersScreenshot } from "@/lib/agents/dailyOrdersScreenshot";
 import { graphConfigured } from "@/lib/agents/graph";
 import { sendOrSchedule } from "@/lib/scheduledEmail";
+import { buildInHouseTransferEmail } from "@/lib/inHouseTransferEmail";
+import { IHT_TO, type IhtState, ihtKey } from "@/lib/ihtTransfer";
 import { REPACK_EMAILS_KEY } from "@/lib/repackRequests";
 import { isSupremeUser } from "@/lib/roles";
 import { deleteErpDocument } from "./erpDelete";
@@ -547,6 +549,44 @@ ${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
   }
   await supabase.from("agent_state").upsert({ key: REPACK_EMAILS_KEY, value: to.join(", "), updated_at: new Date().toISOString() });
   return { ok: true, sentTo: to, count: lines.length, ...(sent.scheduled ? { scheduledFor: sent.when } : {}) };
+}
+
+// ---- In-house transfer approval (same email as Local Inbounds) ----------------------------------------------
+
+export async function approveListTransfer(rowId: string, theirPoInput: string, sendAt?: string): Promise<{ ok: true; po: string; state: IhtState } | { error: string }> {
+  const { supabase, user } = await supreme();
+  if (!user) return { error: "Only Travis can approve a transfer." };
+  const { data: row, error: readError } = await supabase.from("daily_inbound_rows").select("document").eq("id", rowId).single();
+  if (readError || !row) return { error: readError?.message ?? "That line isn't on the list any more - refresh the page." };
+  const ourPo = String(row.document ?? "").trim();
+  const theirPo = theirPoInput.trim().replace(/^iht\s*[-#:]?\s*/i, "");
+  if (!ourPo) return { error: "This line has no PO number." };
+  if (!theirPo) return { error: "Enter their PO." };
+  if (!graphConfigured()) return { error: "Email isn't set up on this server." };
+
+  // Never twice for the same PO.
+  const [sentBefore, held] = await Promise.all([
+    supabase.from("agent_state").select("key").eq("key", ihtKey(ourPo)).maybeSingle(),
+    supabase.from("scheduled_emails").select("id").eq("kind", "iht_approval").eq("status", "scheduled").eq("ref->>transfer_po", ourPo),
+  ]);
+  const onLocal = await supabase.from("local_inbounds").select("id").eq("po", ourPo).not("transfer_approved_at", "is", null).limit(1);
+  if (onLocal.data?.length) return { error: `PO ${ourPo} was already approved on Local Inbounds.` };
+  if (sentBefore.data) return { error: `PO ${ourPo} was already approved.` };
+  if (held.data?.length) return { error: `PO ${ourPo} already has an approval scheduled.` };
+
+  const by = await personName(supabase, user);
+  const email = buildInHouseTransferEmail({ ourPo, theirPo, approvedBy: by });
+  try {
+    const sent = await sendOrSchedule(supabase, { to: IHT_TO, subject: email.subject, body: email.text, html: email.html }, { sendAtLocal: sendAt, kind: "iht_approval", ref: { transfer_po: ourPo, their_po: theirPo, approved_by: by }, createdBy: by });
+    if (sent.scheduled) return { ok: true, po: ourPo, state: { theirPo, scheduledFor: sent.when } };
+  } catch (err) {
+    return { error: `Couldn't send the email: ${err instanceof Error ? err.message : "try again"}` };
+  }
+  const state: IhtState = { at: new Date().toISOString(), by, theirPo };
+  const { error } = await supabase.from("agent_state").upsert({ key: ihtKey(ourPo), value: state, updated_at: state.at });
+  if (error) return { error: `The email went out, but it couldn't be marked approved: ${error.message}` };
+  revalidatePath("/warehouse/in-out-list");
+  return { ok: true, po: ourPo, state };
 }
 
 // ---- OT email for the Orders tab --------------------------------------------------------------------------

@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
 import { REPACK_WAREHOUSES } from "@/lib/repackRequests";
+import TransferApproval from "./TransferApproval";
+import type { IhtState } from "@/lib/ihtTransfer";
 import { clearInboundDay, deleteInboundRow, otEmailPreview, saveInboundScreenshot, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark, otSentLog } from "./actions";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
@@ -73,7 +75,7 @@ const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
-export default function InboundListClient({ book, canSend, listDate, initialRows, savedDates, otEmails }: { book?: "erp"; canSend: boolean; listDate: string; initialRows: InboundListRow[]; savedDates: string[]; otEmails: string }) {
+export default function InboundListClient({ transfers, book, canSend, listDate, initialRows, savedDates, otEmails }: { transfers?: Record<string, IhtState>; book?: "erp"; canSend: boolean; listDate: string; initialRows: InboundListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [busy, setBusy] = useState(false);
@@ -99,6 +101,9 @@ export default function InboundListClient({ book, canSend, listDate, initialRows
   const [otError, setOtError] = useState<string | null>(null);
 
   // The ETA email window: pick which lines to send (just the document and the note) and which warehouse.
+  const [iht, setIht] = useState(transfers ?? {});
+  const [ihtRow, setIhtRow] = useState<InboundListRow | null>(null);
+  const ihtOf = (r: InboundListRow) => iht[(r.document ?? "").trim().toUpperCase()];
   const [etaOpen, setEtaOpen] = useState(false);
   const [etaPicked, setEtaPicked] = useState<Set<string>>(new Set());
   const [etaWh, setEtaWh] = useState(0);
@@ -434,6 +439,15 @@ export default function InboundListClient({ book, canSend, listDate, initialRows
                             >
                               No need
                             </button>
+                            {canSend && book !== "erp" && (r.document ?? "").trim() && (
+                              <button
+                                title={ihtOf(r)?.at ? "In-house transfer approved" : ihtOf(r) ? `Approval email scheduled for ${ihtOf(r).scheduledFor}` : "In-house transfer: email the approval"}
+                                onClick={() => setIhtRow(r)}
+                                className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${ihtOf(r)?.at ? "border-green-700 bg-green-600 text-white" : ihtOf(r) ? "border-blue-600 bg-blue-600 text-white" : /\biht\b/i.test(`${r.truck_ref} ${r.type} ${r.sender} ${r.name} ${r.from_place}`) ? "border-blue-600 bg-white text-blue-700" : "border-black/30 text-black/40 hover:border-blue-500 hover:text-blue-600"}`}
+                              >
+                                {ihtOf(r)?.at ? "IHT ✓" : "IHT"}
+                              </button>
+                            )}
                             {isDirect(r) && (
                               <button
                                 title={r.direct_shipped ? "Shipped (click to put it back in Loading direct)" : "Mark as shipped"}
@@ -513,6 +527,15 @@ export default function InboundListClient({ book, canSend, listDate, initialRows
         {msg && <div className="mt-1 text-green-700">{msg}</div>}
         {error && <div className="mt-1 text-red-600">{error}</div>}
       </div>
+
+      {ihtRow && (
+        <TransferApproval
+          row={ihtRow}
+          state={ihtOf(ihtRow)}
+          onDone={(po, state) => setIht((all) => ({ ...all, [po.toUpperCase()]: state }))}
+          onClose={() => setIhtRow(null)}
+        />
+      )}
 
       {etaOpen && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-12" onClick={() => !etaBusy && setEtaOpen(false)}>

@@ -1,3 +1,4 @@
+import { ihtKey } from "@/lib/ihtTransfer";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendEmail, type EmailAttachment } from "@/lib/agents/graph";
 import { localToUtcIso, formatSendAt } from "@/lib/scheduleTime";
@@ -87,6 +88,9 @@ async function afterSend(db: SupabaseClient, row: Row, sent: { messageId: string
     await db.from("repack_requests").update({ conversation_id: sent.conversationId, request_message_id: sent.messageId, timeline }).eq("id", ref.repack_id as string);
   } else if (row.kind === "iht_approval" && ref.inbound_id) {
     await db.from("local_inbounds").update({ transfer_approved_at: now, transfer_approved_by: (ref.approved_by as string | null) ?? row.created_by }).eq("id", ref.inbound_id as string);
+  } else if (row.kind === "iht_approval" && ref.transfer_po) {
+    // from the In/Out list
+    await db.from("agent_state").upsert({ key: ihtKey(ref.transfer_po as string), value: { at: now, by: (ref.approved_by as string | null) ?? row.created_by, theirPo: ref.their_po }, updated_at: now });
   } else if (row.kind === "price_sheet" && ref.lane) {
     await db.from("delivered_email_lists").update({ last_sent_at: now, last_sent_by: row.created_by }).eq("lane", ref.lane as string);
   } else if (row.kind === "weekly_reports") {

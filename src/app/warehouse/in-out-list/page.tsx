@@ -3,6 +3,8 @@ import { todayISO } from "@/lib/dates";
 import { readyKeys } from "@/lib/readyOrders";
 import { canOpenPage } from "@/lib/pageAccess";
 import { REPACK_EMAILS_KEY, REPACK_WAREHOUSES } from "@/lib/repackRequests";
+import { formatSendAt } from "@/lib/scheduleTime";
+import { IHT_KEY, type IhtState } from "@/lib/ihtTransfer";
 import { isSupremeUser } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
@@ -69,5 +71,17 @@ export default async function InboundListPage({ searchParams }: { searchParams: 
   }
   const dates = [...new Set(((datesRes.data ?? []) as { list_date: string }[]).map((d) => d.list_date))];
   const otEmails = (emailsRes.data?.value as string | null) || REPACK_WAREHOUSES[0].emails.join(", ");
-  return shell(<InboundListClient canSend={canSend} listDate={listDate} initialRows={(rowsRes.data ?? []) as InboundListRow[]} savedDates={dates} otEmails={otEmails} />);
+  // In-house transfers already approved, or waiting to be sent, by our PO.
+  const transfers: Record<string, IhtState> = {};
+  if (canSend) {
+    const [sent, held] = await Promise.all([
+      supabase.from("agent_state").select("key, value").like("key", `${IHT_KEY}%`),
+      supabase.from("scheduled_emails").select("ref, send_at").eq("kind", "iht_approval").eq("status", "scheduled"),
+    ]);
+    for (const h of (held.data ?? []) as { ref: { transfer_po?: string; their_po?: string }; send_at: string }[]) {
+      if (h.ref.transfer_po) transfers[h.ref.transfer_po.toUpperCase()] = { theirPo: h.ref.their_po ?? "", scheduledFor: formatSendAt(h.send_at) };
+    }
+    for (const s of (sent.data ?? []) as { key: string; value: IhtState }[]) transfers[s.key.slice(IHT_KEY.length)] = s.value;
+  }
+  return shell(<InboundListClient transfers={transfers} canSend={canSend} listDate={listDate} initialRows={(rowsRes.data ?? []) as InboundListRow[]} savedDates={dates} otEmails={otEmails} />);
 }
