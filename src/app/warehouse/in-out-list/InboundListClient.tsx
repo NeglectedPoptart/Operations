@@ -10,6 +10,7 @@ import { REPACK_WAREHOUSES } from "@/lib/repackRequests";
 import TransferApproval from "./TransferApproval";
 import type { IhtState } from "@/lib/ihtTransfer";
 import { clearInboundDay, deleteInboundRow, otEmailPreview, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundEta, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark, otSentLog } from "./actions";
+import { formatMilitaryInput } from "@/lib/dates";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface InboundListRow {
@@ -475,7 +476,11 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
                                 key={r.eta ?? ""}
                                 defaultValue={r.eta ?? ""}
                                 onClick={(e) => e.stopPropagation()}
-                                onBlur={(e) => void eta(r.id, e.target.value)}
+                                onBlur={(e) => {
+                                  // Military time typed in (1630, or 1/3 1630) turns into 4:30 PM.
+                                  e.target.value = e.target.value.trim().replace(/(^|\s)(\d{3,4}|\d{2}:\d{2})$/, (_, gap: string, time: string) => gap + formatMilitaryInput(time));
+                                  void eta(r.id, e.target.value);
+                                }}
                                 onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                                 placeholder="ETA"
                                 aria-label={`ETA for ${r.document ?? "this line"}`}
