@@ -8,7 +8,7 @@ import { todayISO } from "@/lib/dates";
 import { isReadyOrder, type ReadyKeys } from "@/lib/readyOrders";
 import SendTimePicker from "@/components/SendTimePicker";
 import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, sendOrdersOtEmail, setOrderImportant, setOrderPending, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderDirect, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
-import { inboundLabel, linkOf, pendingItems, pendingItemText, pendingText, sameLink, type PendingInbound, type PendingLink } from "@/lib/pendingInbound";
+import { allArrived, inboundLabel, linkOf, pendingItems, pendingItemText, pendingText, sameLink, type PendingInbound, type PendingLink } from "@/lib/pendingInbound";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface OrderListRow {
@@ -322,7 +322,10 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
 
   // Ready on the Logistics List shows as Ready here too, unless the order is marked Not happening.
   const onReadyLoad = (r: OrderListRow) => r.mark !== "black" && isReadyOrder(ready, r);
-  const shownMark = (r: OrderListRow): InboundMark => (onReadyLoad(r) ? "green" : r.mark);
+  // A Pending order goes green by itself once every inbound it waits on has.
+  const shownMark = (r: OrderListRow): InboundMark => (onReadyLoad(r) || (r.mark === "yellow" && allArrived(r.pending_on, inbounds)) ? "green" : r.mark);
+  // Marked yellow: still shows what it was waiting on, even after that turned it green.
+  const isPending = (r: OrderListRow) => r.mark === "yellow" && !onReadyLoad(r);
   const count = (m: InboundMark) => rows.filter((r) => shownMark(r) === m).length;
   // An order marked Shipped (the Shipped button) leaves whatever table it was in and goes to one Shipped list at the bottom.
   // Green means Ready and the order stays where it is.
@@ -496,17 +499,17 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
                   {c.key === "order_no" && r.important && !r.shipped ? (
                     <span className="ml-1.5 inline-block whitespace-nowrap rounded bg-fuchsia-600 px-1.5 text-[10px] font-extrabold uppercase leading-4 text-white">★ Must load</span>
                   ) : null}
-                  {c.key === "order_no" && shownMark(r) === "yellow" && !r.shipped
-                    ? (r.pending_on?.length ? pendingItems(r.pending_on, inbounds).map(pendingItemText) : ["PENDING"]).map((text, i) => (
-                        <span key={i} className="ml-1.5 inline-block whitespace-nowrap rounded bg-orange-500 px-1.5 text-[11px] font-extrabold leading-4 text-white">
-                          {text}
+                  {c.key === "order_no" && isPending(r) && !r.shipped
+                    ? (r.pending_on?.length ? pendingItems(r.pending_on, inbounds).map((p) => ({ text: pendingItemText(p), in: p.state !== null })) : [{ text: "PENDING", in: false }]).map((t, i) => (
+                        <span key={i} className={`ml-1.5 inline-block whitespace-nowrap rounded px-1.5 text-[11px] font-extrabold leading-4 text-white ${t.in ? "bg-green-600" : "bg-orange-500"}`}>
+                          {t.text}
                         </span>
                       ))
                     : null}
                 </td>
               ))}
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
-                {shownMark(r) === "yellow" && r.pending_on && r.pending_on.length > 0 ? (
+                {isPending(r) && r.pending_on && r.pending_on.length > 0 ? (
                   <div className="mb-0.5 max-w-[32rem] rounded border border-orange-500 bg-orange-50 px-1.5 py-0.5 text-xs font-semibold text-orange-900">
                     {pendingItems(r.pending_on, inbounds).map((p, i) => (
                       <div key={i}>Waiting on {pendingItemText(p)}</div>
@@ -531,8 +534,8 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
                 <td colSpan={COLUMNS.length + 2} className="px-3 pb-3 pt-1">
                   {/* Yellow is Pending; linking an inbound here turns the line yellow. */}
                     <div className="mb-2 max-w-3xl rounded border border-orange-500 bg-orange-50 p-2 text-sm text-black">
-                      <div className="text-xs font-semibold text-orange-800">{shownMark(r) === "yellow" && r.pending_on?.length ? `Order ${r.order_no ?? ""} is pending on` : "Pending? Link the inbound this order is waiting on"}</div>
-                      {pendingItems(shownMark(r) === "yellow" ? (r.pending_on ?? []) : [], inbounds).map((p, i) => (
+                      <div className="text-xs font-semibold text-orange-800">{isPending(r) && r.pending_on?.length ? `Order ${r.order_no ?? ""} is pending on` : "Pending? Link the inbound this order is waiting on"}</div>
+                      {pendingItems(isPending(r) ? (r.pending_on ?? []) : [], inbounds).map((p, i) => (
                         <div key={i} className="mt-1 flex items-start gap-2">
                           <span className="flex-1">
                             <b>{p.label}</b>

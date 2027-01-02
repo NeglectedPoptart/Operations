@@ -8,6 +8,7 @@ import { buildListEmail, COLOURS, type Colour, type InboundLine, type OrderLine 
 import { isReadyOrder, readyKeys } from "@/lib/readyOrders";
 import { isSupremeUser } from "@/lib/roles";
 import { inboundsFor } from "@/lib/pendingInboundServer";
+import { allArrived } from "@/lib/pendingInbound";
 import { createClient } from "@/lib/supabase/server";
 
 // The In/Out List breakdown email to an email group (Database > Email Groups). Supreme only.
@@ -63,6 +64,8 @@ async function build(input: ListEmailInput) {
   }
 
   const pendingFrom = orders ? await inboundsFor(supabase, input.listDate) : [];
+  // A Pending order whose inbounds are all in counts as green, the same as on the page.
+  if (orders) orders = orders.map((r) => (r.mark === "yellow" && allArrived(r.pending_on, pendingFrom) ? { ...r, mark: "green" } : r));
   const by = await personName(supabase, user);
   const dayLabel = new Date(`${input.listDate}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
   const email = buildListEmail(

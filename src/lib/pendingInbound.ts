@@ -5,6 +5,7 @@ export interface PendingLink {
   doc: string; // the inbound's document number
   ref: string; // its truck / ref, to tell two lines of one document apart
   label: string; // what it said when it was linked
+  done?: boolean; // it had arrived - kept in case the line later drops off the inbound list (received POs do)
 }
 
 export interface PendingInbound {
@@ -29,7 +30,14 @@ export function inboundLabel(i: PendingInbound): string {
   return [doc, clean(i.name) || clean(i.sender)].filter(Boolean).join(" ") || clean(i.truck_ref) || "Inbound line";
 }
 
-export const linkOf = (i: PendingInbound): PendingLink => ({ doc: clean(i.document), ref: clean(i.truck_ref), label: inboundLabel(i) });
+// Marked green (arrived, or ready when loading direct) or shipped.
+export function inboundState(i: PendingInbound): "arrived" | "ready" | "shipped" | null {
+  const w = clean(i.whse);
+  const direct = i.direct_override ?? (w !== "" && !/^0*1$/.test(w));
+  return direct && i.direct_shipped ? "shipped" : i.mark === "green" ? (direct ? "ready" : "arrived") : null;
+}
+
+export const linkOf = (i: PendingInbound): PendingLink => ({ doc: clean(i.document), ref: clean(i.truck_ref), label: inboundLabel(i), done: inboundState(i) !== null });
 
 export const sameLink = (a: PendingLink, b: PendingLink) => a.doc.toLowerCase() === b.doc.toLowerCase() && a.ref.toLowerCase() === b.ref.toLowerCase() && (a.doc !== "" || a.ref !== "" || a.label === b.label);
 
@@ -49,19 +57,20 @@ export interface PendingItem {
 export function pendingItems(links: PendingLink[], inbounds: PendingInbound[]): PendingItem[] {
   return links.map((link) => {
     const i = findInbound(link, inbounds);
-    if (!i) return { label: link.label, eta: "not on the inbound list", state: null, found: false };
-    const w = clean(i.whse);
-    const direct = i.direct_override ?? (w !== "" && !/^0*1$/.test(w));
+    if (!i) return link.done ? { label: link.label, eta: "", state: "arrived", found: false } : { label: link.label, eta: "not on the inbound list", state: null, found: false };
     return {
       label: inboundLabel(i),
       eta: clean(i.eta) ? `ETA ${clean(i.eta)}` : "no ETA yet",
-      state: direct && i.direct_shipped ? "shipped" : i.mark === "green" ? (direct ? "ready" : "arrived") : null,
+      state: inboundState(i),
       found: true,
     };
   });
 }
 
-export const pendingItemText = (p: PendingItem) => `${p.label}${p.state ? ` (${p.state})` : ""}: ${p.eta}`;
+export const pendingItemText = (p: PendingItem) => `${p.label}${p.state ? ` (${p.state})` : ""}${p.eta ? `: ${p.eta}` : ""}`;
+
+// Everything the order was waiting on is in, so the order itself is ready.
+export const allArrived = (links: PendingLink[] | null | undefined, inbounds: PendingInbound[]) => !!links?.length && pendingItems(links, inbounds).every((p) => p.state !== null);
 
 // One line for an email or a printout, used in place of the order's own note.
 export function pendingText(links: PendingLink[], inbounds: PendingInbound[]): string {

@@ -12,7 +12,7 @@ import { IHT_TO, type IhtState, ihtKey } from "@/lib/ihtTransfer";
 import { REPACK_EMAILS_KEY } from "@/lib/repackRequests";
 import { isSupremeUser } from "@/lib/roles";
 import { deleteErpDocument } from "./erpDelete";
-import { type PendingInbound, type PendingLink, pendingItems } from "@/lib/pendingInbound";
+import { allArrived, findInbound, inboundState, type PendingInbound, type PendingLink, pendingItems } from "@/lib/pendingInbound";
 import { inboundsFor } from "@/lib/pendingInboundServer";
 import { createClient } from "@/lib/supabase/server";
 
@@ -100,12 +100,38 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
   return { ok: true, rows: rows.length, kept, skipped };
 }
 
+// Writes on each order waiting on this inbound whether it is in, so that is still known after the line leaves the list.
+async function notePendingArrival(supabase: Awaited<ReturnType<typeof createClient>>, id: string, book?: Book) {
+  const { data: row } = await supabase.from(inboundTable(book)).select("list_date").eq("id", id).maybeSingle();
+  const day = (row as { list_date: string } | null)?.list_date;
+  if (!day) return;
+  const [{ data: inbounds }, { data: orders }] = await Promise.all([
+    supabase.from(inboundTable(book)).select("*").eq("list_date", day).order("position", { ascending: true }),
+    supabase.from(orderTable(book)).select("id, pending_on").gte("list_date", day).not("pending_on", "is", null),
+  ]);
+  const lines = (inbounds ?? []) as (PendingInbound & { id: string })[];
+  for (const o of (orders ?? []) as { id: string; pending_on: PendingLink[] | null }[]) {
+    let changed = false;
+    const pending_on = (o.pending_on ?? []).map((link) => {
+      const line = findInbound(link, lines);
+      if (line?.id !== id) return link;
+      const done = inboundState(line) !== null;
+      if (done === !!link.done) return link;
+      changed = true;
+      return { ...link, done };
+    });
+    if (changed) await supabase.from(orderTable(book)).update({ pending_on }).eq("id", o.id);
+  }
+}
+
 export async function setInboundMark(id: string, mark: InboundMark, book?: Book): Promise<{ ok: true } | { error: string }> {
   const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
   if (!["none", "black", "yellow", "green"].includes(mark)) return { error: "Unknown colour." };
   const { error } = await supabase.from(inboundTable(book)).update({ mark }).eq("id", id);
-  return error ? { error: error.message } : { ok: true };
+  if (error) return { error: error.message };
+  await notePendingArrival(supabase, id, book);
+  return { ok: true };
 }
 
 export async function setInboundOt(id: string, ot: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
@@ -152,7 +178,7 @@ export async function setInboundShipped(id: string, shipped: boolean, book?: Boo
   const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from(inboundTable(book)).update({ direct_shipped: shipped }).eq("id", id);
-  return error ? { error: /direct_shipped/.test(error.message) ? "Run migration 232 first (Loading direct shipped)." : error.message } : { ok: true };
+  return error ? { error: /direct_shipped/.test(error.message) ? "Run migration 232 first (Loading direct shipped)." : error.message } : (await notePendingArrival(supabase, id, book), { ok: true });
 }
 
 // Puts the chosen lines on one truck (they share a number), or - with group false - takes them off their truck. Billing is per truck.
@@ -624,12 +650,12 @@ interface OtOrder {
 
 // A pending (yellow) order shows what it is waiting on and that inbound's ETA, instead of the note typed on the order.
 function withPending(o: OtOrder, inbounds: PendingInbound[]): OtOrder {
-  if (o.mark !== "yellow") return o;
+  if (o.mark !== "yellow" || allArrived(o.pending_on, inbounds)) return o;
   const items = pendingItems(o.pending_on ?? [], inbounds);
   return {
     ...o,
     status: "PENDING",
-    eta: items.map((p) => p.eta).join(" / ") || o.eta,
+    eta: items.map((p) => p.eta).filter(Boolean).join(" / ") || o.eta,
     note: items.length ? `PENDING - waiting on ${items.map((p) => (p.state ? `${p.label} (${p.state})` : p.label)).join(" / ")}` : o.note,
   };
 }
@@ -813,7 +839,7 @@ export async function setOrderPending(id: string, links: PendingLink[] | null, b
   const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
   const text = (v: unknown) => String(v ?? "").slice(0, 200);
-  const pending_on = links ? links.slice(0, 20).map((l) => ({ doc: text(l.doc), ref: text(l.ref), label: text(l.label) })) : null;
+  const pending_on = links ? links.slice(0, 20).map((l) => ({ doc: text(l.doc), ref: text(l.ref), label: text(l.label), done: !!l.done })) : null;
   const { error } = await supabase.from(orderTable(book)).update(pending_on?.length ? { pending_on, mark: "yellow" } : { pending_on }).eq("id", id);
   return error ? { error: /pending_on/.test(error.message) ? "Run migration 250 first (Pending)." : error.message } : { ok: true };
 }
