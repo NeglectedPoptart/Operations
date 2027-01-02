@@ -496,9 +496,13 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
                   {c.key === "order_no" && r.important && !r.shipped ? (
                     <span className="ml-1.5 inline-block whitespace-nowrap rounded bg-fuchsia-600 px-1.5 text-[10px] font-extrabold uppercase leading-4 text-white">★ Must load</span>
                   ) : null}
-                  {c.key === "order_no" && shownMark(r) === "yellow" && !r.shipped ? (
-                    <span className="ml-1.5 inline-block whitespace-nowrap rounded bg-orange-500 px-1.5 text-[10px] font-extrabold uppercase leading-4 text-white">Pending</span>
-                  ) : null}
+                  {c.key === "order_no" && shownMark(r) === "yellow" && !r.shipped
+                    ? (r.pending_on?.length ? pendingItems(r.pending_on, inbounds).map(pendingItemText) : ["PENDING"]).map((text, i) => (
+                        <span key={i} className="ml-1.5 inline-block whitespace-nowrap rounded bg-orange-500 px-1.5 text-[11px] font-extrabold leading-4 text-white">
+                          {text}
+                        </span>
+                      ))
+                    : null}
                 </td>
               ))}
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
