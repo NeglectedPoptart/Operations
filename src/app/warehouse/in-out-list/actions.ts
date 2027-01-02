@@ -12,6 +12,8 @@ import { IHT_TO, type IhtState, ihtKey } from "@/lib/ihtTransfer";
 import { REPACK_EMAILS_KEY } from "@/lib/repackRequests";
 import { isSupremeUser } from "@/lib/roles";
 import { deleteErpDocument } from "./erpDelete";
+import { type PendingInbound, type PendingLink, pendingItems } from "@/lib/pendingInbound";
+import { inboundsFor } from "@/lib/pendingInboundServer";
 import { createClient } from "@/lib/supabase/server";
 
 export type InboundMark = "none" | "black" | "yellow" | "green";
@@ -616,6 +618,19 @@ interface OtOrder {
   qty: string | null;
   pallets: string | null;
   note: string | null;
+  pending_on?: PendingLink[] | null;
+}
+
+// A pending order shows what it is waiting on and that inbound's ETA, instead of the note typed on the order.
+function withPending(o: OtOrder, inbounds: PendingInbound[]): OtOrder {
+  if (!o.pending_on) return o;
+  const items = pendingItems(o.pending_on, inbounds);
+  return {
+    ...o,
+    status: "PENDING",
+    eta: items.map((p) => p.eta).join(" / ") || o.eta,
+    note: items.length ? `PENDING - waiting on ${items.map((p) => (p.state ? `${p.label} (${p.state})` : p.label)).join(" / ")}` : "PENDING",
+  };
 }
 
 const orderLine = (o: OtOrder) =>
@@ -637,7 +652,9 @@ const ORDER_OT_TABLE: OtTable = { headers: ["Order", "PO", "Customer / Name", "S
 async function ordersOtBatches(supabase: Awaited<ReturnType<typeof createClient>>, listDate: string, book?: Book): Promise<{ batches: OtBatchItems[]; error?: string }> {
   const { data, error } = await supabase.from(orderTable(book)).select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
   if (error) return { batches: [], error: error.message };
-  return { batches: otBatches(listDate, ((data ?? []) as (OtOrder & { hidden?: boolean })[]).filter((r) => !r.hidden)).map((b) => ({ sunday: b.sunday, date: b.date, items: orderOtItems(b.rows) })) };
+  const inbounds = await inboundsFor(supabase, listDate, book);
+  const rows = ((data ?? []) as (OtOrder & { hidden?: boolean })[]).filter((r) => !r.hidden).map((r) => withPending(r, inbounds));
+  return { batches: otBatches(listDate, rows).map((b) => ({ sunday: b.sunday, date: b.date, items: orderOtItems(b.rows) })) };
 }
 
 export async function ordersOtEmailPreview(listDate: string, book?: Book): Promise<{ batches: OtBatchPreview[]; history: OtSentEntry[] }> {
@@ -687,12 +704,12 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
 
   const { data: old, error: oldError } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_order_rows/.test(oldError.message) ? ORDERS_SETUP : oldError.message };
-  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; tomorrow: boolean; onSite: string | null; shipped: boolean; truck: number | null; direct: boolean | null; important: boolean }[]>();
-  for (const o of (old ?? []) as { wh: string | null; order_no: string | null; mark: string; note: string | null; ot_required: boolean; for_tomorrow?: boolean; on_site?: boolean; on_site_at?: string | null; shipped?: boolean; direct_override?: boolean | null; important?: boolean }[]) {
+  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; tomorrow: boolean; onSite: string | null; shipped: boolean; truck: number | null; direct: boolean | null; important: boolean; pending: PendingLink[] | null }[]>();
+  for (const o of (old ?? []) as { wh: string | null; order_no: string | null; mark: string; note: string | null; ot_required: boolean; for_tomorrow?: boolean; on_site?: boolean; on_site_at?: string | null; shipped?: boolean; direct_override?: boolean | null; important?: boolean; pending_on?: PendingLink[] | null }[]) {
     const truck = (o as { truck_group?: number | null }).truck_group ?? null;
-    if (o.mark === "none" && !o.note && !o.ot_required && !o.for_tomorrow && !o.on_site && !o.shipped && !truck && o.direct_override == null && !o.important) continue;
+    if (o.mark === "none" && !o.note && !o.ot_required && !o.for_tomorrow && !o.on_site && !o.shipped && !truck && o.direct_override == null && !o.important && !o.pending_on) continue;
     const k = orderKey(o);
-    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, tomorrow: !!o.for_tomorrow, onSite: o.on_site ? (o.on_site_at ?? "") : null, shipped: !!o.shipped, truck, direct: o.direct_override ?? null, important: !!o.important }]);
+    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, tomorrow: !!o.for_tomorrow, onSite: o.on_site ? (o.on_site_at ?? "") : null, shipped: !!o.shipped, truck, direct: o.direct_override ?? null, important: !!o.important, pending: o.pending_on ?? null }]);
   }
 
   const by = await personName(supabase, user);
@@ -700,7 +717,7 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
   const rows = read.rows.map((cells, position) => {
     const carry = carried.get(orderKey(cells))?.shift();
     if (carry) kept++;
-    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, truck_group: carry?.truck ?? null, shipped: carry?.shipped ?? false, for_tomorrow: carry?.tomorrow ?? false, on_site: carry?.onSite != null, on_site_at: carry?.onSite || null, direct_override: carry?.direct ?? null, important: carry?.important ?? false };
+    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, truck_group: carry?.truck ?? null, shipped: carry?.shipped ?? false, for_tomorrow: carry?.tomorrow ?? false, on_site: carry?.onSite != null, on_site_at: carry?.onSite || null, direct_override: carry?.direct ?? null, important: carry?.important ?? false, pending_on: carry?.pending ?? null };
     for (const c of DAILY_ORDER_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
     return row;
   });
@@ -788,6 +805,16 @@ export async function setOrderShipped(id: string, shipped: boolean, book?: Book)
   if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from(orderTable(book)).update({ shipped }).eq("id", id);
   return error ? { error: /shipped/.test(error.message) ? "Run migration 233 first (order shipped)." : error.message } : { ok: true };
+}
+
+// Marks an order Pending and records the inbound line(s) it is waiting on; null takes Pending off.
+export async function setOrderPending(id: string, links: PendingLink[] | null, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
+  if (!user) return { error: "You don't have access to this page." };
+  const text = (v: unknown) => String(v ?? "").slice(0, 200);
+  const pending_on = links ? links.slice(0, 20).map((l) => ({ doc: text(l.doc), ref: text(l.ref), label: text(l.label) })) : null;
+  const { error } = await supabase.from(orderTable(book)).update({ pending_on }).eq("id", id);
+  return error ? { error: /pending_on/.test(error.message) ? "Run migration 250 first (Pending)." : error.message } : { ok: true };
 }
 
 export async function setOrderNote(id: string, note: string, book?: Book): Promise<{ ok: true } | { error: string }> {

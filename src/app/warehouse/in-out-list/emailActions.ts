@@ -7,6 +7,7 @@ import type { EmailGroup } from "@/lib/emailGroups";
 import { buildListEmail, COLOURS, type Colour, type InboundLine, type OrderLine } from "@/lib/listEmail";
 import { isReadyOrder, readyKeys } from "@/lib/readyOrders";
 import { isSupremeUser } from "@/lib/roles";
+import { inboundsFor } from "@/lib/pendingInboundServer";
 import { createClient } from "@/lib/supabase/server";
 
 // The In/Out List breakdown email to an email group (Database > Email Groups). Supreme only.
@@ -61,10 +62,11 @@ async function build(input: ListEmailInput) {
     orders = orders.map((r) => (r.mark !== "black" && isReadyOrder(ready, r) ? { ...r, mark: "green" } : r));
   }
 
+  const pendingFrom = orders ? await inboundsFor(supabase, input.listDate) : [];
   const by = await personName(supabase, user);
   const dayLabel = new Date(`${input.listDate}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
   const email = buildListEmail(
-    { orders, inbounds: inboundRes ? (inboundRes.data as InboundLine[]) : null },
+    { orders, inbounds: inboundRes ? (inboundRes.data as InboundLine[]) : null, pendingFrom },
     { dayLabel, colours, tomorrow: input.tomorrow, shipped: input.shipped, message: input.message, sentBy: by },
   );
   return { supabase, user, by, email };

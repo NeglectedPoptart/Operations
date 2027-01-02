@@ -1,6 +1,8 @@
 // The In/Out List breakdown email: orders and/or inbounds, grouped the way the page shows them, narrowed to the chosen
 // colours, with the notes. Pure functions of the saved lines.
 
+import { pendingText, type PendingInbound, type PendingLink } from "./pendingInbound";
+
 export type Colour = "yellow" | "green" | "black" | "none";
 export const COLOURS: Colour[] = ["yellow", "green", "black", "none"];
 
@@ -36,6 +38,7 @@ export interface OrderLine extends ListRow {
   on_site_at?: string | null;
   shipped?: boolean | null;
   important?: boolean | null;
+  pending_on?: PendingLink[] | null;
 }
 
 export interface ListEmailOptions {
@@ -77,6 +80,7 @@ function orderStatus(r: OrderLine): string[] {
   const colour = colourOf(r.mark);
   return [
     r.shipped ? "Shipped" : colour === "green" ? "Ready" : colour === "yellow" ? "In progress" : colour === "black" ? "Not happening" : "Not ready",
+    r.pending_on && !r.shipped ? "PENDING" : "",
     checkedIn(r),
     r.ot_required ? "OT" : "",
   ].filter(Boolean);
@@ -137,7 +141,7 @@ const lines = (v: string | null) => esc((v ?? "").trim()).replace(/\n/g, "<br>")
 const truck = (r: ListRow) => (r.truck_group ? ` <b>T${r.truck_group}</b>` : "");
 const must = (r: OrderLine) => (r.important && !r.shipped ? ` <span style="${BADGE}background:#c026d3">&#9733; MUST LOAD</span>` : "");
 
-export function buildListEmail(input: { inbounds: InboundLine[] | null; orders: OrderLine[] | null }, o: ListEmailOptions): { subject: string; html: string; text: string; count: number } {
+export function buildListEmail(input: { inbounds: InboundLine[] | null; orders: OrderLine[] | null; pendingFrom?: PendingInbound[] }, o: ListEmailOptions): { subject: string; html: string; text: string; count: number } {
   const wanted = <T extends ListRow>(rows: T[]) => rows.filter((r) => o.colours.includes(colourOf(r.mark)));
   const html: string[] = [];
   const text: string[] = [];
@@ -155,7 +159,8 @@ export function buildListEmail(input: { inbounds: InboundLine[] | null; orders: 
   }
 
   if (input.orders) {
-    const rows = wanted(input.orders);
+    // A pending order shows what it waits on and that inbound's ETA instead of its own note.
+    const rows = wanted(input.orders).map((r) => (r.pending_on && !r.shipped ? { ...r, note: pendingText(r.pending_on, input.pendingFrom ?? []) } : r));
     const important = orderSort(rows.filter((r) => r.important && !r.shipped && (o.tomorrow || !r.for_tomorrow)));
     heading("Orders");
     if (important.length > 0) {

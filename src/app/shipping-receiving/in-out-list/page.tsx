@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import { syncErpList } from "@/lib/erpInOut";
+import { inboundsFor } from "@/lib/pendingInboundServer";
 import { canOpenPage } from "@/lib/pageAccess";
 import { REPACK_EMAILS_KEY, REPACK_WAREHOUSES } from "@/lib/repackRequests";
 import { isSupremeUser } from "@/lib/roles";
@@ -58,7 +59,7 @@ export default async function ErpInOutPage({ searchParams }: { searchParams: Pro
 
   return shell(
     orders ? (
-      <OrdersListClient book="erp" ready={{ orders: [], pos: [] }} canSend={canSend} listDate={listDate} initialRows={(rowsRes.data ?? []) as OrderListRow[]} savedDates={savedDates} otEmails={otEmails} />
+      <OrdersListClient inbounds={await inboundsFor(supabase, listDate, "erp")} book="erp" ready={{ orders: [], pos: [] }} canSend={canSend} listDate={listDate} initialRows={(rowsRes.data ?? []) as OrderListRow[]} savedDates={savedDates} otEmails={otEmails} />
     ) : (
       <InboundListClient book="erp" canSend={canSend} listDate={listDate} initialRows={(rowsRes.data ?? []) as InboundListRow[]} savedDates={savedDates} otEmails={otEmails} />
     ),

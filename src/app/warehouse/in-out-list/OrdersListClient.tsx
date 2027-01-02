@@ -7,7 +7,8 @@ import { clearUpload, startUpload, useUpload } from "./uploads";
 import { todayISO } from "@/lib/dates";
 import { isReadyOrder, type ReadyKeys } from "@/lib/readyOrders";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, sendOrdersOtEmail, setOrderImportant, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderDirect, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
+import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, sendOrdersOtEmail, setOrderImportant, setOrderPending, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderDirect, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
+import { inboundLabel, linkOf, pendingItems, pendingItemText, pendingText, sameLink, type PendingInbound, type PendingLink } from "@/lib/pendingInbound";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface OrderListRow {
@@ -47,6 +48,8 @@ export interface OrderListRow {
   shipped?: boolean;
   // Must load / top priority.
   important?: boolean;
+  // Pending: null = no, [] = yes with nothing linked, otherwise the inbound line(s) it waits on.
+  pending_on?: PendingLink[] | null;
   note: string | null;
 }
 
@@ -106,7 +109,7 @@ function printHtml(html: string) {
   }, 100);
 }
 
-export default function OrdersListClient({ book, ready, canSend, listDate, initialRows, savedDates, otEmails }: { book?: "erp"; ready: ReadyKeys; canSend: boolean; listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
+export default function OrdersListClient({ inbounds, book, ready, canSend, listDate, initialRows, savedDates, otEmails }: { inbounds: PendingInbound[]; book?: "erp"; ready: ReadyKeys; canSend: boolean; listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const upload = useUpload("orders", listDate);
@@ -239,6 +242,26 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
     }
   }
 
+  async function pend(id: string, links: PendingLink[] | null) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, pending_on: links } : r)));
+    const res = await setOrderPending(id, links, book);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
+  function togglePending(r: OrderListRow) {
+    if (r.pending_on) {
+      if (r.pending_on.length > 0 && !window.confirm(`Take order ${r.order_no ?? ""} off Pending? Its linked inbound is removed.`)) return;
+      void pend(r.id, null);
+      return;
+    }
+    void pend(r.id, []);
+    setOpenIds((p) => new Set(p).add(r.id));
+  }
+
   async function toggleOt(id: string, on: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, ot_required: on } : r)));
@@ -343,7 +366,7 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
         const body = list
           .map((r) => {
             const m = PRINT_MARKS.find((x) => x.mark === shownMark(r))!;
-            const note = [r.ot_required ? "OT REQUIRED" : "", r.note ?? ""].filter(Boolean).join("\n");
+            const note = [r.ot_required ? "OT REQUIRED" : "", r.pending_on ? pendingText(r.pending_on, inbounds) : (r.note ?? "")].filter(Boolean).join("\n");
             return `<tr style="background:${m.bg};color:${m.color}">${PRINT_COLUMNS.map((k) => `<td>${escHtml(r[k])}${k === "order_no" && r.truck_group ? ` <b>T${r.truck_group}</b>` : ""}${k === "order_no" && r.important ? " <b>★ MUST LOAD</b>" : ""}</td>`).join("")}<td class="note">${escHtml(note)}</td></tr>`;
           })
           .join("");
@@ -400,7 +423,7 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
             <Fragment key={r.id}>
             <tr
               onClick={(e) => {
-                if (!(e.target as HTMLElement).closest("button,input,textarea")) toggleOpen(r.id);
+                if (!(e.target as HTMLElement).closest("button,input,textarea,select")) toggleOpen(r.id);
               }}
               title={`${onReadyLoad(r) ? "Ready on the Logistics List. " : ""}${openIds.has(r.id) ? "Click to close the notes" : "Click for more room for notes"}`}
               className={`cursor-pointer border-t border-black/10 ${m ? m.row : "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
@@ -433,6 +456,14 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
                     className={`ml-1 rounded border-2 px-1 text-[12px] font-extrabold leading-4 ${r.important ? "border-fuchsia-600 bg-fuchsia-600 text-white" : "border-black/30 text-black/40 hover:border-fuchsia-500 hover:text-fuchsia-600"}`}
                   >
                     ★
+                  </button>
+                  <button
+                    title={r.pending_on ? "Pending (click to clear)" : "Mark as pending and link the inbound it is waiting on"}
+                    aria-pressed={!!r.pending_on}
+                    onClick={() => togglePending(r)}
+                    className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.pending_on ? "border-orange-600 bg-orange-500 text-white" : "border-black/30 text-black/40 hover:border-orange-500 hover:text-orange-600"}`}
+                  >
+                    Pend
                   </button>
                   <button
                     title={r.ot_required ? "OT required (click to clear)" : "Mark OT required"}
@@ -483,9 +514,19 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
                   {c.key === "order_no" && r.important && !r.shipped ? (
                     <span className="ml-1.5 inline-block whitespace-nowrap rounded bg-fuchsia-600 px-1.5 text-[10px] font-extrabold uppercase leading-4 text-white">★ Must load</span>
                   ) : null}
+                  {c.key === "order_no" && r.pending_on && !r.shipped ? (
+                    <span className="ml-1.5 inline-block whitespace-nowrap rounded bg-orange-500 px-1.5 text-[10px] font-extrabold uppercase leading-4 text-white">Pending</span>
+                  ) : null}
                 </td>
               ))}
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
+                {r.pending_on && r.pending_on.length > 0 ? (
+                  <div className="mb-0.5 max-w-[32rem] rounded border border-orange-500 bg-orange-50 px-1.5 py-0.5 text-xs font-semibold text-orange-900">
+                    {pendingItems(r.pending_on, inbounds).map((p, i) => (
+                      <div key={i}>Waiting on {pendingItemText(p)}</div>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="flex items-center gap-1">
 {(r.note ?? "").includes("\n") ? (
   // A one-line box would flatten several lines, so show the first and open the area underneath to edit.
@@ -502,6 +543,37 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
             {openIds.has(r.id) && (
               <tr className={m ? m.row : ""}>
                 <td colSpan={COLUMNS.length + 2} className="px-3 pb-3 pt-1">
+                  {r.pending_on ? (
+                    <div className="mb-2 max-w-3xl rounded border border-orange-500 bg-orange-50 p-2 text-sm text-black">
+                      <div className="text-xs font-semibold text-orange-800">Order {r.order_no} is pending on</div>
+                      {pendingItems(r.pending_on, inbounds).map((p, i) => (
+                        <div key={i} className="mt-1 flex items-start gap-2">
+                          <span className="flex-1">
+                            <b>{p.label}</b>
+                            {p.state ? <span className="ml-1 font-semibold text-green-700">({p.state})</span> : null} - {p.eta}
+                          </span>
+                          <button onClick={() => void pend(r.id, (r.pending_on ?? []).filter((_, j) => j !== i))} title="Unlink this inbound" aria-label={`Unlink ${p.label}`} className="px-1 text-base leading-none text-black/40 hover:text-red-600">×</button>
+                        </div>
+                      ))}
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          const picked = inbounds[Number(e.target.value)];
+                          if (picked) void pend(r.id, [...(r.pending_on ?? []), linkOf(picked)]);
+                        }}
+                        className="mt-1.5 block w-full rounded border border-black/20 bg-white px-2 py-1 text-sm text-black"
+                      >
+                        <option value="">{inbounds.length ? "Link an inbound..." : "No inbound lines to link yet"}</option>
+                        {inbounds.map((ib, i) =>
+                          (r.pending_on ?? []).some((l) => sameLink(l, linkOf(ib))) ? null : (
+                            <option key={i} value={i}>
+                              {[inboundLabel(ib), ib.truck_ref, ib.eta ? `ETA ${ib.eta}` : ""].filter(Boolean).join(" | ")}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+                  ) : null}
                   <label className="block max-w-3xl text-xs font-semibold text-black/60 dark:text-white/60">
                     Notes for order {r.order_no}
                     <textarea

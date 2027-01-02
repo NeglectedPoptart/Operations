@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { todayISO } from "@/lib/dates";
 import { readyKeys } from "@/lib/readyOrders";
+import { inboundsFor } from "@/lib/pendingInboundServer";
 import { canOpenPage } from "@/lib/pageAccess";
 import { REPACK_EMAILS_KEY, REPACK_WAREHOUSES } from "@/lib/repackRequests";
 import { formatSendAt } from "@/lib/scheduleTime";
@@ -65,7 +66,8 @@ export default async function InboundListPage({ searchParams }: { searchParams: 
     // Orders on a load marked Ready to load on the Logistics List show green.
     const { data: readyLoads } = await supabase.from("loads").select("load_stops(order_number, po_number)").eq("ready_to_load", true).neq("status", "canceled").order("created_at", { ascending: false }).limit(500);
     const ready = readyKeys((readyLoads ?? []).flatMap((l) => (l.load_stops ?? []) as { order_number: string | null; po_number: string | null }[]));
-    return shell(<OrdersListClient ready={ready} canSend={canSend} listDate={listDate} initialRows={(oRows.data ?? []) as OrderListRow[]} savedDates={savedOrderDates} otEmails={(oEmails.data?.value as string | null) || REPACK_WAREHOUSES[0].emails.join(", ")} />);
+    const inbounds = await inboundsFor(supabase, listDate);
+    return shell(<OrdersListClient inbounds={inbounds} ready={ready} canSend={canSend} listDate={listDate} initialRows={(oRows.data ?? []) as OrderListRow[]} savedDates={savedOrderDates} otEmails={(oEmails.data?.value as string | null) || REPACK_WAREHOUSES[0].emails.join(", ")} />);
   }
 
   const [rowsRes, datesRes, emailsRes] = await Promise.all([
