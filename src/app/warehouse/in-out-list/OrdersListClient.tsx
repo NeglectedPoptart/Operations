@@ -48,7 +48,7 @@ export interface OrderListRow {
   shipped?: boolean;
   // Must load / top priority.
   important?: boolean;
-  // Pending: null = no, [] = yes with nothing linked, otherwise the inbound line(s) it waits on.
+  // The inbound line(s) a Pending (yellow) order is waiting on.
   pending_on?: PendingLink[] | null;
   note: string | null;
 }
@@ -68,7 +68,7 @@ const COLUMNS: { key: keyof OrderListRow; label: string; right?: boolean; wrap?:
 ];
 
 const MARKS: { mark: InboundMark; label: string; dot: string; row: string }[] = [
-  { mark: "yellow", label: "In progress", dot: "bg-yellow-400", row: "bg-yellow-200 text-black dark:text-white" },
+  { mark: "yellow", label: "Pending", dot: "bg-yellow-400", row: "bg-yellow-200 text-black dark:text-white" },
   { mark: "green", label: "Ready", dot: "bg-green-500", row: "bg-green-200 text-black dark:text-white" },
   { mark: "black", label: "Not happening", dot: "bg-black", row: "bg-gray-900 text-white" },
 ];
@@ -83,7 +83,7 @@ const PRINT_DAYS = [
   { id: "tomorrow", label: "Tomorrow" },
 ] as const;
 const PRINT_MARKS: { mark: InboundMark; label: string; bg: string; color: string }[] = [
-  { mark: "yellow", label: "Yellow - In progress", bg: "#fef08a", color: "#000" },
+  { mark: "yellow", label: "Yellow - Pending", bg: "#fef08a", color: "#000" },
   { mark: "green", label: "Green - Ready", bg: "#bbf7d0", color: "#000" },
   { mark: "black", label: "Black - Not happening", bg: "#4b5563", color: "#fff" },
   { mark: "none", label: "No highlight", bg: "#fff", color: "#000" },
@@ -244,22 +244,12 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
 
   async function pend(id: string, links: PendingLink[] | null) {
     const before = rows;
-    setRows((p) => p.map((r) => (r.id === id ? { ...r, pending_on: links } : r)));
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, pending_on: links, ...(links?.length ? { mark: "yellow" as const } : {}) } : r)));
     const res = await setOrderPending(id, links, book);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
     }
-  }
-
-  function togglePending(r: OrderListRow) {
-    if (r.pending_on) {
-      if (r.pending_on.length > 0 && !window.confirm(`Take order ${r.order_no ?? ""} off Pending? Its linked inbound is removed.`)) return;
-      void pend(r.id, null);
-      return;
-    }
-    void pend(r.id, []);
-    setOpenIds((p) => new Set(p).add(r.id));
   }
 
   async function toggleOt(id: string, on: boolean) {
@@ -366,7 +356,7 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
         const body = list
           .map((r) => {
             const m = PRINT_MARKS.find((x) => x.mark === shownMark(r))!;
-            const note = [r.ot_required ? "OT REQUIRED" : "", r.pending_on ? pendingText(r.pending_on, inbounds) : (r.note ?? "")].filter(Boolean).join("\n");
+            const note = [r.ot_required ? "OT REQUIRED" : "", shownMark(r) === "yellow" && r.pending_on?.length ? pendingText(r.pending_on, inbounds) : (r.note ?? "")].filter(Boolean).join("\n");
             return `<tr style="background:${m.bg};color:${m.color}">${PRINT_COLUMNS.map((k) => `<td>${escHtml(r[k])}${k === "order_no" && r.truck_group ? ` <b>T${r.truck_group}</b>` : ""}${k === "order_no" && r.important ? " <b>★ MUST LOAD</b>" : ""}</td>`).join("")}<td class="note">${escHtml(note)}</td></tr>`;
           })
           .join("");
@@ -458,14 +448,6 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
                     ★
                   </button>
                   <button
-                    title={r.pending_on ? "Pending (click to clear)" : "Mark as pending and link the inbound it is waiting on"}
-                    aria-pressed={!!r.pending_on}
-                    onClick={() => togglePending(r)}
-                    className={`ml-1 rounded border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.pending_on ? "border-orange-600 bg-orange-500 text-white" : "border-black/30 text-black/40 hover:border-orange-500 hover:text-orange-600"}`}
-                  >
-                    Pend
-                  </button>
-                  <button
                     title={r.ot_required ? "OT required (click to clear)" : "Mark OT required"}
                     onClick={() => void toggleOt(r.id, !r.ot_required)}
                     className={`ml-1 rounded-full border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.ot_required ? "border-red-600 bg-white text-red-600" : "border-black/30 text-black/40 hover:border-red-500 hover:text-red-600"}`}
@@ -514,13 +496,13 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
                   {c.key === "order_no" && r.important && !r.shipped ? (
                     <span className="ml-1.5 inline-block whitespace-nowrap rounded bg-fuchsia-600 px-1.5 text-[10px] font-extrabold uppercase leading-4 text-white">★ Must load</span>
                   ) : null}
-                  {c.key === "order_no" && r.pending_on && !r.shipped ? (
+                  {c.key === "order_no" && shownMark(r) === "yellow" && !r.shipped ? (
                     <span className="ml-1.5 inline-block whitespace-nowrap rounded bg-orange-500 px-1.5 text-[10px] font-extrabold uppercase leading-4 text-white">Pending</span>
                   ) : null}
                 </td>
               ))}
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
-                {r.pending_on && r.pending_on.length > 0 ? (
+                {shownMark(r) === "yellow" && r.pending_on && r.pending_on.length > 0 ? (
                   <div className="mb-0.5 max-w-[32rem] rounded border border-orange-500 bg-orange-50 px-1.5 py-0.5 text-xs font-semibold text-orange-900">
                     {pendingItems(r.pending_on, inbounds).map((p, i) => (
                       <div key={i}>Waiting on {pendingItemText(p)}</div>
@@ -543,10 +525,10 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
             {openIds.has(r.id) && (
               <tr className={m ? m.row : ""}>
                 <td colSpan={COLUMNS.length + 2} className="px-3 pb-3 pt-1">
-                  {/* Linking an inbound here marks the order Pending, so it can be done without the Pend button. */}
+                  {/* Yellow is Pending; linking an inbound here turns the line yellow. */}
                     <div className="mb-2 max-w-3xl rounded border border-orange-500 bg-orange-50 p-2 text-sm text-black">
-                      <div className="text-xs font-semibold text-orange-800">{r.pending_on ? `Order ${r.order_no ?? ""} is pending on` : "Pending? Link the inbound this order is waiting on"}</div>
-                      {pendingItems(r.pending_on ?? [], inbounds).map((p, i) => (
+                      <div className="text-xs font-semibold text-orange-800">{shownMark(r) === "yellow" && r.pending_on?.length ? `Order ${r.order_no ?? ""} is pending on` : "Pending? Link the inbound this order is waiting on"}</div>
+                      {pendingItems(shownMark(r) === "yellow" ? (r.pending_on ?? []) : [], inbounds).map((p, i) => (
                         <div key={i} className="mt-1 flex items-start gap-2">
                           <span className="flex-1">
                             <b>{p.label}</b>

@@ -79,8 +79,7 @@ const checkedIn = (r: OrderLine) =>
 function orderStatus(r: OrderLine): string[] {
   const colour = colourOf(r.mark);
   return [
-    r.shipped ? "Shipped" : colour === "green" ? "Ready" : colour === "yellow" ? "In progress" : colour === "black" ? "Not happening" : "Not ready",
-    r.pending_on && !r.shipped ? "PENDING" : "",
+    r.shipped ? "Shipped" : colour === "green" ? "Ready" : colour === "yellow" ? "Pending" : colour === "black" ? "Not happening" : "Not ready",
     checkedIn(r),
     r.ot_required ? "OT" : "",
   ].filter(Boolean);
@@ -159,8 +158,8 @@ export function buildListEmail(input: { inbounds: InboundLine[] | null; orders: 
   }
 
   if (input.orders) {
-    // A pending order shows what it waits on and that inbound's ETA instead of its own note.
-    const rows = wanted(input.orders).map((r) => (r.pending_on && !r.shipped ? { ...r, note: pendingText(r.pending_on, input.pendingFrom ?? []) } : r));
+    // A pending (yellow) order shows what it waits on and that inbound's ETA instead of its own note.
+    const rows = wanted(input.orders).map((r) => (r.mark === "yellow" && r.pending_on?.length && !r.shipped ? { ...r, note: pendingText(r.pending_on, input.pendingFrom ?? []) } : r));
     const important = orderSort(rows.filter((r) => r.important && !r.shipped && (o.tomorrow || !r.for_tomorrow)));
     heading("Orders");
     if (important.length > 0) {

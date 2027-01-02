@@ -619,17 +619,18 @@ interface OtOrder {
   pallets: string | null;
   note: string | null;
   pending_on?: PendingLink[] | null;
+  mark?: string;
 }
 
-// A pending order shows what it is waiting on and that inbound's ETA, instead of the note typed on the order.
+// A pending (yellow) order shows what it is waiting on and that inbound's ETA, instead of the note typed on the order.
 function withPending(o: OtOrder, inbounds: PendingInbound[]): OtOrder {
-  if (!o.pending_on) return o;
-  const items = pendingItems(o.pending_on, inbounds);
+  if (o.mark !== "yellow") return o;
+  const items = pendingItems(o.pending_on ?? [], inbounds);
   return {
     ...o,
     status: "PENDING",
     eta: items.map((p) => p.eta).join(" / ") || o.eta,
-    note: items.length ? `PENDING - waiting on ${items.map((p) => (p.state ? `${p.label} (${p.state})` : p.label)).join(" / ")}` : "PENDING",
+    note: items.length ? `PENDING - waiting on ${items.map((p) => (p.state ? `${p.label} (${p.state})` : p.label)).join(" / ")}` : o.note,
   };
 }
 
@@ -807,13 +808,13 @@ export async function setOrderShipped(id: string, shipped: boolean, book?: Book)
   return error ? { error: /shipped/.test(error.message) ? "Run migration 233 first (order shipped)." : error.message } : { ok: true };
 }
 
-// Marks an order Pending and records the inbound line(s) it is waiting on; null takes Pending off.
+// Records the inbound line(s) an order is waiting on. Linking one marks the order yellow (Pending).
 export async function setOrderPending(id: string, links: PendingLink[] | null, book?: Book): Promise<{ ok: true } | { error: string }> {
   const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
   const text = (v: unknown) => String(v ?? "").slice(0, 200);
   const pending_on = links ? links.slice(0, 20).map((l) => ({ doc: text(l.doc), ref: text(l.ref), label: text(l.label) })) : null;
-  const { error } = await supabase.from(orderTable(book)).update({ pending_on }).eq("id", id);
+  const { error } = await supabase.from(orderTable(book)).update(pending_on?.length ? { pending_on, mark: "yellow" } : { pending_on }).eq("id", id);
   return error ? { error: /pending_on/.test(error.message) ? "Run migration 250 first (Pending)." : error.message } : { ok: true };
 }
 
