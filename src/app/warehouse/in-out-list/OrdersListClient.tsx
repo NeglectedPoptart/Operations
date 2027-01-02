@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { Fragment, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { clearUpload, startUpload, useUpload } from "./uploads";
 import { todayISO } from "@/lib/dates";
 import { isReadyOrder, type ReadyKeys } from "@/lib/readyOrders";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, saveOrdersScreenshot, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderDirect, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
+import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderDirect, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface OrderListRow {
@@ -106,7 +107,8 @@ function printHtml(html: string) {
 export default function OrdersListClient({ book, ready, canSend, listDate, initialRows, savedDates, otEmails }: { book?: "erp"; ready: ReadyKeys; canSend: boolean; listDate: string; initialRows: OrderListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
-  const [busy, setBusy] = useState(false);
+  const upload = useUpload("orders", listDate);
+  const busy = !!upload && !upload.result;
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // On-screen filter: show only these colours (none picked = everything).
@@ -177,30 +179,25 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
   const older = savedDates.filter((d) => d < listDate).sort().at(-1);
   const newer = savedDates.filter((d) => d > listDate).sort()[0];
 
-  async function load(file: File | undefined) {
+  function load(file: File | undefined) {
     if (!file || !file.type.startsWith("image/")) return;
-    setBusy(true);
     setError(null);
     setMsg(null);
-    try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result).split(",")[1] ?? "");
-        fr.onerror = () => reject(new Error("read"));
-        fr.readAsDataURL(file);
-      });
-      const res = await saveOrdersScreenshot(listDate, base64, file.type);
-      if ("error" in res) setError(res.error);
-      else {
-        setMsg(`Copied ${res.rows} order${res.rows === 1 ? "" : "s"}${res.kept ? ` - ${res.kept} kept their colour/note` : ""}${res.skipped ? ` (left out ${res.skipped} that say Shipped`+`)` : ""}.`);
-        router.refresh();
-      }
-    } catch {
-      setError("Couldn't read that - try again.");
-    } finally {
-      setBusy(false);
-    }
+    void startUpload("orders", listDate, file);
   }
+
+  // The screenshot finished (maybe while the other tab was open): say what happened and show the new list.
+  useEffect(() => {
+    const res = upload?.result;
+    if (!res) return;
+    if ("error" in res) setError(res.error);
+    else {
+      setMsg(`Copied ${res.rows} order${res.rows === 1 ? "" : "s"}${res.kept ? ` - ${res.kept} kept their colour/note` : ""}${res.skipped ? ` (left out ${res.skipped} that say Shipped)` : ""}.`);
+      router.refresh();
+    }
+    clearUpload("orders", listDate);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upload]);
 
   // Ctrl+V anywhere on the page.
   useEffect(() => {
@@ -212,7 +209,7 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
       const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
       if (f) {
         e.preventDefault();
-        void load(f);
+        load(f);
       }
     };
     window.addEventListener("paste", onPaste);
@@ -529,7 +526,7 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
         ) : (
           <label className="mt-1 block cursor-pointer text-black/60 hover:underline dark:text-white/60">
             {busy ? "Reading the screenshot..." : rows.length ? "Paste (Ctrl+V) a new screenshot to replace this day's orders - colours, OT and notes on orders that are still there are kept" : "Paste (Ctrl+V) the orders screenshot here, or click to choose one"}
-            <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => void load(e.target.files?.[0])} />
+            <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => load(e.target.files?.[0])} />
           </label>
         )}
         {msg && <div className="mt-1 text-green-700">{msg}</div>}

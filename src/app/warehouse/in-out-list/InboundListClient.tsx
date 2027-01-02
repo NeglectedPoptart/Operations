@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { clearUpload, startUpload, useUpload } from "./uploads";
 import { todayISO } from "@/lib/dates";
 import SendTimePicker from "@/components/SendTimePicker";
 import { REPACK_WAREHOUSES } from "@/lib/repackRequests";
 import TransferApproval from "./TransferApproval";
 import type { IhtState } from "@/lib/ihtTransfer";
-import { clearInboundDay, deleteInboundRow, otEmailPreview, saveInboundScreenshot, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark, otSentLog } from "./actions";
+import { clearInboundDay, deleteInboundRow, otEmailPreview, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark, otSentLog } from "./actions";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface InboundListRow {
@@ -78,7 +79,8 @@ const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateStrin
 export default function InboundListClient({ transfers, book, canSend, listDate, initialRows, savedDates, otEmails }: { transfers?: Record<string, IhtState>; book?: "erp"; canSend: boolean; listDate: string; initialRows: InboundListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
-  const [busy, setBusy] = useState(false);
+  const upload = useUpload("inbounds", listDate);
+  const busy = !!upload && !upload.result;
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Lines ticked to be put on one truck
@@ -189,30 +191,25 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
   const older = savedDates.filter((d) => d < listDate).sort().at(-1);
   const newer = savedDates.filter((d) => d > listDate).sort()[0];
 
-  async function load(file: File | undefined) {
+  function load(file: File | undefined) {
     if (!file || !file.type.startsWith("image/")) return;
-    setBusy(true);
     setError(null);
     setMsg(null);
-    try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result).split(",")[1] ?? "");
-        fr.onerror = () => reject(new Error("read"));
-        fr.readAsDataURL(file);
-      });
-      const res = await saveInboundScreenshot(listDate, base64, file.type);
-      if ("error" in res) setError(res.error);
-      else {
-        setMsg(`Copied ${res.rows} line${res.rows === 1 ? "" : "s"}${res.kept ? ` - ${res.kept} kept their colour/note` : ""}${res.skipped ? ` (left out ${res.skipped} that say Received`+`)` : ""}.`);
-        router.refresh();
-      }
-    } catch {
-      setError("Couldn't read that - try again.");
-    } finally {
-      setBusy(false);
-    }
+    void startUpload("inbounds", listDate, file);
   }
+
+  // The screenshot finished (maybe while the other tab was open): say what happened and show the new list.
+  useEffect(() => {
+    const res = upload?.result;
+    if (!res) return;
+    if ("error" in res) setError(res.error);
+    else {
+      setMsg(`Copied ${res.rows} line${res.rows === 1 ? "" : "s"}${res.kept ? ` - ${res.kept} kept their colour/note` : ""}${res.skipped ? ` (left out ${res.skipped} that say Received)` : ""}.`);
+      router.refresh();
+    }
+    clearUpload("inbounds", listDate);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upload]);
 
   // Ctrl+V anywhere on the page.
   useEffect(() => {
@@ -224,7 +221,7 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
       const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
       if (f) {
         e.preventDefault();
-        void load(f);
+        load(f);
       }
     };
     window.addEventListener("paste", onPaste);
@@ -521,7 +518,7 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
         ) : (
           <label className="mt-1 block cursor-pointer text-black/60 hover:underline dark:text-white/60">
             {busy ? "Reading the screenshot..." : rows.length ? "Paste (Ctrl+V) a new screenshot to replace this day's list - colours and notes on lines that are still there are kept" : "Paste (Ctrl+V) the screenshot here, or click to choose one"}
-            <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => void load(e.target.files?.[0])} />
+            <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => load(e.target.files?.[0])} />
           </label>
         )}
         {msg && <div className="mt-1 text-green-700">{msg}</div>}

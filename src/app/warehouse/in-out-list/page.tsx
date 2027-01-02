@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
 import InboundListClient, { type InboundListRow } from "./InboundListClient";
 import OrdersListClient, { type OrderListRow } from "./OrdersListClient";
+import UploadBadge from "./UploadBadge";
 
 export const dynamic = "force-dynamic";
 // Reading a pasted screenshot (a server action on this page) takes Claude a while - give it a full minute.
@@ -37,6 +38,7 @@ export default async function InboundListPage({ searchParams }: { searchParams: 
         ].map((t) => (
           <Link key={t.id} href={t.href} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${(t.id === "orders") === orders ? "border-green-600 text-green-700 dark:text-green-400" : "border-transparent text-black/50 hover:text-black dark:text-white/50 dark:hover:text-white"}`}>
             {t.label}
+            <UploadBadge kind={t.id as "inbounds" | "orders"} />
           </Link>
         ))}
       </div>
