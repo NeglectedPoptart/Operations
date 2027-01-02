@@ -10,6 +10,9 @@ import SendTimePicker from "@/components/SendTimePicker";
 import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, sendOrdersOtEmail, setOrderImportant, setOrderPending, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderDirect, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
 import { allArrived, inboundLabel, linkOf, pendingItems, pendingItemText, pendingText, sameLink, type PendingInbound, type PendingLink } from "@/lib/pendingInbound";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
+import OtButton from "./OtButton";
+import VitaOt from "./VitaOt";
+import { isVitaOt } from "@/lib/vitaOt";
 
 export interface OrderListRow {
   truck_group?: number | null;
@@ -38,6 +41,8 @@ export interface OrderListRow {
   pallets: string | null;
   mark: InboundMark;
   ot_required?: boolean;
+  // Which warehouse the OT is at: null = Envision, "vita" = Vita Cold Storage.
+  ot_warehouse?: string | null;
   // Moved to the "For tomorrow" table at the bottom.
   for_tomorrow?: boolean;
   // Hand-picked table: true = Loading direct, false = main list, null = by its warehouse.
@@ -252,10 +257,10 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
     }
   }
 
-  async function toggleOt(id: string, on: boolean) {
+  async function toggleOt(id: string, on: boolean, warehouse: string | null) {
     const before = rows;
-    setRows((p) => p.map((r) => (r.id === id ? { ...r, ot_required: on } : r)));
-    const res = await setOrderOt(id, on, book);
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, ot_required: on, ot_warehouse: warehouse } : r)));
+    const res = await setOrderOt(id, on, book, warehouse);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -450,13 +455,7 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
                   >
                     ★
                   </button>
-                  <button
-                    title={r.ot_required ? "OT required (click to clear)" : "Mark OT required"}
-                    onClick={() => void toggleOt(r.id, !r.ot_required)}
-                    className={`ml-1 rounded-full border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.ot_required ? "border-red-600 bg-white text-red-600" : "border-black/30 text-black/40 hover:border-red-500 hover:text-red-600"}`}
-                  >
-                    OT
-                  </button>
+                  <OtButton on={!!r.ot_required} warehouse={r.ot_warehouse} onPick={(on, warehouse) => void toggleOt(r.id, on, warehouse)} />
                   <button
                     title={r.for_tomorrow ? "For tomorrow (click to put it back on today's list)" : "Move to the For tomorrow table"}
                     onClick={() => void toggleTomorrow(r.id, !r.for_tomorrow)}
@@ -693,7 +692,8 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
               <span className="rounded-full border-2 border-red-600 px-1 text-[10px] font-extrabold">OT</span>
               OT required ({rows.filter((r) => r.ot_required).length})
             </span>
-            {canSend && rows.some((r) => r.ot_required) && (
+            {canSend && <VitaOt kind="orders" rows={rows} listDate={listDate} book={book} />}
+            {canSend && rows.some((r) => r.ot_required && !isVitaOt(r)) && (
               <button disabled={otBusy} onClick={() => void openOt()} className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
                 Send OT email
               </button>

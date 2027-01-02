@@ -12,6 +12,9 @@ import type { IhtState } from "@/lib/ihtTransfer";
 import { clearInboundDay, deleteInboundRow, otEmailPreview, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundEta, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark, otSentLog } from "./actions";
 import { formatMilitaryInput } from "@/lib/dates";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
+import OtButton from "./OtButton";
+import VitaOt from "./VitaOt";
+import { isVitaOt } from "@/lib/vitaOt";
 
 export interface InboundListRow {
   id: string;
@@ -37,6 +40,8 @@ export interface InboundListRow {
   note: string | null;
   // Overtime needed to handle this line - shown circled in red.
   ot_required?: boolean;
+  // Which warehouse the OT is at: null = Envision, "vita" = Vita Cold Storage.
+  ot_warehouse?: string | null;
   // Moved to the "For tomorrow" table at the bottom.
   for_tomorrow?: boolean;
   // Hand-picked table: true = Loading direct, false = Warehouse 01, null = by the warehouse it prints.
@@ -250,10 +255,10 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
     }
   }
 
-  async function toggleOt(id: string, on: boolean) {
+  async function toggleOt(id: string, on: boolean, warehouse: string | null) {
     const before = rows;
-    setRows((p) => p.map((r) => (r.id === id ? { ...r, ot_required: on } : r)));
-    const res = await setInboundOt(id, on, book);
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, ot_required: on, ot_warehouse: warehouse } : r)));
+    const res = await setInboundOt(id, on, book, warehouse);
     if ("error" in res) {
       setRows(before);
       setError(res.error);
@@ -413,13 +418,7 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
                                 className={`h-4 w-4 rounded-full border ${x.dot} ${r.mark === x.mark ? "border-2 border-white ring-2 ring-blue-500" : "border-black/30 opacity-70 hover:opacity-100"}`}
                               />
                             ))}
-                            <button
-                              title={r.ot_required ? "OT required (click to clear)" : "Mark OT required"}
-                              onClick={() => void toggleOt(r.id, !r.ot_required)}
-                              className={`ml-1 rounded-full border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.ot_required ? "border-red-600 bg-white text-red-600" : "border-black/30 text-black/40 hover:border-red-500 hover:text-red-600"}`}
-                            >
-                              OT
-                            </button>
+                            <OtButton on={!!r.ot_required} warehouse={r.ot_warehouse} onPick={(on, warehouse) => void toggleOt(r.id, on, warehouse)} />
                             <button
                               title={r.for_tomorrow ? "For tomorrow (click to put it back on today's list)" : "Move to the For tomorrow table"}
                               onClick={() => void toggleTomorrow(r.id, !r.for_tomorrow)}
@@ -723,7 +722,8 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
             {canSend && <button onClick={openEta} className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-700">
               Email ETAs
             </button>}
-            {canSend && rows.some((r) => r.ot_required) && (
+            {canSend && <VitaOt kind="inbounds" rows={rows} listDate={listDate} book={book} />}
+            {canSend && rows.some((r) => r.ot_required && !isVitaOt(r)) && (
               <button disabled={otBusy} onClick={() => void openOt()} className="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50">
                 Send OT email
               </button>

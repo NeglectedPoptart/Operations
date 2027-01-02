@@ -12,6 +12,7 @@ import { IHT_TO, type IhtState, ihtKey } from "@/lib/ihtTransfer";
 import { REPACK_EMAILS_KEY } from "@/lib/repackRequests";
 import { isSupremeUser } from "@/lib/roles";
 import { deleteErpDocument } from "./erpDelete";
+import { isVitaOt, VITA } from "@/lib/vitaOt";
 import { allArrived, findInbound, inboundState, type PendingInbound, type PendingLink, pendingItems } from "@/lib/pendingInbound";
 import { inboundsFor } from "@/lib/pendingInboundServer";
 import { createClient } from "@/lib/supabase/server";
@@ -67,11 +68,11 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
 
   const { data: old, error: oldError } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_inbound_rows/.test(oldError.message) ? SETUP : oldError.message };
-  const carried = new Map<string, { eta?: string | null; mark: string; note: string | null; ot: boolean; truck: number | null; tomorrow: boolean; direct: boolean | null; mexico: boolean | null; need: boolean | null; shipped: boolean }[]>();
+  const carried = new Map<string, { otWh?: string | null; eta?: string | null; mark: string; note: string | null; ot: boolean; truck: number | null; tomorrow: boolean; direct: boolean | null; mexico: boolean | null; need: boolean | null; shipped: boolean }[]>();
   for (const o of (old ?? []) as { whse: string | null; type: string | null; document: string | null; truck_ref: string | null; mark: string; note: string | null; ot_required?: boolean; truck_group?: number | null; for_tomorrow?: boolean; direct_override?: boolean | null; mexico_override?: boolean | null; need_today?: boolean | null; direct_shipped?: boolean; eta?: string | null }[]) {
     if (!o.eta && o.mark === "none" && !o.note && !o.ot_required && !o.truck_group && !o.for_tomorrow && o.direct_override == null && o.mexico_override == null && o.need_today == null && !o.direct_shipped) continue;
     const k = keyOf(o);
-    carried.set(k, [...(carried.get(k) ?? []), { eta: o.eta, mark: o.mark, note: o.note, ot: !!o.ot_required, truck: o.truck_group ?? null, tomorrow: !!o.for_tomorrow, direct: o.direct_override ?? null, mexico: o.mexico_override ?? null, need: o.need_today ?? null, shipped: !!o.direct_shipped }]);
+    carried.set(k, [...(carried.get(k) ?? []), { otWh: (o as { ot_warehouse?: string | null }).ot_warehouse, eta: o.eta, mark: o.mark, note: o.note, ot: !!o.ot_required, truck: o.truck_group ?? null, tomorrow: !!o.for_tomorrow, direct: o.direct_override ?? null, mexico: o.mexico_override ?? null, need: o.need_today ?? null, shipped: !!o.direct_shipped }]);
   }
 
   const by = await personName(supabase, user);
@@ -83,6 +84,7 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
     for (const c of DAILY_INBOUND_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
     // ETA is typed on the list, so what is there wins over the screenshot.
     if (carry?.eta) row.eta = carry.eta;
+    if (carry?.otWh) row.ot_warehouse = carry.otWh;
     return row;
   });
 
@@ -134,11 +136,11 @@ export async function setInboundMark(id: string, mark: InboundMark, book?: Book)
   return { ok: true };
 }
 
-export async function setInboundOt(id: string, ot: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+export async function setInboundOt(id: string, ot: boolean, book?: Book, warehouse?: string | null): Promise<{ ok: true } | { error: string }> {
   const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from(inboundTable(book)).update({ ot_required: ot }).eq("id", id);
-  return error ? { error: /ot_required/.test(error.message) ? "Run migration 224 first (OT required)." : error.message } : { ok: true };
+  const { error } = await supabase.from(inboundTable(book)).update({ ot_required: ot, ot_warehouse: ot && warehouse === VITA ? VITA : null }).eq("id", id);
+  return error ? { error: /ot_warehouse/.test(error.message) ? "Run migration 251 first (OT warehouse)." : error.message } : { ok: true };
 }
 
 // Moves a line to the "For tomorrow" table at the bottom of the page (or back).
@@ -506,7 +508,25 @@ const INBOUND_OT_TABLE: OtTable = { headers: ["Document(s)", "Truck / Ref", "Nam
 async function inboundOtBatches(supabase: Awaited<ReturnType<typeof createClient>>, listDate: string, book?: Book): Promise<{ batches: OtBatchItems[]; error?: string }> {
   const { data, error } = await supabase.from(inboundTable(book)).select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
   if (error) return { batches: [], error: error.message };
-  return { batches: otBatches(listDate, ((data ?? []) as (OtRow & { hidden?: boolean })[]).filter((r) => !r.hidden)).map((b) => ({ sunday: b.sunday, date: b.date, items: inboundOtItems(b.rows) })) };
+  return { batches: otBatches(listDate, ((data ?? []) as (OtRow & { hidden?: boolean; ot_required?: boolean; ot_warehouse?: string | null })[]).filter((r) => !r.hidden && !isVitaOt(r))).map((b) => ({ sunday: b.sunday, date: b.date, items: inboundOtItems(b.rows) })) };
+}
+
+// Which Vita OT messages have gone to WhatsApp for the day.
+const vitaKey = (tab: "inbounds" | "orders", listDate: string, book?: Book) => `ot_sent:vita_${logTab(tab, book)}:${listDate}`;
+
+export async function vitaOtLog(tab: "inbounds" | "orders", listDate: string, book?: Book): Promise<{ at: string; by: string; label: string }[]> {
+  const { supabase, user } = await supreme();
+  if (!user) return [];
+  const { data } = await supabase.from("agent_state").select("value").eq("key", vitaKey(tab, listDate, book)).maybeSingle();
+  return ((data?.value ?? []) as { at: string; by: string; label: string }[]) || [];
+}
+
+export async function logVitaOt(tab: "inbounds" | "orders", listDate: string, label: string, book?: Book): Promise<{ at: string; by: string; label: string }[]> {
+  const { supabase, user } = await supreme();
+  if (!user) return [];
+  const log = [...(await vitaOtLog(tab, listDate, book)), { at: new Date().toISOString(), by: await personName(supabase, user), label: label.slice(0, 200) }];
+  await supabase.from("agent_state").upsert({ key: vitaKey(tab, listDate, book), value: log, updated_at: new Date().toISOString() });
+  return log;
 }
 
 // What OT emails already went out for the day (shown at the top of the page, not only in the OT window).
@@ -680,7 +700,7 @@ async function ordersOtBatches(supabase: Awaited<ReturnType<typeof createClient>
   const { data, error } = await supabase.from(orderTable(book)).select("*").eq("list_date", listDate).eq("ot_required", true).order("position", { ascending: true });
   if (error) return { batches: [], error: error.message };
   const inbounds = await inboundsFor(supabase, listDate, book);
-  const rows = ((data ?? []) as (OtOrder & { hidden?: boolean })[]).filter((r) => !r.hidden).map((r) => withPending(r, inbounds));
+  const rows = ((data ?? []) as (OtOrder & { hidden?: boolean; ot_required?: boolean; ot_warehouse?: string | null })[]).filter((r) => !r.hidden && !isVitaOt(r)).map((r) => withPending(r, inbounds));
   return { batches: otBatches(listDate, rows).map((b) => ({ sunday: b.sunday, date: b.date, items: orderOtItems(b.rows) })) };
 }
 
@@ -731,12 +751,12 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
 
   const { data: old, error: oldError } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_order_rows/.test(oldError.message) ? ORDERS_SETUP : oldError.message };
-  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; tomorrow: boolean; onSite: string | null; shipped: boolean; truck: number | null; direct: boolean | null; important: boolean; pending: PendingLink[] | null }[]>();
+  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; tomorrow: boolean; onSite: string | null; shipped: boolean; truck: number | null; direct: boolean | null; important: boolean; pending: PendingLink[] | null; otWh?: string | null }[]>();
   for (const o of (old ?? []) as { wh: string | null; order_no: string | null; mark: string; note: string | null; ot_required: boolean; for_tomorrow?: boolean; on_site?: boolean; on_site_at?: string | null; shipped?: boolean; direct_override?: boolean | null; important?: boolean; pending_on?: PendingLink[] | null }[]) {
     const truck = (o as { truck_group?: number | null }).truck_group ?? null;
     if (o.mark === "none" && !o.note && !o.ot_required && !o.for_tomorrow && !o.on_site && !o.shipped && !truck && o.direct_override == null && !o.important && !o.pending_on) continue;
     const k = orderKey(o);
-    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, tomorrow: !!o.for_tomorrow, onSite: o.on_site ? (o.on_site_at ?? "") : null, shipped: !!o.shipped, truck, direct: o.direct_override ?? null, important: !!o.important, pending: o.pending_on ?? null }]);
+    carried.set(k, [...(carried.get(k) ?? []), { otWh: (o as { ot_warehouse?: string | null }).ot_warehouse, mark: o.mark, note: o.note, ot: !!o.ot_required, tomorrow: !!o.for_tomorrow, onSite: o.on_site ? (o.on_site_at ?? "") : null, shipped: !!o.shipped, truck, direct: o.direct_override ?? null, important: !!o.important, pending: o.pending_on ?? null }]);
   }
 
   const by = await personName(supabase, user);
@@ -746,6 +766,7 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
     if (carry) kept++;
     const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, truck_group: carry?.truck ?? null, shipped: carry?.shipped ?? false, for_tomorrow: carry?.tomorrow ?? false, on_site: carry?.onSite != null, on_site_at: carry?.onSite || null, direct_override: carry?.direct ?? null, important: carry?.important ?? false, pending_on: carry?.pending ?? null };
     for (const c of DAILY_ORDER_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
+    if (carry?.otWh) row.ot_warehouse = carry.otWh;
     return row;
   });
 
@@ -779,11 +800,11 @@ export async function setOrderImportant(id: string, important: boolean, book?: B
   return error ? { error: /important/.test(error.message) ? "Run migration 249 first (important orders)." : error.message } : { ok: true };
 }
 
-export async function setOrderOt(id: string, ot: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+export async function setOrderOt(id: string, ot: boolean, book?: Book, warehouse?: string | null): Promise<{ ok: true } | { error: string }> {
   const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
-  const { error } = await supabase.from(orderTable(book)).update({ ot_required: ot }).eq("id", id);
-  return error ? { error: error.message } : { ok: true };
+  const { error } = await supabase.from(orderTable(book)).update({ ot_required: ot, ot_warehouse: ot && warehouse === VITA ? VITA : null }).eq("id", id);
+  return error ? { error: /ot_warehouse/.test(error.message) ? "Run migration 251 first (OT warehouse)." : error.message } : { ok: true };
 }
 
 export async function setOrderTomorrow(id: string, on: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
