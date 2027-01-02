@@ -77,6 +77,16 @@ const OT_EDGE = "shadow-[inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]";
 
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
+// Up / Down arrows go to the same box on the line above or below, through all the tables on the page.
+function moveInColumn(e: React.KeyboardEvent<HTMLInputElement>) {
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+  e.preventDefault();
+  const boxes = [...document.querySelectorAll<HTMLInputElement>(`input[data-col="${e.currentTarget.dataset.col}"]`)];
+  const next = boxes[boxes.indexOf(e.currentTarget) + (e.key === "ArrowDown" ? 1 : -1)];
+  next?.focus();
+  next?.select();
+}
+
 export default function InboundListClient({ transfers, book, canSend, listDate, initialRows, savedDates, otEmails }: { transfers?: Record<string, IhtState>; book?: "erp"; canSend: boolean; listDate: string; initialRows: InboundListRow[]; savedDates: string[]; otEmails: string }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
@@ -481,7 +491,11 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
                                   e.target.value = e.target.value.trim().replace(/(^|\s)(\d{3,4}|\d{2}:\d{2})$/, (_, gap: string, time: string) => gap + formatMilitaryInput(time));
                                   void eta(r.id, e.target.value);
                                 }}
-                                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                                data-col="eta"
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") e.currentTarget.blur();
+                                  else moveInColumn(e);
+                                }}
                                 placeholder="ETA"
                                 aria-label={`ETA for ${r.document ?? "this line"}`}
                                 className="w-28 rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs font-normal text-black"
@@ -497,6 +511,8 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
                             defaultValue={r.note ?? ""}
                             onBlur={(e) => void note(r.id, e.target.value)}
                             placeholder="note"
+                            data-col="note"
+                            onKeyDown={moveInColumn}
                             className="w-full min-w-[7rem] rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs text-black"
                           />
 <button onClick={() => void remove(r.id)} title="Delete this line" aria-label="Delete this line" className="shrink-0 px-1 text-base leading-none text-black/40 hover:text-red-600 dark:text-white/50">×</button>
