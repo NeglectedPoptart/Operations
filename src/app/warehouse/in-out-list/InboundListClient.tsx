@@ -9,7 +9,7 @@ import SendTimePicker from "@/components/SendTimePicker";
 import { REPACK_WAREHOUSES } from "@/lib/repackRequests";
 import TransferApproval from "./TransferApproval";
 import type { IhtState } from "@/lib/ihtTransfer";
-import { clearInboundDay, deleteInboundRow, otEmailPreview, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark, otSentLog } from "./actions";
+import { clearInboundDay, deleteInboundRow, otEmailPreview, sendEtaEmail, sendOtEmail, setInboundMark, setInboundDirect, setInboundEta, setInboundMexico, setInboundNeed, setInboundNote, setInboundShipped, setInboundOt, setInboundTomorrow, setInboundTruck, type InboundMark, otSentLog } from "./actions";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface InboundListRow {
@@ -309,6 +309,14 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
     else setRows((p) => p.filter((x) => x.id !== id));
   }
 
+  async function eta(id: string, text: string) {
+    const current = rows.find((r) => r.id === id);
+    if ((current?.eta ?? "") === text.trim()) return;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, eta: text.trim() || null } : r)));
+    const res = await setInboundEta(id, text, book);
+    if ("error" in res) setError(res.error);
+  }
+
   async function note(id: string, text: string) {
     const current = rows.find((r) => r.id === id);
     if ((current?.note ?? "") === text.trim()) return;
@@ -462,6 +470,17 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
                               <Link href={`/shipping-receiving/inventory?po=${r.source_key.slice(3)}`} onClick={(e) => e.stopPropagation()} className="font-semibold underline" title="Open and edit this PO">
                                 {r.document}
                               </Link>
+                            ) : c.key === "eta" ? (
+                              <input
+                                key={r.eta ?? ""}
+                                defaultValue={r.eta ?? ""}
+                                onClick={(e) => e.stopPropagation()}
+                                onBlur={(e) => void eta(r.id, e.target.value)}
+                                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                                placeholder="ETA"
+                                aria-label={`ETA for ${r.document ?? "this line"}`}
+                                className="w-28 rounded border border-black/20 bg-white px-1.5 py-0.5 text-xs font-normal text-black"
+                              />
                             ) : (
                               ((r[c.key] as string | null) ?? "")
                             )}
@@ -580,7 +599,7 @@ export default function InboundListClient({ transfers, book, canSend, listDate, 
                       <span className="text-black/50">{r.name ?? ""}</span>
                       {r.mark === "green" && <span className="rounded bg-green-200 px-1 text-[10px] font-semibold">{isDirect(r) ? "Ready" : "Arrived"}</span>}
                       {r.mark === "black" && <span className="rounded bg-black/80 px-1 text-[10px] font-semibold text-white">Not coming</span>}
-                      <span className="ml-auto max-w-[45%] text-right text-black/70">{r.note ? r.note : <span className="text-black/30">no note</span>}</span>
+                      <span className="ml-auto max-w-[45%] text-right text-black/70">{[r.eta && `ETA ${r.eta}`, r.note].filter(Boolean).join(" - ") || <span className="text-black/30">no ETA or note</span>}</span>
                     </label>
                   ))}
               </div>

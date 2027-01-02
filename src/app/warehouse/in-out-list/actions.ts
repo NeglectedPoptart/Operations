@@ -65,11 +65,11 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
 
   const { data: old, error: oldError } = await supabase.from("daily_inbound_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_inbound_rows/.test(oldError.message) ? SETUP : oldError.message };
-  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; truck: number | null; tomorrow: boolean; direct: boolean | null; mexico: boolean | null; need: boolean | null; shipped: boolean }[]>();
-  for (const o of (old ?? []) as { whse: string | null; type: string | null; document: string | null; truck_ref: string | null; mark: string; note: string | null; ot_required?: boolean; truck_group?: number | null; for_tomorrow?: boolean; direct_override?: boolean | null; mexico_override?: boolean | null; need_today?: boolean | null; direct_shipped?: boolean }[]) {
-    if (o.mark === "none" && !o.note && !o.ot_required && !o.truck_group && !o.for_tomorrow && o.direct_override == null && o.mexico_override == null && o.need_today == null && !o.direct_shipped) continue;
+  const carried = new Map<string, { eta?: string | null; mark: string; note: string | null; ot: boolean; truck: number | null; tomorrow: boolean; direct: boolean | null; mexico: boolean | null; need: boolean | null; shipped: boolean }[]>();
+  for (const o of (old ?? []) as { whse: string | null; type: string | null; document: string | null; truck_ref: string | null; mark: string; note: string | null; ot_required?: boolean; truck_group?: number | null; for_tomorrow?: boolean; direct_override?: boolean | null; mexico_override?: boolean | null; need_today?: boolean | null; direct_shipped?: boolean; eta?: string | null }[]) {
+    if (!o.eta && o.mark === "none" && !o.note && !o.ot_required && !o.truck_group && !o.for_tomorrow && o.direct_override == null && o.mexico_override == null && o.need_today == null && !o.direct_shipped) continue;
     const k = keyOf(o);
-    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, truck: o.truck_group ?? null, tomorrow: !!o.for_tomorrow, direct: o.direct_override ?? null, mexico: o.mexico_override ?? null, need: o.need_today ?? null, shipped: !!o.direct_shipped }]);
+    carried.set(k, [...(carried.get(k) ?? []), { eta: o.eta, mark: o.mark, note: o.note, ot: !!o.ot_required, truck: o.truck_group ?? null, tomorrow: !!o.for_tomorrow, direct: o.direct_override ?? null, mexico: o.mexico_override ?? null, need: o.need_today ?? null, shipped: !!o.direct_shipped }]);
   }
 
   const by = await personName(supabase, user);
@@ -79,6 +79,8 @@ export async function saveInboundScreenshot(listDate: string, base64: string, me
     if (carry) kept++;
     const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, truck_group: carry?.truck ?? null, for_tomorrow: carry?.tomorrow ?? false, direct_override: carry?.direct ?? null, mexico_override: carry?.mexico ?? null, need_today: carry?.need ?? null, direct_shipped: carry?.shipped ?? false };
     for (const c of DAILY_INBOUND_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
+    // ETA is typed on the list, so what is there wins over the screenshot.
+    if (carry?.eta) row.eta = carry.eta;
     return row;
   });
 
@@ -172,6 +174,13 @@ export async function setInboundNote(id: string, note: string, book?: Book): Pro
   const { supabase, user } = await staff(book);
   if (!user) return { error: "You don't have access to this page." };
   const { error } = await supabase.from(inboundTable(book)).update({ note: note.trim() || null }).eq("id", id);
+  return error ? { error: error.message } : { ok: true };
+}
+
+export async function setInboundEta(id: string, eta: string, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
+  if (!user) return { error: "You don't have access to this page." };
+  const { error } = await supabase.from(inboundTable(book)).update({ eta: eta.trim().slice(0, 100) || null }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
 }
 
@@ -521,21 +530,21 @@ export async function sendEtaEmail(listDate: string, input: { ids: string[]; to:
   if (input.ids.length === 0) return { error: "Tick at least one line to send." };
   if (!graphConfigured()) return { error: "Email isn't set up on this server." };
 
-  const { data, error } = await supabase.from(inboundTable(book)).select("id, document, note, position").eq("list_date", listDate).in("id", input.ids).order("position", { ascending: true });
+  const { data, error } = await supabase.from(inboundTable(book)).select("id, document, eta, note, position").eq("list_date", listDate).in("id", input.ids).order("position", { ascending: true });
   if (error) return { error: error.message };
-  const lines = ((data ?? []) as { document: string | null; note: string | null }[]).map((r) => ({ doc: (r.document ?? "").trim(), note: (r.note ?? "").trim() })).filter((l) => l.doc);
+  const lines = ((data ?? []) as { document: string | null; eta: string | null; note: string | null }[]).map((r) => ({ doc: (r.document ?? "").trim(), eta: (r.eta ?? "").trim(), note: (r.note ?? "").trim() })).filter((l) => l.doc);
   if (lines.length === 0) return { error: "None of the ticked lines has a document number." };
 
   const by = await personName(supabase, user);
   const message = input.message.trim();
   const subject = `Inbound ETAs - ${dayName(listDate)}`;
-  const text = ["Hi,", "", `Here are the ETAs for the inbounds on ${dayName(listDate)}:`, "", ...lines.map((l) => `${l.doc}${l.note ? ` - ${l.note}` : ""}`), ...(message ? ["", message] : []), "", "Thank you,", by, "Harvest Best Inc."].join("\n");
+  const text = ["Hi,", "", `Here are the ETAs for the inbounds on ${dayName(listDate)}:`, "", ...lines.map((l) => [l.doc, l.eta && `ETA ${l.eta}`, l.note].filter(Boolean).join(" - ")), ...(message ? ["", message] : []), "", "Thank you,", by, "Harvest Best Inc."].join("\n");
   const cell = "padding:4px 10px;border:1px solid #d4d4d4;text-align:left;";
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111;line-height:1.5">
 <p>Hi,</p>
 <p>Here are the ETAs for the inbounds on <b>${esc(dayName(listDate))}</b>:</p>
-<table style="border-collapse:collapse;margin:0 0 12px;font-size:13px"><tr style="background:#f3f4f6"><th style="${cell}">Document</th><th style="${cell}">Notes</th></tr>${lines
-    .map((l) => `<tr><td style="${cell}"><b>${esc(l.doc)}</b></td><td style="${cell}">${esc(l.note)}</td></tr>`)
+<table style="border-collapse:collapse;margin:0 0 12px;font-size:13px"><tr style="background:#f3f4f6"><th style="${cell}">Document</th><th style="${cell}">ETA</th><th style="${cell}">Notes</th></tr>${lines
+    .map((l) => `<tr><td style="${cell}"><b>${esc(l.doc)}</b></td><td style="${cell}">${esc(l.eta)}</td><td style="${cell}">${esc(l.note)}</td></tr>`)
     .join("")}</table>
 ${message ? `<p>${esc(message).replace(/\n/g, "<br>")}</p>` : ""}
 <p>Thank you,<br>${esc(by)}<br>Harvest Best Inc.</p>

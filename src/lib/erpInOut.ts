@@ -126,7 +126,6 @@ async function inboundSources(supabase: SupabaseClient): Promise<SourceRow[]> {
           type: "PO",
           document: po.po_number,
           sender: name(po.vendor_id),
-          eta: short(po.order_date),
           name: name(po.vendor_id),
           status: received ? "Received" : "Open",
           ...totals(mine.map((l) => ({ item_id: l.item_id, qty: Number(l.qty_ordered ?? 0) })), itemMap),
@@ -138,7 +137,7 @@ async function inboundSources(supabase: SupabaseClient): Promise<SourceRow[]> {
 }
 
 // What was typed on an earlier list comes along when a line is carried onto today.
-const CARRIED = { orders: ["mark", "note", "hidden"], inbounds: ["mark", "note", "hidden", "direct_override", "mexico_override"] };
+const CARRIED = { orders: ["mark", "note", "hidden"], inbounds: ["mark", "note", "eta", "hidden", "direct_override", "mexico_override"] };
 
 // Marked finished by hand on the list itself (Shipped, or Arrived on an inbound).
 function finishedByHand(tab: "orders" | "inbounds", row: Record<string, unknown>) {
