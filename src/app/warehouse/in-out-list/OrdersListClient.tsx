@@ -543,10 +543,10 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
             {openIds.has(r.id) && (
               <tr className={m ? m.row : ""}>
                 <td colSpan={COLUMNS.length + 2} className="px-3 pb-3 pt-1">
-                  {r.pending_on ? (
+                  {/* Linking an inbound here marks the order Pending, so it can be done without the Pend button. */}
                     <div className="mb-2 max-w-3xl rounded border border-orange-500 bg-orange-50 p-2 text-sm text-black">
-                      <div className="text-xs font-semibold text-orange-800">Order {r.order_no} is pending on</div>
-                      {pendingItems(r.pending_on, inbounds).map((p, i) => (
+                      <div className="text-xs font-semibold text-orange-800">{r.pending_on ? `Order ${r.order_no ?? ""} is pending on` : "Pending? Link the inbound this order is waiting on"}</div>
+                      {pendingItems(r.pending_on ?? [], inbounds).map((p, i) => (
                         <div key={i} className="mt-1 flex items-start gap-2">
                           <span className="flex-1">
                             <b>{p.label}</b>
@@ -573,7 +573,6 @@ export default function OrdersListClient({ inbounds, book, ready, canSend, listD
                         )}
                       </select>
                     </div>
-                  ) : null}
                   <label className="block max-w-3xl text-xs font-semibold text-black/60 dark:text-white/60">
                     Notes for order {r.order_no}
                     <textarea
