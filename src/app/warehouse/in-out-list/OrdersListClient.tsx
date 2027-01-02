@@ -7,7 +7,7 @@ import { clearUpload, startUpload, useUpload } from "./uploads";
 import { todayISO } from "@/lib/dates";
 import { isReadyOrder, type ReadyKeys } from "@/lib/readyOrders";
 import SendTimePicker from "@/components/SendTimePicker";
-import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, sendOrdersOtEmail, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderDirect, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
+import { clearOrdersDay, deleteOrderRow, ordersOtEmailPreview, sendOrdersOtEmail, setOrderImportant, setOrderMark, setOrderNote, setOrderTruck, setOrderOnSite, setOrderOt, setOrderShipped, setOrderDirect, setOrderTomorrow, type InboundMark, otSentLog } from "./actions";
 import type { OtBatchPreview, OtSentEntry } from "./actions";
 
 export interface OrderListRow {
@@ -45,6 +45,8 @@ export interface OrderListRow {
   on_site?: boolean;
   on_site_at?: string | null;
   shipped?: boolean;
+  // Must load / top priority.
+  important?: boolean;
   note: string | null;
 }
 
@@ -227,6 +229,16 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
     }
   }
 
+  async function toggleImportant(id: string, on: boolean) {
+    const before = rows;
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, important: on } : r)));
+    const res = await setOrderImportant(id, on, book);
+    if ("error" in res) {
+      setRows(before);
+      setError(res.error);
+    }
+  }
+
   async function toggleOt(id: string, on: boolean) {
     const before = rows;
     setRows((p) => p.map((r) => (r.id === id ? { ...r, ot_required: on } : r)));
@@ -332,7 +344,7 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
           .map((r) => {
             const m = PRINT_MARKS.find((x) => x.mark === shownMark(r))!;
             const note = [r.ot_required ? "OT REQUIRED" : "", r.note ?? ""].filter(Boolean).join("\n");
-            return `<tr style="background:${m.bg};color:${m.color}">${PRINT_COLUMNS.map((k) => `<td>${escHtml(r[k])}${k === "order_no" && r.truck_group ? ` <b>T${r.truck_group}</b>` : ""}</td>`).join("")}<td class="note">${escHtml(note)}</td></tr>`;
+            return `<tr style="background:${m.bg};color:${m.color}">${PRINT_COLUMNS.map((k) => `<td>${escHtml(r[k])}${k === "order_no" && r.truck_group ? ` <b>T${r.truck_group}</b>` : ""}${k === "order_no" && r.important ? " <b>★ MUST LOAD</b>" : ""}</td>`).join("")}<td class="note">${escHtml(note)}</td></tr>`;
           })
           .join("");
         return `<h2>${d.label} (${list.length})</h2>` + (list.length === 0 ? "<p>No orders.</p>" : `<table><thead><tr>${PRINT_HEADS.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`);
@@ -415,6 +427,14 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
                     />
                   ))}
                   <button
+                    title={r.important ? "Important - must load (click to clear)" : "Mark as important / must load"}
+                    aria-pressed={!!r.important}
+                    onClick={() => void toggleImportant(r.id, !r.important)}
+                    className={`ml-1 rounded border-2 px-1 text-[12px] font-extrabold leading-4 ${r.important ? "border-fuchsia-600 bg-fuchsia-600 text-white" : "border-black/30 text-black/40 hover:border-fuchsia-500 hover:text-fuchsia-600"}`}
+                  >
+                    ★
+                  </button>
+                  <button
                     title={r.ot_required ? "OT required (click to clear)" : "Mark OT required"}
                     onClick={() => void toggleOt(r.id, !r.ot_required)}
                     className={`ml-1 rounded-full border-2 px-1.5 text-[10px] font-extrabold leading-4 ${r.ot_required ? "border-red-600 bg-white text-red-600" : "border-black/30 text-black/40 hover:border-red-500 hover:text-red-600"}`}
@@ -460,6 +480,9 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
                   ) : (
                     ((r[c.key] as string | null) ?? "")
                   )}
+                  {c.key === "order_no" && r.important && !r.shipped ? (
+                    <span className="ml-1.5 inline-block whitespace-nowrap rounded bg-fuchsia-600 px-1.5 text-[10px] font-extrabold uppercase leading-4 text-white">★ Must load</span>
+                  ) : null}
                 </td>
               ))}
               <td className={`px-1.5 py-1 ${r.ot_required ? "shadow-[inset_-3px_0_0_#dc2626,inset_0_3px_0_#dc2626,inset_0_-3px_0_#dc2626]" : ""}`} onClick={(e) => e.stopPropagation()}>
@@ -618,6 +641,10 @@ export default function OrdersListClient({ book, ready, canSend, listDate, initi
             <span className="flex items-center gap-1.5 font-bold text-emerald-700">
               <span className="rounded border-2 border-emerald-700 bg-emerald-600 px-1 text-[10px] font-extrabold text-white">ON SITE</span>
               Trucks on site ({rows.filter((r) => r.on_site).length})
+            </span>
+            <span className="flex items-center gap-1.5 font-bold text-fuchsia-700 dark:text-fuchsia-400">
+              <span className="rounded border-2 border-fuchsia-600 bg-fuchsia-600 px-1 text-[10px] font-extrabold text-white">★</span>
+              Important ({rows.filter((r) => r.important && !r.shipped).length})
             </span>
             {MARKS.map((m) => (
               <button

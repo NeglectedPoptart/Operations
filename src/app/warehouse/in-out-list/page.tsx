@@ -11,6 +11,7 @@ import Link from "next/link";
 import InboundListClient, { type InboundListRow } from "./InboundListClient";
 import OrdersListClient, { type OrderListRow } from "./OrdersListClient";
 import UploadBadge from "./UploadBadge";
+import ListEmail from "./ListEmail";
 
 export const dynamic = "force-dynamic";
 // Reading a pasted screenshot (a server action on this page) takes Claude a while - give it a full minute.
@@ -41,6 +42,11 @@ export default async function InboundListPage({ searchParams }: { searchParams: 
             <UploadBadge kind={t.id as "inbounds" | "orders"} />
           </Link>
         ))}
+        {canSend && (
+          <div className="ml-auto self-center pb-1">
+            <ListEmail listDate={listDate} />
+          </div>
+        )}
       </div>
       {children}
     </div>

@@ -678,12 +678,12 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
 
   const { data: old, error: oldError } = await supabase.from("daily_order_rows").select("*").eq("list_date", listDate);
   if (oldError) return { error: /daily_order_rows/.test(oldError.message) ? ORDERS_SETUP : oldError.message };
-  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; tomorrow: boolean; onSite: string | null; shipped: boolean; truck: number | null; direct: boolean | null }[]>();
-  for (const o of (old ?? []) as { wh: string | null; order_no: string | null; mark: string; note: string | null; ot_required: boolean; for_tomorrow?: boolean; on_site?: boolean; on_site_at?: string | null; shipped?: boolean; direct_override?: boolean | null }[]) {
+  const carried = new Map<string, { mark: string; note: string | null; ot: boolean; tomorrow: boolean; onSite: string | null; shipped: boolean; truck: number | null; direct: boolean | null; important: boolean }[]>();
+  for (const o of (old ?? []) as { wh: string | null; order_no: string | null; mark: string; note: string | null; ot_required: boolean; for_tomorrow?: boolean; on_site?: boolean; on_site_at?: string | null; shipped?: boolean; direct_override?: boolean | null; important?: boolean }[]) {
     const truck = (o as { truck_group?: number | null }).truck_group ?? null;
-    if (o.mark === "none" && !o.note && !o.ot_required && !o.for_tomorrow && !o.on_site && !o.shipped && !truck && o.direct_override == null) continue;
+    if (o.mark === "none" && !o.note && !o.ot_required && !o.for_tomorrow && !o.on_site && !o.shipped && !truck && o.direct_override == null && !o.important) continue;
     const k = orderKey(o);
-    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, tomorrow: !!o.for_tomorrow, onSite: o.on_site ? (o.on_site_at ?? "") : null, shipped: !!o.shipped, truck, direct: o.direct_override ?? null }]);
+    carried.set(k, [...(carried.get(k) ?? []), { mark: o.mark, note: o.note, ot: !!o.ot_required, tomorrow: !!o.for_tomorrow, onSite: o.on_site ? (o.on_site_at ?? "") : null, shipped: !!o.shipped, truck, direct: o.direct_override ?? null, important: !!o.important }]);
   }
 
   const by = await personName(supabase, user);
@@ -691,7 +691,7 @@ export async function saveOrdersScreenshot(listDate: string, base64: string, med
   const rows = read.rows.map((cells, position) => {
     const carry = carried.get(orderKey(cells))?.shift();
     if (carry) kept++;
-    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, truck_group: carry?.truck ?? null, shipped: carry?.shipped ?? false, for_tomorrow: carry?.tomorrow ?? false, on_site: carry?.onSite != null, on_site_at: carry?.onSite || null, direct_override: carry?.direct ?? null };
+    const row: Record<string, unknown> = { list_date: listDate, position, created_by: by, mark: carry?.mark ?? "none", note: carry?.note ?? null, ot_required: carry?.ot ?? false, truck_group: carry?.truck ?? null, shipped: carry?.shipped ?? false, for_tomorrow: carry?.tomorrow ?? false, on_site: carry?.onSite != null, on_site_at: carry?.onSite || null, direct_override: carry?.direct ?? null, important: carry?.important ?? false };
     for (const c of DAILY_ORDER_COLUMNS) row[c] = cells[c]?.toString().trim() || null;
     return row;
   });
@@ -716,6 +716,14 @@ export async function setOrderMark(id: string, mark: InboundMark, book?: Book): 
   if (!["none", "black", "yellow", "green"].includes(mark)) return { error: "Unknown colour." };
   const { error } = await supabase.from(orderTable(book)).update({ mark }).eq("id", id);
   return error ? { error: error.message } : { ok: true };
+}
+
+// A must-load / top priority order.
+export async function setOrderImportant(id: string, important: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
+  const { supabase, user } = await staff(book);
+  if (!user) return { error: "You don't have access to this page." };
+  const { error } = await supabase.from(orderTable(book)).update({ important }).eq("id", id);
+  return error ? { error: /important/.test(error.message) ? "Run migration 249 first (important orders)." : error.message } : { ok: true };
 }
 
 export async function setOrderOt(id: string, ot: boolean, book?: Book): Promise<{ ok: true } | { error: string }> {
